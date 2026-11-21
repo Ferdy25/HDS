@@ -1,7 +1,12 @@
+
 import 'package:flutter/material.dart';
+
 import 'widgets/home_header.dart';
 import 'widgets/weekly_date_selector.dart';
 import 'widgets/today_habit_section.dart';
+import 'widgets/recommendation_section.dart';
+
+import '../../archive/presentation/archive_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -13,31 +18,94 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   DateTime selectedDate = DateTime.now();
 
+  // Archive entry
+  Widget buildArchiveEntry() {
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: 12,
+        bottom: 20,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const ArchiveScreen(),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: 10,
+              horizontal: 4,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.archive_outlined,
+                  size: 20,
+                  color: Colors.grey.shade700,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Archived Habits',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.grey.shade800,
+                  ),
+                ),
+                const Spacer(),
+                Icon(
+                  Icons.chevron_right,
+                  color: Colors.grey.shade600,
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              HomeHeader(),
-              SizedBox(height: 24),
-              WeeklyDateSelector(
-              selectedDate: selectedDate,
-              onDateSelected: (date) {
-                setState(() {
-                  selectedDate = date;
-                });
-              },
-            ),
-            SizedBox(height: 24),
+          padding: const EdgeInsets.all(20),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const HomeHeader(),
 
-            TodayHabitSection(
-              selectedDate: selectedDate,
+                const SizedBox(height: 24),
+
+                WeeklyDateSelector(
+                  selectedDate: selectedDate,
+                  onDateSelected: (date) {
+                    setState(() {
+                      selectedDate = date;
+                    });
+                  },
+                ),
+
+                const SizedBox(height: 24),
+
+                const RecommendationSection(),
+
+                buildArchiveEntry(),
+
+                TodayHabitSection(
+                  selectedDate: selectedDate,
+                ),
+              ],
             ),
-            ],
           ),
         ),
       ),
