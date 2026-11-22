@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../../data/schedule_conflict_engine.dart';
@@ -43,7 +44,8 @@ class _ConflictResolutionDialogState
     extends State<ConflictResolutionDialog> {
   static const Color primaryColor = Color(0xFF7256CB);
 
-  final ScheduleConflictEngine _engine = ScheduleConflictEngine();
+  final ScheduleConflictEngine _engine =
+      ScheduleConflictEngine();
 
   late int _targetStartMinutes;
   late List<_EditableProposal> _editableProposals;
@@ -54,7 +56,10 @@ class _ConflictResolutionDialogState
 
     _targetStartMinutes = widget.proposedStartMinutes;
 
+    // Filter target habit from the initial proposals.
+    // The target is represented separately in the planner.
     _editableProposals = widget.analysis.proposals
+        .where((proposal) => !_isTarget(proposal.habit))
         .map(
           (proposal) => _EditableProposal(
             proposal: proposal,
@@ -67,9 +72,9 @@ class _ConflictResolutionDialogState
     _refreshCascadeCandidates();
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // TIME HELPERS
-  // ==================================================
+  // --------------------------------------------------
 
   String formatMinutes(int minutes) {
     final hour = (minutes ~/ 60) % 24;
@@ -110,9 +115,9 @@ class _ConflictResolutionDialogState
     return picked.hour * 60 + picked.minute;
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // HABIT IDENTITY
-  // ==================================================
+  // --------------------------------------------------
 
   bool _sameHabit(
     Map<String, dynamic> a,
@@ -121,11 +126,41 @@ class _ConflictResolutionDialogState
     final idA = a['id']?.toString();
     final idB = b['id']?.toString();
 
+    // IDs are definitive when both habits have IDs.
     if (idA != null && idB != null) {
       return idA == idB;
     }
 
-    return identical(a, b);
+    // Same reference.
+    if (identical(a, b)) return true;
+
+    // A newly-created target may be copied during
+    // simulation before it receives a persistent ID.
+    final titleA = a['title']?.toString();
+    final titleB = b['title']?.toString();
+
+    final categoryA = a['category']?.toString();
+    final categoryB = b['category']?.toString();
+
+    final durationA = a['duration'];
+    final durationB = b['duration'];
+
+    final priorityA = a['priority']?.toString();
+    final priorityB = b['priority']?.toString();
+
+    if (titleA == null ||
+        titleB == null ||
+        categoryA == null ||
+        categoryB == null ||
+        durationA == null ||
+        durationB == null) {
+      return false;
+    }
+
+    return titleA == titleB &&
+        categoryA == categoryB &&
+        durationA == durationB &&
+        priorityA == priorityB;
   }
 
   bool _isTarget(Map<String, dynamic> habit) {
@@ -150,9 +185,9 @@ class _ConflictResolutionDialogState
     return _proposalForHabit(habit) != null;
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // PROPOSAL HELPERS
-  // ==================================================
+  // --------------------------------------------------
 
   List<ScheduleChangeProposal> get _selectedProposals {
     return _editableProposals
@@ -192,21 +227,21 @@ class _ConflictResolutionDialogState
     return _engine.getStartMinutes(habit);
   }
 
-  // FIXED GETTER
   int get _effectiveTargetStart {
     final targetProposal =
         _proposalForHabit(widget.targetHabit);
 
-    if (targetProposal != null && targetProposal.selected) {
+    if (targetProposal != null &&
+        targetProposal.selected) {
       return targetProposal.startMinutes;
     }
 
     return _targetStartMinutes;
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // SIMULATION
-  // ==================================================
+  // --------------------------------------------------
 
   List<Map<String, dynamic>> get _simulatedSchedule {
     return _engine.buildSimulatedSchedule(
@@ -223,9 +258,9 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // CASCADE DISCOVERY
-  // ==================================================
+  // --------------------------------------------------
 
   void _refreshCascadeCandidates() {
     final simulated = _simulatedSchedule;
@@ -235,8 +270,10 @@ class _ConflictResolutionDialogState
       simulatedSchedule: simulated,
     );
 
-    final affectedHabits = <Map<String, dynamic>>[];
+    final affectedHabits =
+        <Map<String, dynamic>>[];
 
+    // Collect all habits involved in current conflicts.
     for (final conflict in liveConflicts) {
       affectedHabits.add(conflict.habit);
 
@@ -247,9 +284,26 @@ class _ConflictResolutionDialogState
       }
     }
 
+    // Deduplicate the affected list.
+    final uniqueAffectedHabits =
+        <Map<String, dynamic>>[];
+
     for (final habit in affectedHabits) {
+      final duplicate = uniqueAffectedHabits.any(
+        (existing) => _sameHabit(existing, habit),
+      );
+
+      if (!duplicate) {
+        uniqueAffectedHabits.add(habit);
+      }
+    }
+
+    // Generate cascade proposals.
+    for (final habit in uniqueAffectedHabits) {
+      // Target habit is handled separately.
       if (_isTarget(habit)) continue;
 
+      // Do not duplicate an existing proposal.
       if (_hasProposalForHabit(habit)) continue;
 
       final originalStart =
@@ -257,6 +311,8 @@ class _ConflictResolutionDialogState
 
       final duration = habit['duration'] as int;
 
+      // Build occupied schedule excluding the habit
+      // we are attempting to move.
       final occupied = simulated.where(
         (other) => !_sameHabit(other, habit),
       ).toList();
@@ -296,47 +352,54 @@ class _ConflictResolutionDialogState
     }
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // VALIDATION
-  // ==================================================
+  // --------------------------------------------------
 
   bool _validateSelectedSchedule() {
     final simulated = _simulatedSchedule;
 
+    // Validate time boundaries.
     for (final habit in simulated) {
       final start = _engine.getStartMinutes(habit);
       final end = _engine.getEndMinutes(habit);
 
-      if (start < 0 || end > 1440 || end <= start) {
+      if (start < 0 ||
+          end > 1440 ||
+          end <= start) {
         return false;
       }
     }
 
+    // No overlapping intervals allowed.
     return _engine.detectScheduleConflicts(
       simulatedSchedule: simulated,
     ).isEmpty;
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // TARGET TIME
-  // ==================================================
+  // --------------------------------------------------
 
   Future<void> chooseTargetTime() async {
-    final picked = await pickTime(_effectiveTargetStart);
+    final picked = await pickTime(
+      _effectiveTargetStart,
+    );
 
     if (picked == null || !mounted) return;
 
     Navigator.of(context).pop(
       ConflictResolutionResult(
-        action: ConflictResolutionAction.chooseAnotherTime,
+        action:
+            ConflictResolutionAction.chooseAnotherTime,
         selectedStartMinutes: picked,
       ),
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // UI HELPERS
-  // ==================================================
+  // --------------------------------------------------
 
   Widget _buildPriorityBadge(String priority) {
     final color = priorityColor(priority);
@@ -372,9 +435,9 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // LIVE CONFLICT LIST
-  // ==================================================
+  // --------------------------------------------------
 
   Widget _buildLiveConflictItem(
     ScheduleConflict conflict,
@@ -386,14 +449,21 @@ class _ConflictResolutionDialogState
       return const SizedBox.shrink();
     }
 
-    final startA = _engine.getStartMinutes(habitA);
-    final endA = _engine.getEndMinutes(habitA);
+    final startA =
+        _engine.getStartMinutes(habitA);
 
-    final startB = _engine.getStartMinutes(habitB);
-    final endB = _engine.getEndMinutes(habitB);
+    final endA =
+        _engine.getEndMinutes(habitA);
+
+    final startB =
+        _engine.getStartMinutes(habitB);
+
+    final endB =
+        _engine.getEndMinutes(habitB);
 
     final overlapDuration =
-        conflict.overlapEnd - conflict.overlapStart;
+        conflict.overlapEnd -
+        conflict.overlapStart;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -406,13 +476,15 @@ class _ConflictResolutionDialogState
         ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Expanded(
                 child: Text(
-                  habitA['title']?.toString() ?? 'Habit',
+                  habitA['title']?.toString() ??
+                      'Habit',
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
@@ -420,13 +492,15 @@ class _ConflictResolutionDialogState
                 ),
               ),
               _buildPriorityBadge(
-                habitA['priority']?.toString() ?? 'Medium',
+                habitA['priority']?.toString() ??
+                    'Medium',
               ),
             ],
           ),
           const SizedBox(height: 5),
           Text(
-            '${formatMinutes(startA)} – ${formatMinutes(endA)}',
+            '${formatMinutes(startA)} – '
+            '${formatMinutes(endA)}',
             style: TextStyle(
               fontSize: 12,
               color: Colors.grey.shade700,
@@ -443,7 +517,8 @@ class _ConflictResolutionDialogState
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  habitB['title']?.toString() ?? 'Habit',
+                  habitB['title']?.toString() ??
+                      'Habit',
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
@@ -451,13 +526,15 @@ class _ConflictResolutionDialogState
                 ),
               ),
               _buildPriorityBadge(
-                habitB['priority']?.toString() ?? 'Medium',
+                habitB['priority']?.toString() ??
+                    'Medium',
               ),
             ],
           ),
           const SizedBox(height: 5),
           Text(
-            '${formatMinutes(startB)} – ${formatMinutes(endB)}',
+            '${formatMinutes(startB)} – '
+            '${formatMinutes(endB)}',
             style: TextStyle(
               fontSize: 12,
               color: Colors.grey.shade700,
@@ -477,9 +554,9 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // PROPOSAL CARD
-  // ==================================================
+  // --------------------------------------------------
 
   Widget _buildProposalCard(int index) {
     final item = _editableProposals[index];
@@ -487,13 +564,18 @@ class _ConflictResolutionDialogState
     final habit = proposal.habit;
 
     final priority =
-        habit['priority']?.toString() ?? 'Medium';
+        habit['priority']?.toString() ??
+        'Medium';
 
     final title =
-        habit['title']?.toString() ?? 'Habit';
+        habit['title']?.toString() ??
+        'Habit';
 
-    final originalStart = proposal.originalStartMinutes;
-    final originalEnd = originalStart + proposal.duration;
+    final originalStart =
+        proposal.originalStartMinutes;
+
+    final originalEnd =
+        originalStart + proposal.duration;
 
     final newStart = item.startMinutes;
     final newEnd = newStart + proposal.duration;
@@ -519,7 +601,8 @@ class _ConflictResolutionDialogState
         ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
         children: [
           Row(
             children: [
@@ -527,7 +610,8 @@ class _ConflictResolutionDialogState
                 value: item.selected,
                 onChanged: (value) {
                   setState(() {
-                    item.selected = value ?? false;
+                    item.selected =
+                        value ?? false;
                   });
 
                   _onProposalChanged();
@@ -547,7 +631,8 @@ class _ConflictResolutionDialogState
             ],
           ),
           Padding(
-            padding: const EdgeInsets.only(left: 12),
+            padding:
+                const EdgeInsets.only(left: 12),
             child: Text(
               item.cascadeCandidate
                   ? 'New cascade conflict'
@@ -562,9 +647,11 @@ class _ConflictResolutionDialogState
           ),
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.only(left: 12),
+            padding:
+                const EdgeInsets.only(left: 12),
             child: Text(
-              'Original: ${formatMinutes(originalStart)} – '
+              'Original: '
+              '${formatMinutes(originalStart)} – '
               '${formatMinutes(originalEnd)}',
               style: TextStyle(
                 fontSize: 12,
@@ -575,12 +662,18 @@ class _ConflictResolutionDialogState
           const SizedBox(height: 10),
           if (item.selected)
             Padding(
-              padding: const EdgeInsets.only(left: 12),
+              padding:
+                  const EdgeInsets.only(left: 12),
               child: InkWell(
                 onTap: () async {
-                  final picked = await pickTime(item.startMinutes);
+                  final picked = await pickTime(
+                    item.startMinutes,
+                  );
 
-                  if (picked == null || !mounted) return;
+                  if (picked == null ||
+                      !mounted) {
+                    return;
+                  }
 
                   setState(() {
                     item.startMinutes = picked;
@@ -588,17 +681,21 @@ class _ConflictResolutionDialogState
 
                   _onProposalChanged();
                 },
-                borderRadius: BorderRadius.circular(10),
+                borderRadius:
+                    BorderRadius.circular(10),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
+                  padding:
+                      const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius:
+                        BorderRadius.circular(10),
                     border: Border.all(
-                      color: Colors.green.shade200,
+                      color:
+                          Colors.green.shade200,
                     ),
                   ),
                   child: Row(
@@ -614,8 +711,10 @@ class _ConflictResolutionDialogState
                           '${formatMinutes(newStart)} – '
                           '${formatMinutes(newEnd)}',
                           style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF166534),
+                            fontWeight:
+                                FontWeight.w700,
+                            color:
+                                Color(0xFF166534),
                           ),
                         ),
                       ),
@@ -631,9 +730,11 @@ class _ConflictResolutionDialogState
             )
           else
             Padding(
-              padding: const EdgeInsets.only(left: 12),
+              padding:
+                  const EdgeInsets.only(left: 12),
               child: Text(
-                'Suggested: ${formatMinutes(newStart)} – '
+                'Suggested: '
+                '${formatMinutes(newStart)} – '
                 '${formatMinutes(newEnd)}',
                 style: TextStyle(
                   fontSize: 12,
@@ -643,9 +744,11 @@ class _ConflictResolutionDialogState
             ),
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.only(left: 12),
+            padding:
+                const EdgeInsets.only(left: 12),
             child: Text(
-              '${proposal.duration} minutes · Duration preserved',
+              '${proposal.duration} minutes · '
+              'Duration preserved',
               style: TextStyle(
                 fontSize: 11,
                 color: item.selected
@@ -659,22 +762,26 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // TARGET CARD
-  // ==================================================
+  // --------------------------------------------------
 
   Widget _buildTargetCard() {
     final target = widget.targetHabit;
 
     final title =
-        target['title']?.toString() ?? 'Habit';
+        target['title']?.toString() ??
+        'Habit';
 
     final priority =
-        target['priority']?.toString() ?? 'Medium';
+        target['priority']?.toString() ??
+        'Medium';
 
-    final duration = target['duration'] as int;
+    final duration =
+        target['duration'] as int;
 
-    final end = _effectiveTargetStart + duration;
+    final end =
+        _effectiveTargetStart + duration;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -683,7 +790,8 @@ class _ConflictResolutionDialogState
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
         children: [
           const Text(
             'NEW HABIT',
@@ -731,11 +839,13 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // VALIDATION MESSAGE
-  // ==================================================
+  // --------------------------------------------------
 
-  Widget _buildValidationMessage(bool valid) {
+  Widget _buildValidationMessage(
+    bool valid,
+  ) {
     final conflicts = _liveConflicts;
 
     return Container(
@@ -748,22 +858,26 @@ class _ConflictResolutionDialogState
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
         children: [
           Icon(
             valid
                 ? Icons.check_circle_outline
                 : Icons.warning_amber_rounded,
-            color: valid ? Colors.green : Colors.red,
+            color:
+                valid ? Colors.green : Colors.red,
             size: 20,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               valid
-                  ? 'The simulated schedule has no overlapping intervals.'
-                  : '${conflicts.length} conflict(s) remain in the '
-                      'simulated schedule. Select or adjust additional '
+                  ? 'The simulated schedule has no '
+                      'overlapping intervals.'
+                  : '${conflicts.length} conflict(s) '
+                      'remain in the simulated schedule. '
+                      'Select or adjust additional '
                       'habits to resolve them.',
               style: TextStyle(
                 fontSize: 12,
@@ -778,9 +892,9 @@ class _ConflictResolutionDialogState
     );
   }
 
-  // ==================================================
+  // --------------------------------------------------
   // BUILD
-  // ==================================================
+  // --------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -788,28 +902,34 @@ class _ConflictResolutionDialogState
     final conflicts = _liveConflicts;
 
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+      insetPadding:
+          const EdgeInsets.symmetric(horizontal: 20),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius:
+            BorderRadius.circular(24),
       ),
       child: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment:
+                CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF3E0),
-                      borderRadius: BorderRadius.circular(14),
+                      color:
+                          const Color(0xFFFFF3E0),
+                      borderRadius:
+                          BorderRadius.circular(14),
                     ),
                     child: const Icon(
                       Icons.warning_amber_rounded,
-                      color: Color(0xFFD97706),
+                      color:
+                          Color(0xFFD97706),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -848,11 +968,14 @@ class _ConflictResolutionDialogState
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
-                    borderRadius: BorderRadius.circular(12),
+                    color:
+                        const Color(0xFFE8F5E9),
+                    borderRadius:
+                        BorderRadius.circular(12),
                   ),
                   child: const Text(
-                    'No conflicts detected in the current simulation.',
+                    'No conflicts detected in the '
+                    'current simulation.',
                     style: TextStyle(
                       color: Colors.green,
                       fontSize: 12,
@@ -860,11 +983,15 @@ class _ConflictResolutionDialogState
                   ),
                 )
               else
-                ...conflicts.map(_buildLiveConflictItem),
+                ...conflicts.map(
+                  _buildLiveConflictItem,
+                ),
 
               const SizedBox(height: 18),
 
-              _sectionTitle('RESCHEDULING OPTIONS'),
+              _sectionTitle(
+                'RESCHEDULING OPTIONS',
+              ),
 
               const SizedBox(height: 10),
 
@@ -872,8 +999,10 @@ class _ConflictResolutionDialogState
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF3E0),
-                    borderRadius: BorderRadius.circular(16),
+                    color:
+                        const Color(0xFFFFF3E0),
+                    borderRadius:
+                        BorderRadius.circular(16),
                   ),
                   child: const Text(
                     'No rescheduling proposals are available.',
@@ -901,7 +1030,8 @@ class _ConflictResolutionDialogState
                           Navigator.of(context).pop(
                             ConflictResolutionResult(
                               action:
-                                  ConflictResolutionAction.acceptSuggestion,
+                                  ConflictResolutionAction
+                                      .acceptSuggestion,
                               selectedStartMinutes:
                                   _effectiveTargetStart,
                               approvedProposals:
@@ -910,17 +1040,22 @@ class _ConflictResolutionDialogState
                           );
                         }
                       : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
+                  style:
+                      ElevatedButton.styleFrom(
+                    backgroundColor:
+                        primaryColor,
                     foregroundColor: Colors.white,
                     disabledBackgroundColor:
                         Colors.grey.shade300,
                     elevation: 0,
-                    padding: const EdgeInsets.symmetric(
+                    padding:
+                        const EdgeInsets.symmetric(
                       vertical: 14,
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                    shape:
+                        RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(14),
                     ),
                   ),
                   child: Text(
@@ -940,13 +1075,18 @@ class _ConflictResolutionDialogState
                 width: double.infinity,
                 child: OutlinedButton(
                   onPressed: chooseTargetTime,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: primaryColor,
-                    padding: const EdgeInsets.symmetric(
+                  style:
+                      OutlinedButton.styleFrom(
+                    foregroundColor:
+                        primaryColor,
+                    padding:
+                        const EdgeInsets.symmetric(
                       vertical: 14,
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                    shape:
+                        RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(14),
                     ),
                   ),
                   child: const Text(
@@ -967,7 +1107,8 @@ class _ConflictResolutionDialogState
                     Navigator.of(context).pop(
                       const ConflictResolutionResult(
                         action:
-                            ConflictResolutionAction.keepOriginal,
+                            ConflictResolutionAction
+                                .keepOriginal,
                       ),
                     );
                   },
@@ -982,7 +1123,8 @@ class _ConflictResolutionDialogState
 
               Center(
                 child: TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: () =>
+                      Navigator.of(context).pop(),
                   child: const Text(
                     'Cancel',
                     style: TextStyle(
@@ -999,9 +1141,9 @@ class _ConflictResolutionDialogState
   }
 }
 
-// ==================================================
+// --------------------------------------------------
 // EDITABLE PROPOSAL
-// ==================================================
+// --------------------------------------------------
 
 class _EditableProposal {
   final ScheduleChangeProposal proposal;

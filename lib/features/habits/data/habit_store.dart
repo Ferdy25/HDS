@@ -125,15 +125,24 @@ class HabitStore extends ChangeNotifier {
     bool allowConflicts = false,
   }) {
     final key = dateKey(date);
-
     final existing = habitsByDate[key] ?? [];
 
-    // Build a detached working copy.
+    // Create a detached working copy.
     final working = existing
         .map((habit) => Map<String, dynamic>.from(habit))
         .toList();
 
-    // Apply proposals to the working copy only.
+    // Validate existing data before making any changes.
+    for (final habit in working) {
+      if (!_isValidHabit(habit)) {
+        return false;
+      }
+    }
+
+    // Prevent duplicate proposal IDs.
+    final proposedIds = <String>{};
+
+    // Apply proposals to the detached working copy.
     for (final proposal in proposals) {
       final proposalId = proposal.habit['id']?.toString();
 
@@ -141,20 +150,31 @@ class HabitStore extends ChangeNotifier {
         return false;
       }
 
+      if (!proposedIds.add(proposalId)) {
+        return false;
+      }
+
       final index = working.indexWhere(
         (habit) => habit['id'].toString() == proposalId,
       );
 
-      // Proposal must refer to an existing habit
-      // belonging to the selected date.
+      // Proposal must refer to a habit on this date.
       if (index == -1) {
+        return false;
+      }
+
+      final currentHabit = working[index];
+
+      // Verify proposal identity and duration.
+      if (currentHabit['duration'] != proposal.duration) {
         return false;
       }
 
       final newStart = proposal.proposedStartMinutes;
 
       if (newStart < 0 ||
-          newStart + proposal.duration > 1440) {
+          newStart + proposal.duration > 1440 ||
+          proposal.duration <= 0) {
         return false;
       }
 
@@ -162,16 +182,35 @@ class HabitStore extends ChangeNotifier {
       working[index]['startMinute'] = newStart % 60;
     }
 
-    if (targetStartMinutes < 0 ||
-        targetStartMinutes + targetDuration > 1440 ||
-        targetDuration <= 0) {
+    // Validate target habit.
+    if (targetTitle.trim().isEmpty ||
+        targetDuration <= 0 ||
+        targetStartMinutes < 0 ||
+        targetStartMinutes + targetDuration > 1440) {
       return false;
     }
 
-    // Add the new habit to the working schedule.
+    // Validate the entire resulting schedule.
+    if (!allowConflicts && _hasOverlaps(workingWithTarget(
+      working,
+      targetDuration,
+      targetStartMinutes,
+    ))) {
+      return false;
+    }
+
+    // Generate target ID only after validation.
+    final targetId = _generateId();
+
+    // Protect against unexpected duplicate IDs.
+    if (working.any((habit) => habit['id'] == targetId)) {
+      return false;
+    }
+
+    // Add the target to the working copy.
     working.add({
-      'id': _generateId(),
-      'title': targetTitle,
+      'id': targetId,
+      'title': targetTitle.trim(),
       'category': targetCategory,
       'duration': targetDuration,
       'startHour': targetStartMinutes ~/ 60,
@@ -180,14 +219,12 @@ class HabitStore extends ChangeNotifier {
       'completed': false,
     });
 
-    // Validate the entire resulting schedule.
-    if (!allowConflicts && !_hasOverlaps(working)) {
-      // No conflicts found.
-    } else if (!allowConflicts && _hasOverlaps(working)) {
+    // Final validation before commit.
+    if (!allowConflicts && _hasOverlaps(working)) {
       return false;
     }
 
-    // Commit only after all validation has passed.
+    // Commit atomically.
     habitsByDate[key] = working;
 
     notifyListeners();
@@ -195,6 +232,54 @@ class HabitStore extends ChangeNotifier {
     return true;
   }
 
+  // CREATE A SIMULATED SCHEDULE INCLUDING THE TARGET
+  List<Map<String, dynamic>> workingWithTarget(
+    List<Map<String, dynamic>> working,
+    int targetDuration,
+    int targetStartMinutes,
+  ) {
+    final simulated = working
+        .map((habit) => Map<String, dynamic>.from(habit))
+        .toList();
+
+    simulated.add({
+      'id': '__transaction_target__',
+      'duration': targetDuration,
+      'startHour': targetStartMinutes ~/ 60,
+      'startMinute': targetStartMinutes % 60,
+    });
+
+    return simulated;
+  }
+
+  // BASIC HABIT VALIDATION
+  bool _isValidHabit(Map<String, dynamic> habit) {
+    final duration = habit['duration'];
+    final startHour = habit['startHour'];
+    final startMinute = habit['startMinute'];
+    final id = habit['id'];
+
+    if (id == null ||
+        duration is! int ||
+        startHour is! int ||
+        startMinute is! int) {
+      return false;
+    }
+
+    if (duration <= 0 ||
+        startHour < 0 ||
+        startHour > 23 ||
+        startMinute < 0 ||
+        startMinute > 59) {
+      return false;
+    }
+
+    final start = startHour * 60 + startMinute;
+
+    return start + duration <= 1440;
+  }
+
+  // OVERLAP DETECTION
   bool _hasOverlaps(List<Map<String, dynamic>> habits) {
     for (var i = 0; i < habits.length; i++) {
       final habitA = habits[i];
@@ -214,6 +299,8 @@ class HabitStore extends ChangeNotifier {
 
         final endB = startB + (habitB['duration'] as int);
 
+        // Half-open interval:
+        // 07:00-07:30 and 07:30-08:00 are valid.
         if (startA < endB && startB < endA) {
           return true;
         }
