@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+
 import '../data/habit_store.dart';
+import '../../schedule/data/schedule_conflict_engine.dart';
+import '../../schedule/presentation/widgets/conflict_resolution_dialog.dart';
 
 class EditHabitScreen extends StatefulWidget {
   final Map<String, dynamic> habit;
@@ -16,12 +19,19 @@ class EditHabitScreen extends StatefulWidget {
 }
 
 class _EditHabitScreenState extends State<EditHabitScreen> {
+  static const Color primaryColor = Color(0xFF8B7CF6);
+
   late TextEditingController nameController;
   late TextEditingController durationController;
 
   late String selectedCategory;
   late String selectedPriority;
   late TimeOfDay selectedTime;
+
+  final ScheduleConflictEngine _conflictEngine =
+      ScheduleConflictEngine();
+
+  bool _isSaving = false;
 
   final List<String> categories = [
     'Health',
@@ -50,7 +60,6 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     );
 
     selectedCategory = widget.habit['category'] ?? 'Other';
-
     selectedPriority = widget.habit['priority'] ?? 'Medium';
 
     selectedTime = TimeOfDay(
@@ -65,6 +74,9 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     durationController.dispose();
     super.dispose();
   }
+
+  int get _startMinutes =>
+      selectedTime.hour * 60 + selectedTime.minute;
 
   Future<void> pickTime() async {
     final picked = await showTimePicker(
@@ -92,9 +104,82 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     }
   }
 
-  void saveHabit() {
+  Map<String, dynamic> _buildDraftHabit(int duration) {
+    // Keep the original habit ID.
+    return Map<String, dynamic>.from(widget.habit)
+      ..['title'] = nameController.text.trim()
+      ..['category'] = selectedCategory
+      ..['duration'] = duration
+      ..['startHour'] = selectedTime.hour
+      ..['startMinute'] = selectedTime.minute
+      ..['priority'] = selectedPriority;
+  }
+
+  Future<ConflictResolutionResult?> _resolveConflict({
+    required Map<String, dynamic> targetHabit,
+    required int proposedStartMinutes,
+    required List<Map<String, dynamic>> dailyHabits,
+  }) async {
+    var currentStart = proposedStartMinutes;
+
+    while (mounted) {
+      final analysis = _conflictEngine.analyze(
+        targetHabit: targetHabit,
+        proposedStartMinutes: currentStart,
+        dailyHabits: dailyHabits,
+      );
+
+      if (!analysis.hasConflict) {
+        return ConflictResolutionResult(
+          action: ConflictResolutionAction.acceptSuggestion,
+          selectedStartMinutes: currentStart,
+        );
+      }
+
+      final result = await showDialog<ConflictResolutionResult>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return ConflictResolutionDialog(
+            targetHabit: targetHabit,
+            proposedStartMinutes: currentStart,
+            analysis: analysis,
+            dailyHabits: dailyHabits,
+          );
+        },
+      );
+
+      if (!mounted || result == null) {
+        return null;
+      }
+
+      switch (result.action) {
+        case ConflictResolutionAction.acceptSuggestion:
+          return result;
+
+        case ConflictResolutionAction.chooseAnotherTime:
+          if (result.selectedStartMinutes == null) {
+            return null;
+          }
+
+          currentStart = result.selectedStartMinutes!;
+          continue;
+
+        case ConflictResolutionAction.keepOriginal:
+          return result;
+      }
+    }
+
+    return null;
+  }
+
+  Future<void> saveHabit() async {
+    if (_isSaving) return;
+
     final name = nameController.text.trim();
-    final duration = int.tryParse(durationController.text.trim());
+    final duration = int.tryParse(
+      durationController.text.trim(),
+    );
 
     if (name.isEmpty || duration == null || duration <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -107,17 +192,173 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
       return;
     }
 
-    habitStore.updateHabit(
-      widget.habit,
-      title: name,
-      category: selectedCategory,
-      duration: duration,
-      startHour: selectedTime.hour,
-      startMinute: selectedTime.minute,
-      priority: selectedPriority,
-    );
+    if (_startMinutes + duration > 1440) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This habit cannot extend beyond midnight.',
+          ),
+        ),
+      );
+      return;
+    }
 
-    Navigator.pop(context);
+    setState(() {
+      _isSaving = true;
+    });
+
+    try {
+      final targetHabit = _buildDraftHabit(duration);
+
+      // Retrieve the selected day's habits.
+      final dailyHabits = habitStore
+          .habitsForDate(widget.selectedDate)
+          .map((habit) => Map<String, dynamic>.from(habit))
+          .toList();
+
+      // Locate the original target by ID.
+      final targetIndex = dailyHabits.indexWhere(
+        (habit) => _conflictEngine.sameHabit(
+          habit,
+          widget.habit,
+        ),
+      );
+
+      if (targetIndex == -1) {
+        throw Exception(
+          'The habit could not be found on the selected date.',
+        );
+      }
+
+      // Replace the target in the simulation.
+      dailyHabits[targetIndex] =
+          Map<String, dynamic>.from(targetHabit);
+
+      // Resolve conflicts.
+      final result = await _resolveConflict(
+        targetHabit: targetHabit,
+        proposedStartMinutes: _startMinutes,
+        dailyHabits: dailyHabits,
+      );
+
+      if (!mounted || result == null) {
+        return;
+      }
+
+      final resolvedStart =
+          result.selectedStartMinutes ?? _startMinutes;
+
+      final allowConflicts =
+          result.action ==
+              ConflictResolutionAction.keepOriginal;
+
+      final approvedProposals =
+          result.action ==
+                  ConflictResolutionAction.acceptSuggestion
+              ? result.approvedProposals
+              : <ScheduleChangeProposal>[];
+
+      // Simulate the complete schedule before committing.
+      final simulatedSchedule =
+          _conflictEngine.buildSimulatedSchedule(
+        dailyHabits: dailyHabits,
+        targetHabit: targetHabit,
+        targetStartMinutes: resolvedStart,
+        proposals: approvedProposals,
+      );
+
+      final remainingConflicts =
+          _conflictEngine.detectScheduleConflicts(
+        simulatedSchedule: simulatedSchedule,
+      );
+
+      if (!allowConflicts &&
+          remainingConflicts.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The proposed schedule still contains conflicts.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      // Exclude the target itself from cascade proposals.
+      final filteredProposals =
+          approvedProposals.where((proposal) {
+        return !_conflictEngine.sameHabit(
+          proposal.habit,
+          widget.habit,
+        );
+      }).toList();
+
+      // Atomic transaction: edit target + approved cascade.
+      final success =
+          habitStore.applyEditScheduleTransaction(
+        date: widget.selectedDate,
+        targetHabit: targetHabit,
+        targetStartMinutes: resolvedStart,
+        proposals: filteredProposals,
+        allowConflicts: allowConflicts,
+      );
+
+      if (!success) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Unable to apply schedule changes. '
+                'The schedule may have changed or contains conflicts.',
+              ),
+            ),
+          );
+        }
+
+        return;
+      }
+
+      if (!mounted) return;
+
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unable to save habit: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+        });
+      }
+    }
+  }
+
+  Widget _buildLabel(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration({
+    String? hint,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      filled: true,
+      fillColor: Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+    );
   }
 
   @override
@@ -140,49 +381,24 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Habit Name',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
+            _buildLabel('Habit Name'),
             const SizedBox(height: 8),
 
             TextField(
               controller: nameController,
-              decoration: InputDecoration(
-                hintText: 'Enter habit name',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+              decoration: _inputDecoration(
+                hint: 'Enter habit name',
               ),
             ),
 
             const SizedBox(height: 24),
 
-            const Text(
-              'Category',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
+            _buildLabel('Category'),
             const SizedBox(height: 8),
 
             DropdownButtonFormField<String>(
               initialValue: selectedCategory,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
+              decoration: _inputDecoration(),
               items: categories.map((category) {
                 return DropdownMenuItem(
                   value: category,
@@ -200,25 +416,12 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
 
             const SizedBox(height: 24),
 
-            const Text(
-              'Priority',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
+            _buildLabel('Priority'),
             const SizedBox(height: 8),
 
             DropdownButtonFormField<String>(
               initialValue: selectedPriority,
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
+              decoration: _inputDecoration(),
               items: priorities.map((priority) {
                 return DropdownMenuItem(
                   value: priority,
@@ -260,38 +463,20 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
 
             const SizedBox(height: 24),
 
-            const Text(
-              'Duration (minutes)',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
+            _buildLabel('Duration (minutes)'),
             const SizedBox(height: 8),
 
             TextField(
               controller: durationController,
               keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                hintText: 'Duration in minutes',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+              decoration: _inputDecoration(
+                hint: 'Duration in minutes',
               ),
             ),
 
             const SizedBox(height: 24),
 
-            const Text(
-              'Start Time',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
+            _buildLabel('Start Time'),
             const SizedBox(height: 8),
 
             InkWell(
@@ -311,13 +496,16 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
                   children: [
                     const Icon(Icons.access_time),
                     const SizedBox(width: 12),
+
                     Text(
                       selectedTime.format(context),
                       style: const TextStyle(
                         fontSize: 16,
                       ),
                     ),
+
                     const Spacer(),
+
                     const Icon(Icons.chevron_right),
                   ],
                 ),
@@ -330,22 +518,33 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
               width: double.infinity,
               height: 54,
               child: ElevatedButton(
-                onPressed: saveHabit,
+                onPressed: _isSaving ? null : saveHabit,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF8B7CF6),
+                  backgroundColor: primaryColor,
                   foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      Colors.grey.shade300,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                child: const Text(
-                  'Save Changes',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
-                  ),
-                ),
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Save Changes',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 16,
+                        ),
+                      ),
               ),
             ),
           ],

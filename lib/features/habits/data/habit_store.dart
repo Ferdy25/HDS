@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../../schedule/data/schedule_conflict_engine.dart';
@@ -71,7 +70,6 @@ class HabitStore extends ChangeNotifier {
 
   String _generateId() {
     _idCounter++;
-
     return 'habit-${DateTime.now().microsecondsSinceEpoch}-$_idCounter';
   }
 
@@ -113,7 +111,7 @@ class HabitStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // TRANSACTIONAL SCHEDULE UPDATE
+  // CREATE TRANSACTION
   bool applyScheduleTransaction({
     required DateTime date,
     required String targetTitle,
@@ -127,30 +125,22 @@ class HabitStore extends ChangeNotifier {
     final key = dateKey(date);
     final existing = habitsByDate[key] ?? [];
 
-    // Create a detached working copy.
     final working = existing
         .map((habit) => Map<String, dynamic>.from(habit))
         .toList();
 
-    // Validate existing data before making any changes.
     for (final habit in working) {
-      if (!_isValidHabit(habit)) {
-        return false;
-      }
+      if (!_isValidHabit(habit)) return false;
     }
 
-    // Prevent duplicate proposal IDs.
     final proposedIds = <String>{};
 
-    // Apply proposals to the detached working copy.
     for (final proposal in proposals) {
       final proposalId = proposal.habit['id']?.toString();
 
-      if (proposalId == null || proposalId.isEmpty) {
-        return false;
-      }
-
-      if (!proposedIds.add(proposalId)) {
+      if (proposalId == null ||
+          proposalId.isEmpty ||
+          !proposedIds.add(proposalId)) {
         return false;
       }
 
@@ -158,14 +148,10 @@ class HabitStore extends ChangeNotifier {
         (habit) => habit['id'].toString() == proposalId,
       );
 
-      // Proposal must refer to a habit on this date.
-      if (index == -1) {
-        return false;
-      }
+      if (index == -1) return false;
 
       final currentHabit = working[index];
 
-      // Verify proposal identity and duration.
       if (currentHabit['duration'] != proposal.duration) {
         return false;
       }
@@ -182,7 +168,6 @@ class HabitStore extends ChangeNotifier {
       working[index]['startMinute'] = newStart % 60;
     }
 
-    // Validate target habit.
     if (targetTitle.trim().isEmpty ||
         targetDuration <= 0 ||
         targetStartMinutes < 0 ||
@@ -190,24 +175,23 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
-    // Validate the entire resulting schedule.
-    if (!allowConflicts && _hasOverlaps(workingWithTarget(
-      working,
-      targetDuration,
-      targetStartMinutes,
-    ))) {
+    if (!allowConflicts &&
+        _hasOverlaps(
+          workingWithTarget(
+            working,
+            targetDuration,
+            targetStartMinutes,
+          ),
+        )) {
       return false;
     }
 
-    // Generate target ID only after validation.
     final targetId = _generateId();
 
-    // Protect against unexpected duplicate IDs.
     if (working.any((habit) => habit['id'] == targetId)) {
       return false;
     }
 
-    // Add the target to the working copy.
     working.add({
       'id': targetId,
       'title': targetTitle.trim(),
@@ -219,12 +203,10 @@ class HabitStore extends ChangeNotifier {
       'completed': false,
     });
 
-    // Final validation before commit.
     if (!allowConflicts && _hasOverlaps(working)) {
       return false;
     }
 
-    // Commit atomically.
     habitsByDate[key] = working;
 
     notifyListeners();
@@ -232,7 +214,132 @@ class HabitStore extends ChangeNotifier {
     return true;
   }
 
-  // CREATE A SIMULATED SCHEDULE INCLUDING THE TARGET
+  // EDIT TRANSACTION
+  // Updates the existing habit using its original ID.
+  // Cascade proposals and target edit are committed together.
+  bool applyEditScheduleTransaction({
+    required DateTime date,
+    required Map<String, dynamic> targetHabit,
+    required int targetStartMinutes,
+    required List<ScheduleChangeProposal> proposals,
+    bool allowConflicts = false,
+  }) {
+    final key = dateKey(date);
+    final existing = habitsByDate[key];
+
+    if (existing == null || existing.isEmpty) {
+      return false;
+    }
+
+    final targetId = targetHabit['id']?.toString();
+
+    if (targetId == null || targetId.isEmpty) {
+      return false;
+    }
+
+    // Create a detached working copy.
+    final working = existing
+        .map((habit) => Map<String, dynamic>.from(habit))
+        .toList();
+
+    // Find original target by ID.
+    final targetIndex = working.indexWhere(
+      (habit) => habit['id']?.toString() == targetId,
+    );
+
+    if (targetIndex == -1) {
+      return false;
+    }
+
+    // Validate all existing schedule records.
+    for (final habit in working) {
+      if (!_isValidHabit(habit)) {
+        return false;
+      }
+    }
+
+    // Validate edited target data.
+    final duration = targetHabit['duration'];
+    final title = targetHabit['title'];
+    final category = targetHabit['category'];
+    final priority = targetHabit['priority'];
+
+    if (title is! String ||
+        title.trim().isEmpty ||
+        category is! String ||
+        duration is! int ||
+        duration <= 0 ||
+        targetStartMinutes < 0 ||
+        targetStartMinutes + duration > 1440) {
+      return false;
+    }
+
+    // Prevent duplicate proposals and ensure they refer to
+    // existing habits on the selected date.
+    final proposalIds = <String>{};
+
+    for (final proposal in proposals) {
+      final proposalId = proposal.habit['id']?.toString();
+
+      if (proposalId == null ||
+          proposalId.isEmpty ||
+          proposalId == targetId ||
+          !proposalIds.add(proposalId)) {
+        return false;
+      }
+
+      final index = working.indexWhere(
+        (habit) => habit['id']?.toString() == proposalId,
+      );
+
+      if (index == -1) {
+        return false;
+      }
+
+      final currentHabit = working[index];
+
+      if (currentHabit['duration'] != proposal.duration) {
+        return false;
+      }
+
+      final proposedStart = proposal.proposedStartMinutes;
+
+      if (proposedStart < 0 ||
+          proposedStart + proposal.duration > 1440 ||
+          proposal.duration <= 0) {
+        return false;
+      }
+
+      working[index]['startHour'] = proposedStart ~/ 60;
+      working[index]['startMinute'] = proposedStart % 60;
+    }
+
+    // Replace target data in the working copy.
+    final editedTarget = working[targetIndex];
+
+    editedTarget['title'] = title.trim();
+    editedTarget['category'] = category;
+    editedTarget['duration'] = duration;
+    editedTarget['startHour'] = targetStartMinutes ~/ 60;
+    editedTarget['startMinute'] = targetStartMinutes % 60;
+    editedTarget['priority'] = priority ?? 'Medium';
+
+    // Preserve target ID and completion status.
+
+    // Validate complete resulting schedule.
+    if (!allowConflicts && _hasOverlaps(working)) {
+      return false;
+    }
+
+    // Atomic commit.
+    habitsByDate[key] = working;
+
+    notifyListeners();
+
+    return true;
+  }
+
+  // SIMULATED SCHEDULE FOR CREATE TRANSACTION
   List<Map<String, dynamic>> workingWithTarget(
     List<Map<String, dynamic>> working,
     int targetDuration,
@@ -284,8 +391,7 @@ class HabitStore extends ChangeNotifier {
     for (var i = 0; i < habits.length; i++) {
       final habitA = habits[i];
 
-      final startA =
-          (habitA['startHour'] as int) * 60 +
+      final startA = (habitA['startHour'] as int) * 60 +
           (habitA['startMinute'] as int);
 
       final endA = startA + (habitA['duration'] as int);
@@ -293,13 +399,12 @@ class HabitStore extends ChangeNotifier {
       for (var j = i + 1; j < habits.length; j++) {
         final habitB = habits[j];
 
-        final startB =
-            (habitB['startHour'] as int) * 60 +
+        final startB = (habitB['startHour'] as int) * 60 +
             (habitB['startMinute'] as int);
 
         final endB = startB + (habitB['duration'] as int);
 
-        // Half-open interval:
+        // Half-open intervals.
         // 07:00-07:30 and 07:30-08:00 are valid.
         if (startA < endB && startB < endA) {
           return true;
@@ -316,7 +421,7 @@ class HabitStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // EDIT HABIT
+  // EDIT HABIT (simple direct edit)
   void updateHabit(
     Map<String, dynamic> habit, {
     required String title,
