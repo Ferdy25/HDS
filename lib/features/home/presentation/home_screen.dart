@@ -7,6 +7,7 @@ import 'widgets/today_habit_section.dart';
 import 'widgets/recommendation_section.dart';
 
 import '../../archive/presentation/archive_screen.dart';
+import '../../date_context/data/date_context_store.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -16,14 +17,31 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  DateTime selectedDate = DateTime.now();
+  DateTime get selectedDate => dateContext.selectedDate;
 
-  // Archive entry
+  @override
+  void initState() {
+    super.initState();
+    dateContext.addListener(_onDateChanged);
+  }
+
+  @override
+  void dispose() {
+    dateContext.removeListener(_onDateChanged);
+    super.dispose();
+  }
+
+  void _onDateChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   Widget buildArchiveEntry() {
     return Padding(
       padding: const EdgeInsets.only(
         top: 12,
-        bottom: 20,
+        bottom: 24,
       ),
       child: Material(
         color: Colors.transparent,
@@ -72,9 +90,37 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget buildScheduleHeader() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Daily Schedule',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF25212E),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Your routines for the selected day',
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.grey.shade600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF8F7FC),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -88,11 +134,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 WeeklyDateSelector(
                   selectedDate: selectedDate,
-                  onDateSelected: (date) {
-                    setState(() {
-                      selectedDate = date;
-                    });
-                  },
+                  onDateSelected: dateContext.selectDate,
                 ),
 
                 const SizedBox(height: 24),
@@ -100,6 +142,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 const RecommendationSection(),
 
                 buildArchiveEntry(),
+
+                buildScheduleHeader(),
 
                 TodayHabitSection(
                   selectedDate: selectedDate,

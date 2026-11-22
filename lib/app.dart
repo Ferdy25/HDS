@@ -1,14 +1,15 @@
-import 'package:flutter/material.dart';
-import 'features/home/presentation/home_screen.dart';
 
-class HDSApp extends StatelessWidget{
+import 'package:flutter/material.dart';
+import 'features/navigation/presentation/main_navigation_screen.dart';
+
+class HDSApp extends StatelessWidget {
   const HDSApp({super.key});
 
   @override
-
-  Widget build(BuildContext context){
+  Widget build(BuildContext context) {
     return MaterialApp(
-      home: HomeScreen(),
+      debugShowCheckedModeBanner: false,
+      home: const MainNavigationScreen(),
     );
   }
 }

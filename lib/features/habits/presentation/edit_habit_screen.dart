@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import '../data/habit_store.dart';
 
@@ -21,6 +20,7 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
   late TextEditingController durationController;
 
   late String selectedCategory;
+  late String selectedPriority;
   late TimeOfDay selectedTime;
 
   final List<String> categories = [
@@ -29,6 +29,12 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     'Learning',
     'Productivity',
     'Other',
+  ];
+
+  final List<String> priorities = [
+    'High',
+    'Medium',
+    'Low',
   ];
 
   @override
@@ -44,6 +50,8 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     );
 
     selectedCategory = widget.habit['category'] ?? 'Other';
+
+    selectedPriority = widget.habit['priority'] ?? 'Medium';
 
     selectedTime = TimeOfDay(
       hour: widget.habit['startHour'] ?? 8,
@@ -64,10 +72,23 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
       initialTime: selectedTime,
     );
 
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         selectedTime = picked;
       });
+    }
+  }
+
+  Color priorityColor(String priority) {
+    switch (priority) {
+      case 'High':
+        return const Color(0xFFC62828);
+      case 'Medium':
+        return const Color(0xFFD97706);
+      case 'Low':
+        return const Color(0xFF64748B);
+      default:
+        return Colors.grey;
     }
   }
 
@@ -78,7 +99,9 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     if (name.isEmpty || duration == null || duration <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please enter a valid habit name and duration.'),
+          content: Text(
+            'Please enter a valid habit name and duration.',
+          ),
         ),
       );
       return;
@@ -91,6 +114,7 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
       duration: duration,
       startHour: selectedTime.hour,
       startMinute: selectedTime.minute,
+      priority: selectedPriority,
     );
 
     Navigator.pop(context);
@@ -172,6 +196,66 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
                   });
                 }
               },
+            ),
+
+            const SizedBox(height: 24),
+
+            const Text(
+              'Priority',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            DropdownButtonFormField<String>(
+              initialValue: selectedPriority,
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              items: priorities.map((priority) {
+                return DropdownMenuItem(
+                  value: priority,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: priorityColor(priority),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(priority),
+                    ],
+                  ),
+                );
+              }).toList(),
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() {
+                    selectedPriority = value;
+                  });
+                }
+              },
+            ),
+
+            const SizedBox(height: 8),
+
+            const Text(
+              'Priority determines how important this habit is '
+              'when schedule conflicts occur.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey,
+              ),
             ),
 
             const SizedBox(height: 24),

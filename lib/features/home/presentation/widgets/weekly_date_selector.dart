@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 class WeeklyDateSelector extends StatefulWidget {
@@ -11,15 +12,33 @@ class WeeklyDateSelector extends StatefulWidget {
   final Function(DateTime) onDateSelected;
 
   @override
-  State<WeeklyDateSelector> createState() => _WeeklyDateSelectorState();
+  State<WeeklyDateSelector> createState() =>
+      _WeeklyDateSelectorState();
 }
 
 class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
   DateTime today = DateTime.now();
-
-  DateTime visibleDate = DateTime.now();
+  late DateTime visibleDate;
 
   double animationDirection = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    visibleDate = widget.selectedDate;
+  }
+
+  @override
+  void didUpdateWidget(covariant WeeklyDateSelector oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (!isSameDate(
+      oldWidget.selectedDate,
+      widget.selectedDate,
+    )) {
+      visibleDate = widget.selectedDate;
+    }
+  }
 
   DateTime getDayDate(int index) {
     return visibleDate.add(Duration(days: index - 2));
@@ -113,7 +132,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                       child: const Text('Today'),
                     )
                   : const SizedBox(
-                      key: const ValueKey('empty_button'),
+                      key: ValueKey('empty_button'),
                     ),
             ),
           ],
@@ -181,7 +200,10 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                     day: displayDay,
                     dateNumber: date.day,
                     month: getMonthName(date),
-                    isSelected: isSameDate(date, widget.selectedDate),
+                    isSelected: isSameDate(
+                      date,
+                      widget.selectedDate,
+                    ),
                   ),
                 );
               }),

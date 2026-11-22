@@ -31,9 +31,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
   }
 
   void refreshUI() {
-    if (mounted) {
-      setState(() {});
-    }
+    if (mounted) setState(() {});
   }
 
   Color getCategoryColor(String category) {
@@ -51,6 +49,32 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     }
   }
 
+  Color getPriorityColor(String priority) {
+    switch (priority) {
+      case 'High':
+        return const Color(0xFFC62828);
+      case 'Medium':
+        return const Color(0xFFD97706);
+      case 'Low':
+        return const Color(0xFF64748B);
+      default:
+        return Colors.grey;
+    }
+  }
+
+  Color getPriorityBackground(String priority) {
+    switch (priority) {
+      case 'High':
+        return const Color(0xFFFEE2E2);
+      case 'Medium':
+        return const Color(0xFFFEF3C7);
+      case 'Low':
+        return const Color(0xFFF1F5F9);
+      default:
+        return Colors.grey.shade100;
+    }
+  }
+
   TimeOfDay calculateEndTime(
     TimeOfDay startTime,
     int duration,
@@ -65,13 +89,10 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
   }
 
   String formatTime(TimeOfDay time) {
-    final hour = time.hour.toString().padLeft(2, '0');
-    final minute = time.minute.toString().padLeft(2, '0');
-
-    return '$hour:$minute';
+    return '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}';
   }
 
-  // Edit Habit
   void handleEditHabit(Map<String, dynamic> habit) {
     Navigator.push(
       context,
@@ -84,7 +105,6 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     );
   }
 
-  // Confirmation Dialog
   Future<bool> showConfirmationDialog({
     required String title,
     required String message,
@@ -113,7 +133,6 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     return result ?? false;
   }
 
-  // Archive Habit
   Future<void> archiveHabit(
     Map<String, dynamic> habit,
   ) async {
@@ -128,7 +147,6 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     habitStore.archiveHabit(habit, widget.selectedDate);
   }
 
-  // Delete Habit
   Future<void> deleteHabit(
     Map<String, dynamic> habit,
   ) async {
@@ -146,7 +164,6 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     );
   }
 
-  // Slidable Action Button
   Widget buildActionButton({
     required Color backgroundColor,
     required IconData icon,
@@ -187,12 +204,51 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     );
   }
 
-  // Habit Card
+  Widget buildPriorityBadge(String priority) {
+    final color = getPriorityColor(priority);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: getPriorityBackground(priority),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            priority.toUpperCase(),
+            style: TextStyle(
+              fontSize: 9,
+              letterSpacing: 0.5,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget buildHabitCard({
     required Map<String, dynamic> habit,
+    required bool isLast,
   }) {
     final isCompleted = habit['completed'] as bool;
     final categoryColor = getCategoryColor(habit['category']);
+    final priority = habit['priority'] ?? 'Medium';
 
     final startTime = TimeOfDay(
       hour: habit['startHour'],
@@ -205,169 +261,256 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 6,
-      ).copyWith(bottom: 14),
-      child: Slidable(
-        key: ValueKey(
-          '${habitStore.dateKey(widget.selectedDate)}_${habit['title']}',
-        ),
-        closeOnScroll: true,
-
-        // Swipe right: Edit
-        startActionPane: ActionPane(
-          motion: const DrawerMotion(),
-          extentRatio: 0.22,
-          children: [
-            buildActionButton(
-              backgroundColor: Colors.blue,
-              icon: Icons.edit,
-              label: 'Edit',
-              onPressed: () => handleEditHabit(habit),
-            ),
-          ],
-        ),
-
-        // Swipe left: Archive + Delete
-        endActionPane: ActionPane(
-          motion: const DrawerMotion(),
-          extentRatio: 0.46,
-          children: [
-            buildActionButton(
-              backgroundColor: Colors.orange,
-              icon: Icons.archive_outlined,
-              label: 'Archive',
-              onPressed: () => archiveHabit(habit),
-            ),
-            buildActionButton(
-              backgroundColor: Colors.red,
-              icon: Icons.delete_outline,
-              label: 'Delete',
-              onPressed: () => deleteHabit(habit),
-            ),
-          ],
-        ),
-
-        child: GestureDetector(
-          onTap: () => habitStore.toggleCompleted(habit),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 250),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: isCompleted
-                    ? [
-                        Colors.grey.shade100,
-                        Colors.white,
-                      ]
-                    : [
-                        categoryColor.withOpacity(0.10),
-                        Colors.white,
-                      ],
-              ),
-              border: Border.all(
-                color: isCompleted
-                    ? Colors.grey.shade300
-                    : categoryColor.withOpacity(0.20),
-              ),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Time column
+          SizedBox(
+            width: 48,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        habit['title'],
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: isCompleted
-                              ? Colors.grey
-                              : Colors.black87,
-                          decoration: isCompleted
-                              ? TextDecoration.lineThrough
-                              : TextDecoration.none,
+                Text(
+                  formatTime(startTime),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF38204F),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  formatTime(endTime),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Fixed-height timeline connector.
+                if (!isLast)
+                  Container(
+                    margin: const EdgeInsets.only(left: 4),
+                    width: 2,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5DDF8),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Timeline dot + habit card
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(
+                    top: 18,
+                    right: 5,
+                  ),
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: isCompleted
+                          ? Colors.green
+                          : categoryColor,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white,
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: categoryColor.withOpacity(0.25),
+                          blurRadius: 4,
                         ),
-                      ),
-
-                      const SizedBox(height: 5),
-
-                      Text(
-                        '${habit['category']} · '
-                        '${habit['duration']} min',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isCompleted
-                              ? Colors.grey
-                              : Colors.grey.shade700,
-                          decoration: isCompleted
-                              ? TextDecoration.lineThrough
-                              : TextDecoration.none,
-                        ),
-                      ),
-
-                      const SizedBox(height: 8),
-
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.access_time,
-                            size: 15,
-                            color: isCompleted
-                                ? Colors.grey
-                                : categoryColor,
-                          ),
-
-                          const SizedBox(width: 5),
-
-                          Text(
-                            '${formatTime(startTime)} – '
-                            '${formatTime(endTime)}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: isCompleted
-                                  ? Colors.grey
-                                  : categoryColor,
-                              decoration: isCompleted
-                                  ? TextDecoration.lineThrough
-                                  : TextDecoration.none,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
-                const SizedBox(width: 10),
+                Expanded(
+                  child: Slidable(
+                    key: ValueKey(
+                      '${habitStore.dateKey(widget.selectedDate)}_'
+                      '${habit['title']}',
+                    ),
+                    closeOnScroll: true,
 
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                    isCompleted
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    key: ValueKey(isCompleted),
-                    color: isCompleted
-                        ? const Color.fromARGB(
-                            255,
-                            82,
-                            247,
-                            16,
-                          )
-                        : Colors.grey,
-                    size: 26,
+                    // Swipe right: Edit
+                    startActionPane: ActionPane(
+                      motion: const DrawerMotion(),
+                      extentRatio: 0.22,
+                      children: [
+                        buildActionButton(
+                          backgroundColor: Colors.blue,
+                          icon: Icons.edit,
+                          label: 'Edit',
+                          onPressed: () => handleEditHabit(habit),
+                        ),
+                      ],
+                    ),
+
+                    // Swipe left: Archive + Delete
+                    endActionPane: ActionPane(
+                      motion: const DrawerMotion(),
+                      extentRatio: 0.46,
+                      children: [
+                        buildActionButton(
+                          backgroundColor: Colors.orange,
+                          icon: Icons.archive_outlined,
+                          label: 'Archive',
+                          onPressed: () => archiveHabit(habit),
+                        ),
+                        buildActionButton(
+                          backgroundColor: Colors.red,
+                          icon: Icons.delete_outline,
+                          label: 'Delete',
+                          onPressed: () => deleteHabit(habit),
+                        ),
+                      ],
+                    ),
+
+                    child: GestureDetector(
+                      onTap: () => habitStore.toggleCompleted(habit),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: isCompleted
+                                ? [
+                                    Colors.grey.shade100,
+                                    Colors.white,
+                                  ]
+                                : [
+                                    categoryColor.withOpacity(0.10),
+                                    Colors.white,
+                                  ],
+                          ),
+                          border: Border.all(
+                            color: isCompleted
+                                ? Colors.grey.shade300
+                                : categoryColor.withOpacity(0.20),
+                          ),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          habit['title'],
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                            color: isCompleted
+                                                ? Colors.grey
+                                                : Colors.black87,
+                                            decoration: isCompleted
+                                                ? TextDecoration.lineThrough
+                                                : TextDecoration.none,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      buildPriorityBadge(priority),
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 5),
+
+                                  Text(
+                                    '${habit['category']} · '
+                                    '${habit['duration']} min',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: isCompleted
+                                          ? Colors.grey
+                                          : Colors.grey.shade700,
+                                      decoration: isCompleted
+                                          ? TextDecoration.lineThrough
+                                          : TextDecoration.none,
+                                    ),
+                                  ),
+
+                                  const SizedBox(height: 8),
+
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.access_time,
+                                        size: 15,
+                                        color: isCompleted
+                                            ? Colors.grey
+                                            : categoryColor,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '${formatTime(startTime)} – '
+                                        '${formatTime(endTime)}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: isCompleted
+                                              ? Colors.grey
+                                              : categoryColor,
+                                          decoration: isCompleted
+                                              ? TextDecoration.lineThrough
+                                              : TextDecoration.none,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(width: 8),
+
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              child: Icon(
+                                isCompleted
+                                    ? Icons.check_circle
+                                    : Icons.circle_outlined,
+                                key: ValueKey(isCompleted),
+                                color: isCompleted
+                                    ? const Color.fromARGB(
+                                        255,
+                                        82,
+                                        247,
+                                        16,
+                                      )
+                                    : Colors.grey,
+                                size: 26,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -376,23 +519,54 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
   Widget build(BuildContext context) {
     final dailyHabits = habitStore.habitsForDate(widget.selectedDate);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (dailyHabits.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text(
+    final sortedHabits = List<Map<String, dynamic>>.from(dailyHabits)
+      ..sort((a, b) {
+        final timeA = (a['startHour'] * 60) + a['startMinute'];
+        final timeB = (b['startHour'] * 60) + b['startMinute'];
+
+        return timeA.compareTo(timeB);
+      });
+
+    if (sortedHabits.isEmpty) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.grey.shade200,
+          ),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.event_note_rounded,
+              size: 36,
+              color: Colors.grey.shade400,
+            ),
+            const SizedBox(height: 10),
+            Text(
               'No habits scheduled for this day.',
               style: TextStyle(
-                color: Colors.grey,
+                color: Colors.grey.shade600,
                 fontSize: 13,
               ),
             ),
-          ),
+          ],
+        ),
+      );
+    }
 
-        ...dailyHabits.map((habit) {
-          return buildHabitCard(habit: habit);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...List.generate(sortedHabits.length, (index) {
+          return buildHabitCard(
+            habit: sortedHabits[index],
+            isLast: index == sortedHabits.length - 1,
+          );
         }),
       ],
     );
