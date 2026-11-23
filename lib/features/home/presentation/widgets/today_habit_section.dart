@@ -37,13 +37,13 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
   Color getCategoryColor(String category) {
     switch (category) {
       case 'Health':
-        return Colors.green;
+        return const Color.fromARGB(255, 4, 248, 12);
       case 'Personal Growth':
-        return Colors.blue;
+        return const Color.fromARGB(255, 13, 128, 112);
       case 'Learning':
-        return Colors.orange;
+        return const Color.fromARGB(255, 255, 102, 0);
       case 'Productivity':
-        return Colors.purple;
+        return const Color.fromARGB(255, 255, 2, 213);
       default:
         return Colors.grey;
     }
@@ -52,26 +52,26 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
   Color getPriorityColor(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFFC62828);
+        return const Color.fromARGB(255, 0, 0, 0);
       case 'Medium':
-        return const Color(0xFFD97706);
+        return const Color.fromARGB(255, 0, 0, 0);
       case 'Low':
-        return const Color(0xFF64748B);
+        return const Color.fromARGB(255, 0, 0, 0);
       default:
-        return Colors.grey;
+        return const Color.fromARGB(255, 0, 0, 0);
     }
   }
 
   Color getPriorityBackground(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFFFEE2E2);
+        return const Color.fromARGB(255, 247, 5, 5);
       case 'Medium':
-        return const Color(0xFFFEF3C7);
+        return const Color.fromARGB(255, 200, 255, 0);
       case 'Low':
-        return const Color(0xFFF1F5F9);
+        return const Color.fromARGB(255, 0, 124, 248);
       default:
-        return Colors.grey.shade100;
+        return const Color.fromARGB(255, 136, 134, 134);
     }
   }
 

@@ -62,14 +62,45 @@ class HabitStore extends ChangeNotifier {
     };
   }
 
+  // =========================================================
+  // DATA
+  // =========================================================
+
   late Map<String, List<Map<String, dynamic>>> habitsByDate;
 
+  /// Master definitions for recurring habits.
+  final List<Map<String, dynamic>> recurringHabits = [];
+
+  /// Archived legacy/date-based habits.
   final List<Map<String, dynamic>> archivedHabits = [];
+
+  /// Archived recurring series.
+  final List<Map<String, dynamic>> archivedRecurringHabits = [];
+
+  /// Archived individual occurrences.
+  final List<Map<String, dynamic>> archivedOccurrences = [];
+
+  /// Completion state for recurring occurrences.
+  final Map<String, bool> _completionOverrides = {};
+
+  /// Schedule changes for individual occurrences.
+  final Map<String, Map<String, dynamic>> _scheduleOverrides = {};
+
+  /// Lifecycle exceptions.
+  ///
+  /// archived = archived occurrence
+  /// deleted = deleted occurrence
+  final Map<String, String> _occurrenceExceptions = {};
 
   static int _idCounter = 0;
 
+  // =========================================================
+  // ID & DATE HELPERS
+  // =========================================================
+
   String _generateId() {
     _idCounter++;
+
     return 'habit-${DateTime.now().microsecondsSinceEpoch}-$_idCounter';
   }
 
@@ -79,11 +110,141 @@ class HabitStore extends ChangeNotifier {
         '${date.day.toString().padLeft(2, '0')}';
   }
 
-  List<Map<String, dynamic>> habitsForDate(DateTime date) {
-    return habitsByDate[dateKey(date)] ?? [];
+  DateTime _dateOnly(DateTime date) {
+    return DateTime(date.year, date.month, date.day);
   }
 
+  DateTime _parseDate(String key) {
+    final parts = key.split('-');
+
+    return DateTime(
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
+  }
+
+  String _occurrenceId(String habitId, DateTime date) {
+    return '${habitId}__${dateKey(date)}';
+  }
+
+  bool _isRecurringHabit(Map<String, dynamic> habit) {
+    final repeat = habit['repeat'];
+
+    return repeat == 'Daily' || repeat == 'Custom';
+  }
+
+  // =========================================================
+  // RECURRENCE ENGINE
+  // =========================================================
+
+  bool _occursOnDate(
+    Map<String, dynamic> habit,
+    DateTime date,
+  ) {
+    final startDateString = habit['startDate'];
+
+    if (startDateString is! String) {
+      return false;
+    }
+
+    final startDate = _parseDate(startDateString);
+    final normalizedDate = _dateOnly(date);
+
+    if (normalizedDate.isBefore(startDate)) {
+      return false;
+    }
+
+    final endDateString = habit['endDate'];
+
+    if (endDateString is String && endDateString.isNotEmpty) {
+      final endDate = _parseDate(endDateString);
+
+      if (normalizedDate.isAfter(endDate)) {
+        return false;
+      }
+    }
+
+    final repeat = habit['repeat'] ?? 'Once';
+
+    if (repeat == 'Once') {
+      return dateKey(startDate) == dateKey(normalizedDate);
+    }
+
+    if (repeat == 'Daily') {
+      return true;
+    }
+
+    if (repeat == 'Custom') {
+      final weekdays = habit['weekdays'];
+
+      if (weekdays is List) {
+        return weekdays.contains(normalizedDate.weekday);
+      }
+    }
+
+    return false;
+  }
+
+  /// Materializes recurring occurrences for the requested date.
+  List<Map<String, dynamic>> habitsForDate(DateTime date) {
+    final key = dateKey(date);
+
+    habitsByDate.putIfAbsent(key, () => []);
+
+    final currentHabits = habitsByDate[key]!;
+
+    for (final master in recurringHabits) {
+      if (!_occursOnDate(master, date)) {
+        continue;
+      }
+
+      final masterId = master['id']?.toString();
+
+      if (masterId == null) {
+        continue;
+      }
+
+      final occurrenceId = _occurrenceId(masterId, date);
+
+      // Archived/deleted occurrence must not be recreated.
+      if (_occurrenceExceptions.containsKey(occurrenceId)) {
+        continue;
+      }
+
+      final exists = currentHabits.any(
+        (habit) => habit['id']?.toString() == occurrenceId,
+      );
+
+      if (exists) {
+        continue;
+      }
+
+      final override = _scheduleOverrides[occurrenceId];
+
+      final occurrence = Map<String, dynamic>.from(master);
+
+      occurrence['id'] = occurrenceId;
+      occurrence['masterId'] = masterId;
+      occurrence['occurrenceDate'] = key;
+      occurrence['isOccurrence'] = true;
+      occurrence['completed'] =
+          _completionOverrides[occurrenceId] ?? false;
+
+      if (override != null) {
+        occurrence.addAll(override);
+      }
+
+      currentHabits.add(occurrence);
+    }
+
+    return currentHabits;
+  }
+
+  // =========================================================
   // CREATE HABIT
+  // =========================================================
+
   void addHabit({
     required String title,
     required String category,
@@ -92,26 +253,63 @@ class HabitStore extends ChangeNotifier {
     required int startMinute,
     required DateTime date,
     String priority = 'Medium',
+    String repeat = 'Once',
+    DateTime? startDate,
+    DateTime? endDate,
+    List<int> weekdays = const [],
+    String scheduleMode = 'Duration',
+    int? endHour,
+    int? endMinute,
   }) {
-    final key = dateKey(date);
+    final effectiveStartDate = _dateOnly(startDate ?? date);
 
-    habitsByDate.putIfAbsent(key, () => []);
-
-    habitsByDate[key]!.add({
+    final habit = {
       'id': _generateId(),
-      'title': title,
+      'title': title.trim(),
       'category': category,
       'duration': duration,
       'startHour': startHour,
       'startMinute': startMinute,
       'priority': priority,
       'completed': false,
-    });
+      'repeat': repeat,
+      'startDate': dateKey(effectiveStartDate),
+      'endDate': endDate == null ? null : dateKey(_dateOnly(endDate)),
+      'weekdays': List<int>.from(weekdays),
+      'scheduleMode': scheduleMode,
+      'endHour': endHour,
+      'endMinute': endMinute,
+      'status': 'active',
+      'createdAt': DateTime.now().toIso8601String(),
+      'updatedAt': DateTime.now().toIso8601String(),
+    };
+
+    if (!_isValidHabit(habit)) {
+      return;
+    }
+
+    if (repeat == 'Daily' || repeat == 'Custom') {
+      recurringHabits.add(habit);
+
+      habitsForDate(date);
+
+      notifyListeners();
+      return;
+    }
+
+    final key = dateKey(effectiveStartDate);
+
+    habitsByDate.putIfAbsent(key, () => []);
+
+    habitsByDate[key]!.add(habit);
 
     notifyListeners();
   }
 
+  // =========================================================
   // CREATE TRANSACTION
+  // =========================================================
+
   bool applyScheduleTransaction({
     required DateTime date,
     required String targetTitle,
@@ -121,9 +319,17 @@ class HabitStore extends ChangeNotifier {
     required String targetPriority,
     required List<ScheduleChangeProposal> proposals,
     bool allowConflicts = false,
+    String repeat = 'Once',
+    DateTime? startDate,
+    DateTime? endDate,
+    List<int> weekdays = const [],
+    String scheduleMode = 'Duration',
+    int? endHour,
+    int? endMinute,
   }) {
     final key = dateKey(date);
-    final existing = habitsByDate[key] ?? [];
+
+    final existing = habitsForDate(date);
 
     final working = existing
         .map((habit) => Map<String, dynamic>.from(habit))
@@ -145,7 +351,7 @@ class HabitStore extends ChangeNotifier {
       }
 
       final index = working.indexWhere(
-        (habit) => habit['id'].toString() == proposalId,
+        (habit) => habit['id']?.toString() == proposalId,
       );
 
       if (index == -1) return false;
@@ -192,7 +398,9 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
-    working.add({
+    final effectiveStartDate = _dateOnly(startDate ?? date);
+
+    final targetHabit = {
       'id': targetId,
       'title': targetTitle.trim(),
       'category': targetCategory,
@@ -201,22 +409,71 @@ class HabitStore extends ChangeNotifier {
       'startMinute': targetStartMinutes % 60,
       'priority': targetPriority,
       'completed': false,
-    });
+      'repeat': repeat,
+      'startDate': dateKey(effectiveStartDate),
+      'endDate': endDate == null ? null : dateKey(_dateOnly(endDate)),
+      'weekdays': List<int>.from(weekdays),
+      'scheduleMode': scheduleMode,
+      'endHour': endHour,
+      'endMinute': endMinute,
+      'status': 'active',
+      'createdAt': DateTime.now().toIso8601String(),
+      'updatedAt': DateTime.now().toIso8601String(),
+    };
+
+    if (!_isValidHabit(targetHabit)) {
+      return false;
+    }
 
     if (!allowConflicts && _hasOverlaps(working)) {
       return false;
     }
 
-    habitsByDate[key] = working;
+    // Persist proposal changes for existing occurrences.
+    for (final habit in working) {
+      final id = habit['id']?.toString();
+
+      if (id == null) continue;
+
+      if (habit['isOccurrence'] == true) {
+        _scheduleOverrides[id] = {
+          'startHour': habit['startHour'],
+          'startMinute': habit['startMinute'],
+        };
+      }
+    }
+
+    if (repeat == 'Daily' || repeat == 'Custom') {
+      recurringHabits.add(targetHabit);
+
+      final occurrenceId = _occurrenceId(targetId, date);
+
+      final occurrence = Map<String, dynamic>.from(targetHabit);
+
+      occurrence['id'] = occurrenceId;
+      occurrence['masterId'] = targetId;
+      occurrence['occurrenceDate'] = key;
+      occurrence['isOccurrence'] = true;
+
+      habitsByDate[key] = working;
+
+      if (_occursOnDate(targetHabit, date)) {
+        habitsByDate[key]!.add(occurrence);
+      }
+    } else {
+      working.add(targetHabit);
+      habitsByDate[key] = working;
+    }
 
     notifyListeners();
 
     return true;
   }
 
+  // =========================================================
   // EDIT TRANSACTION
-  // Updates the existing habit using its original ID.
-  // Cascade proposals and target edit are committed together.
+  // =========================================================
+
   bool applyEditScheduleTransaction({
     required DateTime date,
     required Map<String, dynamic> targetHabit,
@@ -225,9 +482,10 @@ class HabitStore extends ChangeNotifier {
     bool allowConflicts = false,
   }) {
     final key = dateKey(date);
-    final existing = habitsByDate[key];
 
-    if (existing == null || existing.isEmpty) {
+    final existing = habitsForDate(date);
+
+    if (existing.isEmpty) {
       return false;
     }
 
@@ -237,12 +495,10 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
-    // Create a detached working copy.
     final working = existing
         .map((habit) => Map<String, dynamic>.from(habit))
         .toList();
 
-    // Find original target by ID.
     final targetIndex = working.indexWhere(
       (habit) => habit['id']?.toString() == targetId,
     );
@@ -251,14 +507,12 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
-    // Validate all existing schedule records.
     for (final habit in working) {
       if (!_isValidHabit(habit)) {
         return false;
       }
     }
 
-    // Validate edited target data.
     final duration = targetHabit['duration'];
     final title = targetHabit['title'];
     final category = targetHabit['category'];
@@ -274,8 +528,6 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
-    // Prevent duplicate proposals and ensure they refer to
-    // existing habits on the selected date.
     final proposalIds = <String>{};
 
     for (final proposal in proposals) {
@@ -314,7 +566,6 @@ class HabitStore extends ChangeNotifier {
       working[index]['startMinute'] = proposedStart % 60;
     }
 
-    // Replace target data in the working copy.
     final editedTarget = working[targetIndex];
 
     editedTarget['title'] = title.trim();
@@ -324,14 +575,49 @@ class HabitStore extends ChangeNotifier {
     editedTarget['startMinute'] = targetStartMinutes % 60;
     editedTarget['priority'] = priority ?? 'Medium';
 
-    // Preserve target ID and completion status.
+    for (final field in [
+      'repeat',
+      'startDate',
+      'endDate',
+      'weekdays',
+      'scheduleMode',
+      'endHour',
+      'endMinute',
+    ]) {
+      if (targetHabit.containsKey(field)) {
+        editedTarget[field] = targetHabit[field];
+      }
+    }
 
-    // Validate complete resulting schedule.
     if (!allowConflicts && _hasOverlaps(working)) {
       return false;
     }
 
-    // Atomic commit.
+    // Persist cascade schedule changes for occurrences.
+    for (final habit in working) {
+      final id = habit['id']?.toString();
+
+      if (id == null) continue;
+
+      if (habit['isOccurrence'] == true && id != targetId) {
+        _scheduleOverrides[id] = {
+          'startHour': habit['startHour'],
+          'startMinute': habit['startMinute'],
+        };
+      }
+    }
+
+    if (editedTarget['isOccurrence'] == true) {
+      _scheduleOverrides[targetId] = {
+        'title': editedTarget['title'],
+        'category': editedTarget['category'],
+        'duration': editedTarget['duration'],
+        'startHour': editedTarget['startHour'],
+        'startMinute': editedTarget['startMinute'],
+        'priority': editedTarget['priority'],
+      };
+    }
+
     habitsByDate[key] = working;
 
     notifyListeners();
@@ -339,7 +625,10 @@ class HabitStore extends ChangeNotifier {
     return true;
   }
 
-  // SIMULATED SCHEDULE FOR CREATE TRANSACTION
+  // =========================================================
+  // SCHEDULE SIMULATION
+  // =========================================================
+
   List<Map<String, dynamic>> workingWithTarget(
     List<Map<String, dynamic>> working,
     int targetDuration,
@@ -359,7 +648,10 @@ class HabitStore extends ChangeNotifier {
     return simulated;
   }
 
-  // BASIC HABIT VALIDATION
+  // =========================================================
+  // VALIDATION
+  // =========================================================
+
   bool _isValidHabit(Map<String, dynamic> habit) {
     final duration = habit['duration'];
     final startHour = habit['startHour'];
@@ -383,10 +675,49 @@ class HabitStore extends ChangeNotifier {
 
     final start = startHour * 60 + startMinute;
 
-    return start + duration <= 1440;
+    if (start + duration > 1440) {
+      return false;
+    }
+
+    final repeat = habit['repeat'] ?? 'Once';
+
+    if (!['Once', 'Daily', 'Custom'].contains(repeat)) {
+      return false;
+    }
+
+    if (repeat == 'Custom') {
+      final weekdays = habit['weekdays'];
+
+      if (weekdays is! List ||
+          weekdays.isEmpty ||
+          weekdays.any(
+            (day) => day is! int || day < 1 || day > 7,
+          )) {
+        return false;
+      }
+    }
+
+    final startDateString = habit['startDate'];
+    final endDateString = habit['endDate'];
+
+    if (startDateString is String &&
+        endDateString is String &&
+        endDateString.isNotEmpty) {
+      final startDate = _parseDate(startDateString);
+      final endDate = _parseDate(endDateString);
+
+      if (endDate.isBefore(startDate)) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
+  // =========================================================
   // OVERLAP DETECTION
+  // =========================================================
+
   bool _hasOverlaps(List<Map<String, dynamic>> habits) {
     for (var i = 0; i < habits.length; i++) {
       final habitA = habits[i];
@@ -404,8 +735,6 @@ class HabitStore extends ChangeNotifier {
 
         final endB = startB + (habitB['duration'] as int);
 
-        // Half-open intervals.
-        // 07:00-07:30 and 07:30-08:00 are valid.
         if (startA < endB && startB < endA) {
           return true;
         }
@@ -415,13 +744,31 @@ class HabitStore extends ChangeNotifier {
     return false;
   }
 
-  // COMPLETE / UNCOMPLETE HABIT
+  // =========================================================
+  // COMPLETION
+  // =========================================================
+
   void toggleCompleted(Map<String, dynamic> habit) {
-    habit['completed'] = !(habit['completed'] as bool);
+    final id = habit['id']?.toString();
+
+    if (id == null) return;
+
+    final current = habit['completed'] == true;
+    final next = !current;
+
+    habit['completed'] = next;
+
+    if (habit['isOccurrence'] == true) {
+      _completionOverrides[id] = next;
+    }
+
     notifyListeners();
   }
 
-  // EDIT HABIT (simple direct edit)
+  // =========================================================
+  // DIRECT EDIT
+  // =========================================================
+
   void updateHabit(
     Map<String, dynamic> habit, {
     required String title,
@@ -438,42 +785,438 @@ class HabitStore extends ChangeNotifier {
     habit['startMinute'] = startMinute;
     habit['priority'] = priority;
 
+    if (habit['isOccurrence'] == true) {
+      final id = habit['id']?.toString();
+
+      if (id != null) {
+        _scheduleOverrides[id] = {
+          'title': title,
+          'category': category,
+          'duration': duration,
+          'startHour': startHour,
+          'startMinute': startMinute,
+          'priority': priority,
+        };
+      }
+    }
+
     notifyListeners();
   }
 
-  // ARCHIVE HABIT
-  void archiveHabit(
+  // =========================================================
+  // OCCURRENCE ARCHIVE
+  // =========================================================
+
+  void archiveOccurrence(
     Map<String, dynamic> habit,
     DateTime date,
   ) {
+    final id = habit['id']?.toString();
+
+    if (id == null || id.isEmpty) return;
+
     final key = dateKey(date);
 
-    habitsByDate[key]?.remove(habit);
+    habitsByDate[key]?.removeWhere(
+      (item) => item['id']?.toString() == id,
+    );
 
-    archivedHabits.add({
-      ...habit,
+    _occurrenceExceptions[id] = 'archived';
+
+    archivedOccurrences.removeWhere(
+      (item) => item['id']?.toString() == id,
+    );
+
+    archivedOccurrences.add({
+      ...Map<String, dynamic>.from(habit),
       'archiveDateKey': key,
+      'archiveType': 'occurrence',
+      'archivedAt': DateTime.now().toIso8601String(),
     });
 
     notifyListeners();
   }
 
-  // RESTORE HABIT
-  void restoreHabit(Map<String, dynamic> habit) {
-    archivedHabits.remove(habit);
+  void archiveOccurrences(
+    List<Map<String, dynamic>> occurrences,
+  ) {
+    for (final habit in occurrences) {
+      final dateString = habit['occurrenceDate']?.toString();
 
-    final key = habit['archiveDateKey'] as String;
+      if (dateString == null) continue;
 
-    final restoredHabit = Map<String, dynamic>.from(habit)
-      ..remove('archiveDateKey');
+      archiveOccurrence(habit, _parseDate(dateString));
+    }
+  }
 
-    habitsByDate.putIfAbsent(key, () => []);
-    habitsByDate[key]!.add(restoredHabit);
+  // =========================================================
+  // OCCURRENCE DELETE
+  // =========================================================
+
+  void deleteOccurrence(
+    Map<String, dynamic> habit,
+    DateTime date,
+  ) {
+    final id = habit['id']?.toString();
+
+    if (id == null || id.isEmpty) return;
+
+    final key = dateKey(date);
+
+    habitsByDate[key]?.removeWhere(
+      (item) => item['id']?.toString() == id,
+    );
+
+    archivedOccurrences.removeWhere(
+      (item) => item['id']?.toString() == id,
+    );
+
+    _occurrenceExceptions[id] = 'deleted';
 
     notifyListeners();
   }
 
-  // DELETE HABIT
+  void deleteOccurrences(
+    List<Map<String, dynamic>> occurrences,
+  ) {
+    for (final habit in occurrences) {
+      final dateString = habit['occurrenceDate']?.toString();
+
+      if (dateString == null) continue;
+
+      deleteOccurrence(habit, _parseDate(dateString));
+    }
+  }
+
+  // =========================================================
+  // OCCURRENCE RESTORE
+  // =========================================================
+
+  void restoreOccurrence(Map<String, dynamic> archivedHabit) {
+    final id = archivedHabit['id']?.toString();
+    final key = archivedHabit['archiveDateKey']?.toString();
+
+    if (id == null || key == null) return;
+
+    archivedOccurrences.removeWhere(
+      (item) => item['id']?.toString() == id,
+    );
+
+    _occurrenceExceptions.remove(id);
+
+    final restoredHabit = Map<String, dynamic>.from(archivedHabit)
+      ..remove('archiveDateKey')
+      ..remove('archiveType')
+      ..remove('archivedAt');
+
+    habitsByDate.putIfAbsent(key, () => []);
+
+    final exists = habitsByDate[key]!.any(
+      (item) => item['id']?.toString() == id,
+    );
+
+    if (!exists) {
+      habitsByDate[key]!.add(restoredHabit);
+    }
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // RECURRING SERIES ARCHIVE
+  // =========================================================
+
+  void archiveRecurringHabit(String habitId) {
+    final index = recurringHabits.indexWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    if (index == -1) return;
+
+    final habit = recurringHabits.removeAt(index);
+
+    archivedRecurringHabits.removeWhere(
+      (item) => item['id']?.toString() == habitId,
+    );
+
+    archivedRecurringHabits.add({
+      ...Map<String, dynamic>.from(habit),
+      'archiveType': 'series',
+      'archivedAt': DateTime.now().toIso8601String(),
+    });
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // RECURRING SERIES RESTORE
+  // =========================================================
+
+  void restoreRecurringHabit(String habitId) {
+    final index = archivedRecurringHabits.indexWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    if (index == -1) return;
+
+    final habit = archivedRecurringHabits.removeAt(index);
+
+    final exists = recurringHabits.any(
+      (item) => item['id']?.toString() == habitId,
+    );
+
+    if (!exists) {
+      recurringHabits.add(
+        Map<String, dynamic>.from(habit)
+          ..remove('archiveType')
+          ..remove('archivedAt'),
+      );
+    }
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // RECURRING SERIES DELETE
+  // =========================================================
+
+  void deleteRecurringHabit(String habitId) {
+    recurringHabits.removeWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    archivedRecurringHabits.removeWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    for (final entry in habitsByDate.entries) {
+      entry.value.removeWhere(
+        (habit) =>
+            habit['masterId']?.toString() == habitId ||
+            habit['id']?.toString() == habitId,
+      );
+    }
+
+    final prefix = '${habitId}__';
+
+    _completionOverrides.removeWhere(
+      (id, _) => id.startsWith(prefix),
+    );
+
+    _scheduleOverrides.removeWhere(
+      (id, _) => id.startsWith(prefix),
+    );
+
+    _occurrenceExceptions.removeWhere(
+      (id, _) => id.startsWith(prefix),
+    );
+
+    archivedOccurrences.removeWhere(
+      (habit) =>
+          habit['masterId']?.toString() == habitId ||
+          habit['id']?.toString() == habitId,
+    );
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // EDIT RECURRING MASTER
+  // =========================================================
+
+  bool updateRecurringHabit(
+    String habitId, {
+    required String title,
+    required String category,
+    required int duration,
+    required int startHour,
+    required int startMinute,
+    String priority = 'Medium',
+    String? repeat,
+    DateTime? startDate,
+    DateTime? endDate,
+    List<int>? weekdays,
+    String? scheduleMode,
+    int? endHour,
+    int? endMinute,
+  }) {
+    final index = recurringHabits.indexWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    if (index == -1) return false;
+
+    final master = recurringHabits[index];
+
+    final updated = Map<String, dynamic>.from(master);
+
+    updated['title'] = title.trim();
+    updated['category'] = category;
+    updated['duration'] = duration;
+    updated['startHour'] = startHour;
+    updated['startMinute'] = startMinute;
+    updated['priority'] = priority;
+
+    if (repeat != null) updated['repeat'] = repeat;
+
+    if (startDate != null) {
+      updated['startDate'] = dateKey(_dateOnly(startDate));
+    }
+
+    if (endDate != null) {
+      updated['endDate'] = dateKey(_dateOnly(endDate));
+    } else if (endDate == null && master['endDate'] != null) {
+      updated['endDate'] = master['endDate'];
+    }
+
+    if (weekdays != null) {
+      updated['weekdays'] = List<int>.from(weekdays);
+    }
+
+    if (scheduleMode != null) {
+      updated['scheduleMode'] = scheduleMode;
+    }
+
+    if (endHour != null) updated['endHour'] = endHour;
+    if (endMinute != null) updated['endMinute'] = endMinute;
+
+    updated['updatedAt'] = DateTime.now().toIso8601String();
+
+    if (!_isValidHabit(updated)) {
+      return false;
+    }
+
+    recurringHabits[index] = updated;
+
+    notifyListeners();
+
+    return true;
+  }
+
+  // =========================================================
+  // SPLIT SERIES: THIS AND FOLLOWING
+  // =========================================================
+
+  String? splitRecurringHabit(
+    String habitId,
+    DateTime splitDate,
+  ) {
+    final index = recurringHabits.indexWhere(
+      (habit) => habit['id']?.toString() == habitId,
+    );
+
+    if (index == -1) return null;
+
+    final original = recurringHabits[index];
+
+    final normalizedSplitDate = _dateOnly(splitDate);
+
+    final originalStart = _parseDate(
+      original['startDate'].toString(),
+    );
+
+    if (!normalizedSplitDate.isAfter(originalStart)) {
+      return null;
+    }
+
+    final originalEndDate = original['endDate'];
+
+    if (originalEndDate is String &&
+        originalEndDate.isNotEmpty &&
+        normalizedSplitDate.isAfter(_parseDate(originalEndDate))) {
+      return null;
+    }
+
+    final previousDay = normalizedSplitDate.subtract(
+      const Duration(days: 1),
+    );
+
+    original['endDate'] = dateKey(previousDay);
+    original['updatedAt'] = DateTime.now().toIso8601String();
+
+    final newSeries = Map<String, dynamic>.from(original);
+
+    final newId = _generateId();
+
+    newSeries['id'] = newId;
+    newSeries['startDate'] = dateKey(normalizedSplitDate);
+    newSeries['endDate'] = originalEndDate;
+    newSeries['createdAt'] = DateTime.now().toIso8601String();
+    newSeries['updatedAt'] = DateTime.now().toIso8601String();
+
+    recurringHabits.add(newSeries);
+
+    notifyListeners();
+
+    return newId;
+  }
+
+  // =========================================================
+  // ARCHIVE LEGACY / NON-RECURRING HABIT
+  // =========================================================
+
+  void archiveHabit(
+    Map<String, dynamic> habit,
+    DateTime date,
+  ) {
+    if (habit['isOccurrence'] == true) {
+      archiveOccurrence(habit, date);
+      return;
+    }
+
+    final key = dateKey(date);
+
+    habitsByDate[key]?.removeWhere(
+      (item) => item['id'] == habit['id'],
+    );
+
+    archivedHabits.removeWhere(
+      (item) => item['id'] == habit['id'],
+    );
+
+    archivedHabits.add({
+      ...Map<String, dynamic>.from(habit),
+      'archiveDateKey': key,
+      'archiveType': 'habit',
+      'archivedAt': DateTime.now().toIso8601String(),
+    });
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // RESTORE LEGACY HABIT
+  // =========================================================
+
+  void restoreHabit(Map<String, dynamic> habit) {
+    archivedHabits.remove(habit);
+
+    final key = habit['archiveDateKey']?.toString();
+
+    if (key == null) return;
+
+    final restoredHabit = Map<String, dynamic>.from(habit)
+      ..remove('archiveDateKey')
+      ..remove('archiveType')
+      ..remove('archivedAt');
+
+    habitsByDate.putIfAbsent(key, () => []);
+
+    final exists = habitsByDate[key]!.any(
+      (item) => item['id'] == restoredHabit['id'],
+    );
+
+    if (!exists) {
+      habitsByDate[key]!.add(restoredHabit);
+    }
+
+    notifyListeners();
+  }
+
+  // =========================================================
+  // DELETE LEGACY HABIT
+  // =========================================================
+
   void deleteHabit(
     Map<String, dynamic> habit, {
     bool isArchived = false,
@@ -481,8 +1224,21 @@ class HabitStore extends ChangeNotifier {
   }) {
     if (isArchived) {
       archivedHabits.remove(habit);
-    } else if (date != null) {
-      habitsByDate[dateKey(date)]?.remove(habit);
+      notifyListeners();
+      return;
+    }
+
+    if (habit['isOccurrence'] == true && date != null) {
+      deleteOccurrence(habit, date);
+      return;
+    }
+
+    if (date != null) {
+      final key = dateKey(date);
+
+      habitsByDate[key]?.removeWhere(
+        (item) => item['id'] == habit['id'],
+      );
     }
 
     notifyListeners();
