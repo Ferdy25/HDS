@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../../habits/data/habit_store.dart';
@@ -25,9 +24,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }
 
   void refreshUI() {
-    if (mounted) {
-      setState(() {});
-    }
+    if (mounted) setState(() {});
   }
 
   Future<bool> showConfirmationDialog({
@@ -37,81 +34,102 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }) async {
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(confirmLabel),
-            ),
-          ],
-        );
-      },
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
     );
-
     return result ?? false;
   }
 
-  Future<void> restoreHabit(
-    Map<String, dynamic> habit,
-  ) async {
+  bool _isOccurrence(Map<String, dynamic> habit) =>
+      habit['archiveType'] == 'occurrence';
+
+  Future<void> restoreHabit(Map<String, dynamic> habit) async {
     final confirmed = await showConfirmationDialog(
       title: 'Restore Habit',
-      message: 'Restore "${habit['title']}" to its original date?',
+      message: _isOccurrence(habit)
+          ? 'Restore "${habit['title']}" to its archived date?'
+          : 'Restore "${habit['title']}" to its original date?',
       confirmLabel: 'Restore',
     );
-
     if (!confirmed || !mounted) return;
 
-    habitStore.restoreHabit(habit);
+    if (_isOccurrence(habit)) {
+      habitStore.restoreOccurrence(habit);
+    } else {
+      habitStore.restoreHabit(habit);
+    }
   }
 
-  Future<void> deleteHabit(
-    Map<String, dynamic> habit,
-  ) async {
+  Future<void> deleteHabit(Map<String, dynamic> habit) async {
     final confirmed = await showConfirmationDialog(
       title: 'Delete Habit',
       message: 'Permanently delete "${habit['title']}"?',
       confirmLabel: 'Delete',
     );
-
     if (!confirmed || !mounted) return;
 
-    habitStore.deleteHabit(
-      habit,
-      isArchived: true,
-    );
+    if (_isOccurrence(habit)) {
+      final dateKey = habit['archiveDateKey']?.toString();
+      if (dateKey == null || dateKey.isEmpty) return;
+      final date = DateTime.tryParse(dateKey);
+      if (date == null) return;
+      habitStore.deleteOccurrence(habit, date);
+    } else {
+      habitStore.deleteHabit(habit, isArchived: true);
+    }
   }
 
   void handleEdit(Map<String, dynamic> habit) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Edit ${habit['title']} akan segera tersedia.',
-        ),
-      ),
+      SnackBar(content: Text('Edit ${habit['title']} akan segera tersedia.')),
     );
+  }
+
+  List<Map<String, dynamic>> get _combinedArchive {
+    final combined = <Map<String, dynamic>>[
+      ...habitStore.archivedHabits.map((h) => Map<String, dynamic>.from(h)),
+      ...habitStore.archivedOccurrences.map((h) => Map<String, dynamic>.from(h)),
+    ];
+    combined.sort((a, b) {
+      final aDate = (a['archivedAt'] ?? a['archiveDateKey'] ?? '').toString();
+      final bDate = (b['archivedAt'] ?? b['archiveDateKey'] ?? '').toString();
+      return bDate.compareTo(aDate);
+    });
+    return combined;
+  }
+
+  String _duration(Map<String, dynamic> habit) =>
+      '${habit['duration'] ?? habit['durationMinutes'] ?? 0}';
+
+  String _category(Map<String, dynamic> habit) {
+    final category = habit['category']?.toString() ?? '';
+    if (_isOccurrence(habit)) {
+      final date = habit['archiveDateKey']?.toString();
+      return date == null || date.isEmpty ? category : '$category • $date';
+    }
+    return category;
   }
 
   @override
   Widget build(BuildContext context) {
-    final archivedHabits = habitStore.archivedHabits;
+    final archivedHabits = _combinedArchive;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Archived Habits',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 18,
-          ),
-        ),
+        title: const Text('Archived Habits',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
       ),
       body: Padding(
         padding: const EdgeInsets.all(20),
@@ -120,29 +138,18 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.archive_outlined,
-                      size: 56,
-                      color: Colors.grey.shade400,
-                    ),
+                    Icon(Icons.archive_outlined,
+                        size: 56, color: Colors.grey.shade400),
                     const SizedBox(height: 16),
-                    Text(
-                      'No archived habits yet',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
+                    Text('No archived habits yet',
+                        style: TextStyle(fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700)),
                     const SizedBox(height: 8),
-                    Text(
-                      'Your archived habits will appear here.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey.shade500,
-                      ),
-                    ),
+                    Text('Your archived habits will appear here.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 14,
+                            color: Colors.grey.shade500)),
                   ],
                 ),
               )
@@ -150,11 +157,10 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                 itemCount: archivedHabits.length,
                 itemBuilder: (context, index) {
                   final habit = archivedHabits[index];
-
                   return ArchivedHabitCard(
                     title: habit['title'] ?? '',
-                    category: habit['category'] ?? '',
-                    duration: '${habit['duration'] ?? 0}',
+                    category: _category(habit),
+                    duration: _duration(habit),
                     onEdit: () => handleEdit(habit),
                     onRestore: () => restoreHabit(habit),
                     onDelete: () => deleteHabit(habit),

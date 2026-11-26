@@ -133,35 +133,72 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     return result ?? false;
   }
 
-  Future<void> archiveHabit(
-    Map<String, dynamic> habit,
-  ) async {
-    final confirmed = await showConfirmationDialog(
-      title: 'Archive Habit',
-      message: 'Archive "${habit['title']}"?',
-      confirmLabel: 'Archive',
+  Future<String?> chooseRecurringScope(String action) async {
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('$action recurring habit'),
+        content: const Text('Choose whether this action applies to this occurrence only or the entire recurring habit.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, null), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, 'today'), child: const Text('Today only')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, 'series'), child: const Text('Entire series')),
+        ],
+      ),
     );
-
-    if (!confirmed || !mounted) return;
-
-    habitStore.archiveHabit(habit, widget.selectedDate);
   }
 
-  Future<void> deleteHabit(
-    Map<String, dynamic> habit,
-  ) async {
-    final confirmed = await showConfirmationDialog(
-      title: 'Delete Habit',
-      message: 'Permanently delete "${habit['title']}"?',
-      confirmLabel: 'Delete',
-    );
+  String? recurringMasterId(Map<String, dynamic> habit) {
+    final explicit = habit['masterId']?.toString();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (habit['isOccurrence'] == true) {
+      final id = habit['id']?.toString() ?? '';
+      final delimiter = id.lastIndexOf('__');
+      if (delimiter > 0) return id.substring(0, delimiter);
+    }
+    return null;
+  }
 
+  Future<void> archiveHabit(Map<String, dynamic> habit) async {
+    final masterId = recurringMasterId(habit);
+    final isRecurringOccurrence = habit['isOccurrence'] == true && masterId != null;
+    final scope = isRecurringOccurrence ? await chooseRecurringScope('Archive') : 'today';
+    if (scope == null || !mounted) return;
+
+    final label = scope == 'series' ? 'the entire recurring habit' : 'this occurrence';
+    final confirmed = await showConfirmationDialog(
+      title: 'Archive Habit',
+      message: 'Archive "$label" for "${habit['title']}"?',
+      confirmLabel: 'Archive',
+    );
     if (!confirmed || !mounted) return;
 
-    habitStore.deleteHabit(
-      habit,
-      date: widget.selectedDate,
+    if (scope == 'series' && masterId != null) {
+      habitStore.archiveRecurringHabit(masterId);
+    } else {
+      habitStore.archiveHabit(habit, widget.selectedDate);
+    }
+  }
+
+  Future<void> deleteHabit(Map<String, dynamic> habit) async {
+    final masterId = recurringMasterId(habit);
+    final isRecurringOccurrence = habit['isOccurrence'] == true && masterId != null;
+    final scope = isRecurringOccurrence ? await chooseRecurringScope('Delete') : 'today';
+    if (scope == null || !mounted) return;
+
+    final label = scope == 'series' ? 'the entire recurring habit and its series data' : 'this occurrence';
+    final confirmed = await showConfirmationDialog(
+      title: 'Delete Habit',
+      message: 'Permanently delete $label for "${habit['title']}"? This cannot be undone.',
+      confirmLabel: 'Delete',
     );
+    if (!confirmed || !mounted) return;
+
+    if (scope == 'series' && masterId != null) {
+      habitStore.deleteRecurringHabit(masterId);
+    } else {
+      habitStore.deleteHabit(habit, date: widget.selectedDate);
+    }
   }
 
   Widget buildActionButton({
