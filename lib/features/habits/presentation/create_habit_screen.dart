@@ -59,7 +59,6 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
 
   final List<String> _repeatOptions = [
     'Once',
-    'Daily',
     'Custom',
   ];
 

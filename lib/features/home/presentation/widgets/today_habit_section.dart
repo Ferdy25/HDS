@@ -1,7 +1,6 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
-
 import '../../../habits/data/habit_store.dart';
 import '../../../habits/presentation/edit_habit_screen.dart';
 
@@ -93,17 +92,18 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
         '${time.minute.toString().padLeft(2, '0')}';
   }
 
-  void handleEditHabit(Map<String, dynamic> habit) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EditHabitScreen(
-          habit: habit,
-          selectedDate: widget.selectedDate,
-        ),
+ Future<void> handleEditHabit(Map<String, dynamic> habit) async {
+  if (!mounted) return;
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (context) => EditHabitScreen(
+        habit: habit,
+        selectedDate: widget.selectedDate,
       ),
-    );
-  }
+    ),
+  );
+}
 
   Future<bool> showConfirmationDialog({
     required String title,
