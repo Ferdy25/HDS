@@ -24,7 +24,9 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
   late TextEditingController _titleController;
   late TextEditingController _durationController;
 
-  late DateTime _startDate;
+  late DateTime _startDate; // schedule/occurrence anchor
+  DateTime? _recurrenceStartDate;
+  DateTime? _endDate;
   late String _category;
   late String _priority;
   late String _repeat;
@@ -92,10 +94,9 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
     _scheduleMode =
         widget.habit['scheduleMode'] ?? 'Duration';
 
-    _startDate = _parseDate(
-      widget.habit['startDate'],
-      widget.selectedDate,
-    );
+    _startDate = _parseDate(widget.habit['startDate'], widget.selectedDate);
+    _recurrenceStartDate = widget.habit['startDate'] == null ? null : _parseDate(widget.habit['startDate'], widget.selectedDate);
+    _endDate = widget.habit['endDate'] == null ? null : _parseDate(widget.habit['endDate'], widget.selectedDate);
 
     _startTime = TimeOfDay(
       hour: widget.habit['startHour'] ?? 8,
@@ -223,7 +224,7 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildStartDateSection(),
+              if (_repeat == 'Once') _buildStartDateSection(),
 
               const SizedBox(height: 24),
 
@@ -246,6 +247,10 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
               if (_repeat == 'Custom') ...[
                 const SizedBox(height: 16),
                 _buildWeekdaySelector(),
+                const SizedBox(height: 12),
+                _buildOptionalRecurrenceDate('Start Date', _recurrenceStartDate, true),
+                const SizedBox(height: 12),
+                _buildOptionalRecurrenceDate('End Date', _endDate, false),
               ],
 
               const SizedBox(height: 20),
@@ -417,6 +422,30 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
         picked.day,
       );
     });
+  }
+
+  Widget _buildOptionalRecurrenceDate(String label, DateTime? value, bool isStart) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _buildLabel(label),
+      InkWell(onTap: () => _pickOptionalDate(isStart), child: Container(
+        padding: const EdgeInsets.all(14), decoration: BoxDecoration(
+          color: const Color(0xFFF0ECFF), borderRadius: BorderRadius.circular(16)),
+        child: Row(children: [
+          const Icon(Icons.calendar_today_rounded, color: primaryColor), const SizedBox(width: 12),
+          Expanded(child: Text(value == null ? (isStart ? 'Starts immediately (no start date)' : 'No end date') : _formatDate(value))),
+          if (value != null) IconButton(icon: const Icon(Icons.clear), tooltip: 'Clear date', onPressed: () => setState(() { if (isStart) _recurrenceStartDate = null; else _endDate = null; })),
+          const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+        ]),
+      )),
+    ]);
+  }
+
+  Future<void> _pickOptionalDate(bool isStart) async {
+    final current = isStart ? _recurrenceStartDate : _endDate;
+    final picked = await showDatePicker(context: context,
+      initialDate: current ?? DateTime.now(), firstDate: DateTime(2000), lastDate: DateTime(2100));
+    if (picked == null || !mounted) return;
+    setState(() { if (isStart) _recurrenceStartDate = DateTime(picked.year,picked.month,picked.day); else _endDate = DateTime(picked.year,picked.month,picked.day); });
   }
 
   // =========================================================
@@ -977,6 +1006,16 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
       return false;
     }
 
+    if (_repeat == 'Custom' && _recurrenceStartDate == null && _endDate != null && _endDate!.isBefore(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))) {
+      _showMessage('End Date cannot be in the past when Start Date is unset.');
+      return false;
+    }
+
+    if (_repeat == 'Custom' && _recurrenceStartDate != null && _endDate != null && _endDate!.isBefore(_recurrenceStartDate!)) {
+      _showMessage('End Date cannot be earlier than Start Date.');
+      return false;
+    }
+
     if (_repeat == 'Custom' &&
         _selectedWeekdays.isEmpty) {
       _showMessage(
@@ -1062,7 +1101,8 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
       final targetHabit = _buildDraftHabit(duration)
         ..['repeat'] = _repeat
         ..['scheduleMode'] = _scheduleMode
-        ..['startDate'] = _startDate.toIso8601String()
+        ..['startDate'] = _repeat == 'Custom' ? (_recurrenceStartDate?.toIso8601String()) : _startDate.toIso8601String()
+        ..['endDate'] = _endDate?.toIso8601String()
         ..['weekdays'] = _repeat == 'Custom'
             ? (_selectedWeekdays.toList()..sort())
             : <int>[];
@@ -1075,7 +1115,7 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
         if (_repeat == 'Once') {
           success = habitStore.convertRecurringToOnce(
             masterId,
-            occurrenceDate: _startDate,
+            occurrenceDate: widget.selectedDate,
             updatedHabit: targetHabit,
           );
         } else {
@@ -1088,7 +1128,10 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
             startMinute: _startTime.minute,
             priority: _priority,
             repeat: _repeat,
-            startDate: _startDate,
+            startDate: _recurrenceStartDate,
+            clearStartDate: _recurrenceStartDate == null,
+            endDate: _endDate,
+            clearEndDate: _endDate == null,
             weekdays: _selectedWeekdays.toList()..sort(),
             scheduleMode: _scheduleMode,
             endHour: _scheduleMode == 'End Time' ? _endTime.hour : null,
@@ -1176,7 +1219,8 @@ class _EditHabitScreenState extends State<EditHabitScreen> {
         final promoted = habitStore.convertOnceToCustom(
           onceHabitId: targetHabit['id'].toString(),
           sourceDate: widget.selectedDate,
-          startDate: _startDate,
+          startDate: _recurrenceStartDate,
+          endDate: _endDate,
           weekdays: _selectedWeekdays.toList()..sort(),
         );
         if (!promoted) {

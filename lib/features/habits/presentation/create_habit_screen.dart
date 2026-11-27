@@ -29,7 +29,9 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
   final ScheduleConflictEngine _conflictEngine =
       ScheduleConflictEngine();
 
-  late DateTime _startDate;
+  late DateTime _startDate; // Selected schedule/conflict anchor
+  DateTime? _recurrenceStartDate;
+  DateTime? _endDate;
 
   String _category = 'Personal Growth';
   String _priority = 'Medium';
@@ -230,7 +232,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildStartDateSection(),
+              if (_repeat == 'Once') _buildStartDateSection(),
 
               const SizedBox(height: 24),
 
@@ -252,6 +254,10 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
               if (_repeat == 'Custom') ...[
                 const SizedBox(height: 16),
                 _buildWeekdaySelector(),
+                const SizedBox(height: 12),
+                _buildOptionalRecurrenceDate('Start Date', _recurrenceStartDate, true),
+                const SizedBox(height: 12),
+                _buildOptionalRecurrenceDate('End Date', _endDate, false),
               ],
 
               const SizedBox(height: 20),
@@ -424,6 +430,30 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
         );
       });
     }
+  }
+
+  Widget _buildOptionalRecurrenceDate(String label, DateTime? value, bool isStart) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _buildLabel(label),
+      InkWell(onTap: () => _pickOptionalDate(isStart), child: Container(
+        padding: const EdgeInsets.all(14), decoration: BoxDecoration(
+          color: const Color(0xFFF0ECFF), borderRadius: BorderRadius.circular(16)),
+        child: Row(children: [
+          const Icon(Icons.calendar_today_rounded, color: primaryColor), const SizedBox(width: 12),
+          Expanded(child: Text(value == null ? (isStart ? 'Starts immediately (no start date)' : 'No end date') : _formatDate(value))),
+          if (value != null) IconButton(icon: const Icon(Icons.clear), tooltip: 'Clear date', onPressed: () => setState(() { if (isStart) _recurrenceStartDate = null; else _endDate = null; })),
+          const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+        ]),
+      )),
+    ]);
+  }
+
+  Future<void> _pickOptionalDate(bool isStart) async {
+    final current = isStart ? _recurrenceStartDate : _endDate;
+    final picked = await showDatePicker(context: context,
+      initialDate: current ?? DateTime.now(), firstDate: DateTime(2000), lastDate: DateTime(2100));
+    if (picked == null || !mounted) return;
+    setState(() { if (isStart) _recurrenceStartDate = DateTime(picked.year,picked.month,picked.day); else _endDate = DateTime(picked.year,picked.month,picked.day); });
   }
 
   // =========================================================
@@ -976,6 +1006,16 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
       return false;
     }
 
+    if (_repeat == 'Custom' && _recurrenceStartDate == null && _endDate != null && _endDate!.isBefore(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))) {
+      _showMessage('End Date cannot be in the past when Start Date is unset.');
+      return false;
+    }
+
+    if (_repeat == 'Custom' && _recurrenceStartDate != null && _endDate != null && _endDate!.isBefore(_recurrenceStartDate!)) {
+      _showMessage('End Date cannot be earlier than Start Date.');
+      return false;
+    }
+
     if (_repeat == 'Custom' &&
         _selectedWeekdays.isEmpty) {
       _showMessage(
@@ -1048,7 +1088,8 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
         'priority': _priority,
         'completed': false,
         'repeat': _repeat,
-        'startDate': habitStore.dateKey(effectiveDate),
+        'startDate': _repeat == 'Custom' && _recurrenceStartDate == null ? null : habitStore.dateKey(_repeat == 'Custom' ? _recurrenceStartDate! : effectiveDate),
+        'endDate': _repeat == 'Custom' && _endDate != null ? habitStore.dateKey(_endDate!) : null,
         'weekdays': _selectedWeekdays.toList(),
         'scheduleMode': _scheduleMode,
         'endHour': _endTime.hour,
@@ -1099,7 +1140,8 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
         proposals: existingHabitProposals,
         allowConflicts: allowConflicts,
         repeat: _repeat,
-        startDate: effectiveDate,
+        startDate: _repeat == 'Custom' ? _recurrenceStartDate : effectiveDate,
+        endDate: _repeat == 'Custom' ? _endDate : null,
         weekdays: _selectedWeekdays.toList(),
         scheduleMode: _scheduleMode,
         endHour: (resolvedEnd ~/ 60) % 24,

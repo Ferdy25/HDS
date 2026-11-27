@@ -157,7 +157,7 @@ DateTime _parseDate(String key) {
     // Legacy Daily masters are treated as Custom with all weekdays.
     final startDate = startDateString is String && startDateString.isNotEmpty
         ? _parseDate(startDateString)
-        : DateTime(2000, 1, 1);
+        : _dateOnly(DateTime.now());
     final normalizedDate = _dateOnly(date);
 
     if (normalizedDate.isBefore(startDate)) {
@@ -283,7 +283,9 @@ DateTime _parseDate(String key) {
       'priority': priority,
       'completed': false,
       'repeat': repeat,
-      'startDate': dateKey(effectiveStartDate),
+      'startDate': (repeat == 'Custom' && startDate == null)
+          ? null
+          : dateKey(effectiveStartDate),
       'endDate': endDate == null ? null : dateKey(_dateOnly(endDate)),
       'weekdays': List<int>.from(weekdays),
       'scheduleMode': scheduleMode,
@@ -420,7 +422,7 @@ DateTime _parseDate(String key) {
       'priority': targetPriority,
       'completed': false,
       'repeat': repeat,
-      'startDate': dateKey(effectiveStartDate),
+      'startDate': (repeat == 'Custom' && startDate == null) ? null : dateKey(effectiveStartDate),
       'endDate': endDate == null ? null : dateKey(_dateOnly(endDate)),
       'weekdays': List<int>.from(weekdays),
       'scheduleMode': scheduleMode,
@@ -1057,6 +1059,7 @@ DateTime _parseDate(String key) {
     String? repeat,
     DateTime? startDate,
     DateTime? endDate,
+    bool clearStartDate = false,
     bool clearEndDate = false,
     List<int>? weekdays,
     String? scheduleMode,
@@ -1084,6 +1087,8 @@ DateTime _parseDate(String key) {
 
     if (startDate != null) {
       updated['startDate'] = dateKey(_dateOnly(startDate));
+    } else if (clearStartDate) {
+      updated['startDate'] = null;
     }
 
     if (endDate != null) {
@@ -1179,7 +1184,8 @@ DateTime _parseDate(String key) {
   bool convertOnceToCustom({
     required String onceHabitId,
     required DateTime sourceDate,
-    required DateTime startDate,
+    DateTime? startDate,
+    DateTime? endDate,
     required List<int> weekdays,
   }) {
     final key = dateKey(sourceDate);
@@ -1193,8 +1199,8 @@ DateTime _parseDate(String key) {
     final master = Map<String, dynamic>.from(source);
     master['id'] = _generateId();
     master['repeat'] = 'Custom';
-    master['startDate'] = dateKey(_dateOnly(startDate));
-    master['endDate'] = master['endDate'];
+    master['startDate'] = startDate == null ? null : dateKey(_dateOnly(startDate));
+    master['endDate'] = endDate == null ? null : dateKey(_dateOnly(endDate));
     master['weekdays'] = List<int>.from(weekdays)..sort();
     master['completed'] = false;
     master['status'] = 'active';
@@ -1210,7 +1216,7 @@ DateTime _parseDate(String key) {
       'convertedAt': DateTime.now().toIso8601String()});
     day.removeAt(index);
     recurringHabits.add(master);
-    habitsForDate(startDate);
+    habitsForDate(sourceDate);
     notifyListeners();
     return true;
   }
