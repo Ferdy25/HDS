@@ -1682,6 +1682,44 @@ bool applyRecurringEditScopeTransaction({
 
     notifyListeners();
   }
+
+  /// DB-2 Stage 1 snapshot export. JSON-compatible representation of store state.
+  Map<String, dynamic> exportPersistenceSnapshot() => {
+    'habitsByDate': habitsByDate,
+    'recurringHabits': recurringHabits,
+    'archivedHabits': archivedHabits,
+    'archivedRecurringHabits': archivedRecurringHabits,
+    'archivedOccurrences': archivedOccurrences,
+    'completionOverrides': _completionOverrides,
+    'scheduleOverrides': _scheduleOverrides,
+    'occurrenceExceptions': _occurrenceExceptions,
+  };
+
+  /// Restore persisted data. This replaces seeded/in-memory state after DB load.
+  void restorePersistenceSnapshot(Map<String, dynamic> snapshot) {
+    final dates = snapshot['habitsByDate'];
+    if (dates is Map) {
+      habitsByDate = dates.map((k, v) => MapEntry(k.toString(),
+        (v as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()));
+    }
+    List<Map<String, dynamic>> restoreList(dynamic value) => value is List
+      ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList() : <Map<String, dynamic>>[];
+    recurringHabits..clear()..addAll(restoreList(snapshot['recurringHabits']));
+    archivedHabits..clear()..addAll(restoreList(snapshot['archivedHabits']));
+    archivedRecurringHabits..clear()..addAll(restoreList(snapshot['archivedRecurringHabits']));
+    archivedOccurrences..clear()..addAll(restoreList(snapshot['archivedOccurrences']));
+    _completionOverrides
+      ..clear()
+      ..addAll((snapshot['completionOverrides'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), v == true)));
+    _scheduleOverrides
+      ..clear()
+      ..addAll((snapshot['scheduleOverrides'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), Map<String,dynamic>.from(v as Map))));
+    _occurrenceExceptions
+      ..clear()
+      ..addAll((snapshot['occurrenceExceptions'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), v.toString())));
+    notifyListeners();
+  }
+
 }
 
 final habitStore = HabitStore();
