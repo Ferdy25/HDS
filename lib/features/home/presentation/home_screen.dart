@@ -5,6 +5,7 @@ import 'widgets/home_header.dart';
 import 'widgets/weekly_date_selector.dart';
 import 'widgets/today_habit_section.dart';
 import 'widgets/recommendation_section.dart';
+import 'widgets/daily_progress_card.dart';
 
 import '../../archive/presentation/archive_screen.dart';
 import '../../date_context/data/date_context_store.dart';
@@ -136,6 +137,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   selectedDate: selectedDate,
                   onDateSelected: dateContext.selectDate,
                 ),
+
+                const SizedBox(height: 12),
+
+                DailyProgressCard(selectedDate: selectedDate),
 
                 const SizedBox(height: 24),
 

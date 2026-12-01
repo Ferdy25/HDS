@@ -113,14 +113,25 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   String _duration(Map<String, dynamic> habit) =>
       '${habit['duration'] ?? habit['durationMinutes'] ?? 0}';
 
-  String _category(Map<String, dynamic> habit) {
-    final category = habit['category']?.toString() ?? '';
-    if (_isOccurrence(habit)) {
-      final date = habit['archiveDateKey']?.toString();
-      return date == null || date.isEmpty ? category : '$category • $date';
-    }
-    return category;
+  String _category(Map<String, dynamic> habit) =>
+      habit['category']?.toString() ?? 'Uncategorized';
+
+  String _formatDate(dynamic raw) {
+    if (raw == null || raw.toString().trim().isEmpty) return '';
+    final parsed = DateTime.tryParse(raw.toString());
+    if (parsed == null) return raw.toString();
+    final d = parsed.day.toString().padLeft(2, '0');
+    final m = parsed.month.toString().padLeft(2, '0');
+    return '$d/$m/${parsed.year}';
   }
+
+  String _scheduledDate(Map<String, dynamic> habit) => _formatDate(
+        habit['archiveDateKey'] ?? habit['startDate'] ?? habit['date'] ??
+        habit['occurrenceDate'],
+      );
+
+  String _archivedDate(Map<String, dynamic> habit) =>
+      _formatDate(habit['archivedAt']);
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +172,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                     title: habit['title'] ?? '',
                     category: _category(habit),
                     duration: _duration(habit),
+                    scheduledDate: _scheduledDate(habit),
+                    archivedDate: _archivedDate(habit),
                     onEdit: () => handleEdit(habit),
                     onRestore: () => restoreHabit(habit),
                     onDelete: () => deleteHabit(habit),

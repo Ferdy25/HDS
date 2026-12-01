@@ -6,6 +6,8 @@ class ArchivedHabitCard extends StatelessWidget {
   final String title;
   final String category;
   final String duration;
+  final String scheduledDate;
+  final String archivedDate;
   final VoidCallback onEdit;
   final VoidCallback onRestore;
   final VoidCallback onDelete;
@@ -15,6 +17,8 @@ class ArchivedHabitCard extends StatelessWidget {
     required this.title,
     required this.category,
     required this.duration,
+    this.scheduledDate = '',
+    this.archivedDate = '',
     required this.onEdit,
     required this.onRestore,
     required this.onDelete,
@@ -141,6 +145,20 @@ class ArchivedHabitCard extends StatelessWidget {
                         color: Colors.grey.shade600,
                       ),
                     ),
+                    if (scheduledDate.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Scheduled: $scheduledDate',
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                      ),
+                    ],
+                    if (archivedDate.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Archived: $archivedDate',
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                      ),
+                    ],
                   ],
                 ),
               ),
