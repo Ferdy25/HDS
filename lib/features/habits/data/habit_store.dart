@@ -1628,11 +1628,22 @@ bool applyRecurringEditScopeTransaction({
   // =========================================================
 
   void restoreHabit(Map<String, dynamic> habit) {
-    archivedHabits.remove(habit);
+    // UI may pass a copied map, so remove by stable ID rather than object identity.
+    final habitId = habit['id']?.toString();
+    if (habitId != null && habitId.isNotEmpty) {
+      archivedHabits.removeWhere((item) => item['id']?.toString() == habitId);
+    } else {
+      archivedHabits.removeWhere((item) =>
+          item['archiveDateKey']?.toString() == habit['archiveDateKey']?.toString() &&
+          item['title']?.toString() == habit['title']?.toString());
+    }
 
     final key = habit['archiveDateKey']?.toString();
 
-    if (key == null) return;
+    if (key == null || key.isEmpty) {
+      notifyListeners();
+      return;
+    }
 
     final restoredHabit = Map<String, dynamic>.from(habit)
       ..remove('archiveDateKey')
@@ -1662,7 +1673,15 @@ bool applyRecurringEditScopeTransaction({
     DateTime? date,
   }) {
     if (isArchived) {
-      archivedHabits.remove(habit);
+      // ArchiveScreen creates display copies; remove by stable ID, not map identity.
+      final habitId = habit['id']?.toString();
+      if (habitId != null && habitId.isNotEmpty) {
+        archivedHabits.removeWhere((item) => item['id']?.toString() == habitId);
+      } else {
+        archivedHabits.removeWhere((item) =>
+            item['archiveDateKey']?.toString() == habit['archiveDateKey']?.toString() &&
+            item['title']?.toString() == habit['title']?.toString());
+      }
       notifyListeners();
       return;
     }

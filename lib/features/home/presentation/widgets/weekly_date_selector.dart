@@ -104,40 +104,54 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
         !isSameDate(widget.selectedDate, today);
   }
 
+  String monthNameForHeader(DateTime date) {
+    const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return names[date.month - 1];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const SizedBox(),
-
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
-              transitionBuilder: (child, animation) {
-                return FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: animation,
-                    child: child,
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: widget.selectedDate,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100),
+                    helpText: 'Select a day',
+                  );
+                  if (picked != null) {
+                    setState(() => visibleDate = picked);
+                    widget.onDateSelected(picked);
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${monthNameForHeader(visibleDate)} ${visibleDate.year}',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF25212E)),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.calendar_month_outlined, size: 19),
+                    ],
                   ),
-                );
-              },
-              child: isAwayFromToday
-                  ? TextButton(
-                      key: const ValueKey('today_button'),
-                      onPressed: returnToToday,
-                      child: const Text('Today'),
-                    )
-                  : const SizedBox(
-                      key: ValueKey('empty_button'),
-                    ),
+                ),
+              ),
             ),
+            if (isAwayFromToday)
+              TextButton(onPressed: returnToToday, child: const Text('Today')),
           ],
         ),
-
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragEnd: (details) {
