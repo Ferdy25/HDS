@@ -114,25 +114,25 @@ class HabitStore extends ChangeNotifier {
     return DateTime(date.year, date.month, date.day);
   }
 
-DateTime _parseDate(String key) {
-  final parsed = DateTime.tryParse(key.trim());
+  DateTime _parseDate(String key) {
+    final parsed = DateTime.tryParse(key.trim());
 
-  if (parsed != null) {
-    return DateTime(parsed.year, parsed.month, parsed.day);
+    if (parsed != null) {
+      return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+
+    final parts = key.split('-');
+
+    if (parts.length != 3) {
+      throw FormatException('Invalid date format: $key');
+    }
+
+    return DateTime(
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
   }
-
-  final parts = key.split('-');
-
-  if (parts.length != 3) {
-    throw FormatException('Invalid date format: $key');
-  }
-
-  return DateTime(
-    int.parse(parts[0]),
-    int.parse(parts[1]),
-    int.parse(parts[2]),
-  );
-}
 
   String _occurrenceId(String habitId, DateTime date) {
     return '${habitId}__${dateKey(date)}';
@@ -148,16 +148,17 @@ DateTime _parseDate(String key) {
   // RECURRENCE ENGINE
   // =========================================================
 
-  bool _occursOnDate(
-    Map<String, dynamic> habit,
-    DateTime date,
-  ) {
+  bool _occursOnDate(Map<String, dynamic> habit, DateTime date) {
     final startDateString = habit['startDate'];
 
     // Legacy Daily masters are treated as Custom with all weekdays.
     final startDate = startDateString is String && startDateString.isNotEmpty
         ? _parseDate(startDateString)
-        : _dateOnly(DateTime.now());
+        : _dateOnly(
+            DateTime.tryParse(habit["createdAt"]?.toString() ?? "")
+                    ?.toLocal() ??
+                DateTime.now(),
+          );
     final normalizedDate = _dateOnly(date);
 
     if (normalizedDate.isBefore(startDate)) {
@@ -238,8 +239,7 @@ DateTime _parseDate(String key) {
       occurrence['masterId'] = masterId;
       occurrence['occurrenceDate'] = key;
       occurrence['isOccurrence'] = true;
-      occurrence['completed'] =
-          _completionOverrides[occurrenceId] ?? false;
+      occurrence['completed'] = _completionOverrides[occurrenceId] ?? false;
 
       if (override != null) {
         occurrence.addAll(override);
@@ -395,11 +395,7 @@ DateTime _parseDate(String key) {
 
     if (!allowConflicts &&
         _hasOverlaps(
-          workingWithTarget(
-            working,
-            targetDuration,
-            targetStartMinutes,
-          ),
+          workingWithTarget(working, targetDuration, targetStartMinutes),
         )) {
       return false;
     }
@@ -422,7 +418,9 @@ DateTime _parseDate(String key) {
       'priority': targetPriority,
       'completed': false,
       'repeat': repeat,
-      'startDate': (repeat == 'Custom' && startDate == null) ? null : dateKey(effectiveStartDate),
+      'startDate': (repeat == 'Custom' && startDate == null)
+          ? null
+          : dateKey(effectiveStartDate),
       'endDate': endDate == null ? null : dateKey(_dateOnly(endDate)),
       'weekdays': List<int>.from(weekdays),
       'scheduleMode': scheduleMode,
@@ -702,9 +700,7 @@ DateTime _parseDate(String key) {
 
       if (weekdays is! List ||
           weekdays.isEmpty ||
-          weekdays.any(
-            (day) => day is! int || day < 1 || day > 7,
-          )) {
+          weekdays.any((day) => day is! int || day < 1 || day > 7)) {
         return false;
       }
     }
@@ -734,16 +730,16 @@ DateTime _parseDate(String key) {
     for (var i = 0; i < habits.length; i++) {
       final habitA = habits[i];
 
-      final startA = (habitA['startHour'] as int) * 60 +
-          (habitA['startMinute'] as int);
+      final startA =
+          (habitA['startHour'] as int) * 60 + (habitA['startMinute'] as int);
 
       final endA = startA + (habitA['duration'] as int);
 
       for (var j = i + 1; j < habits.length; j++) {
         final habitB = habits[j];
 
-        final startB = (habitB['startHour'] as int) * 60 +
-            (habitB['startMinute'] as int);
+        final startB =
+            (habitB['startHour'] as int) * 60 + (habitB['startMinute'] as int);
 
         final endB = startB + (habitB['duration'] as int);
 
@@ -759,6 +755,75 @@ DateTime _parseDate(String key) {
   // =========================================================
   // COMPLETION
   // =========================================================
+
+  bool applyAccountabilityProjection(
+    String occurrenceId,
+    DateTime date, {
+    bool? completed,
+    int? startMinutes,
+  }) {
+    final day = habitsForDate(date);
+    final index = day.indexWhere(
+      (habit) => habit['id']?.toString() == occurrenceId,
+    );
+
+    if (index == -1) return false;
+
+    final habit = day[index];
+
+    if (habit['isOccurrence'] == true &&
+        !recurringHabits.any((master) => master['id'] == habit['masterId'])) {
+      return false;
+    }
+
+    if (startMinutes != null) {
+      final duration = habit['duration'] as int;
+      final end = startMinutes + duration;
+
+      if (startMinutes < 0 || end > 1440) return false;
+
+      for (final other in day) {
+        if (other['id'] == habit['id']) continue;
+
+        final otherStart =
+            (other['startHour'] as int) * 60 + (other['startMinute'] as int);
+
+        final otherEnd = otherStart + (other['duration'] as int);
+
+        if (startMinutes < otherEnd && otherStart < end) {
+          return false;
+        }
+      }
+
+      final changes = <String, dynamic>{
+        'startHour': startMinutes ~/ 60,
+        'startMinute': startMinutes % 60,
+        'endHour': (end ~/ 60) % 24,
+        'endMinute': end % 60,
+        'updatedAt': DateTime.now().toIso8601String(),
+      };
+
+      habit.addAll(changes);
+
+      if (habit['isOccurrence'] == true) {
+        _scheduleOverrides[occurrenceId] = {
+          ...?_scheduleOverrides[occurrenceId],
+          ...changes,
+        };
+      }
+    }
+
+    if (completed != null) {
+      habit['completed'] = completed;
+
+      if (habit['isOccurrence'] == true) {
+        _completionOverrides[occurrenceId] = completed;
+      }
+    }
+
+    notifyListeners();
+    return true;
+  }
 
   void toggleCompleted(Map<String, dynamic> habit) {
     final id = habit['id']?.toString();
@@ -819,25 +884,18 @@ DateTime _parseDate(String key) {
   // OCCURRENCE ARCHIVE
   // =========================================================
 
-  void archiveOccurrence(
-    Map<String, dynamic> habit,
-    DateTime date,
-  ) {
+  void archiveOccurrence(Map<String, dynamic> habit, DateTime date) {
     final id = habit['id']?.toString();
 
     if (id == null || id.isEmpty) return;
 
     final key = dateKey(date);
 
-    habitsByDate[key]?.removeWhere(
-      (item) => item['id']?.toString() == id,
-    );
+    habitsByDate[key]?.removeWhere((item) => item['id']?.toString() == id);
 
     _occurrenceExceptions[id] = 'archived';
 
-    archivedOccurrences.removeWhere(
-      (item) => item['id']?.toString() == id,
-    );
+    archivedOccurrences.removeWhere((item) => item['id']?.toString() == id);
 
     archivedOccurrences.add({
       ...Map<String, dynamic>.from(habit),
@@ -849,9 +907,7 @@ DateTime _parseDate(String key) {
     notifyListeners();
   }
 
-  void archiveOccurrences(
-    List<Map<String, dynamic>> occurrences,
-  ) {
+  void archiveOccurrences(List<Map<String, dynamic>> occurrences) {
     for (final habit in occurrences) {
       final dateString = habit['occurrenceDate']?.toString();
 
@@ -865,32 +921,23 @@ DateTime _parseDate(String key) {
   // OCCURRENCE DELETE
   // =========================================================
 
-  void deleteOccurrence(
-    Map<String, dynamic> habit,
-    DateTime date,
-  ) {
+  void deleteOccurrence(Map<String, dynamic> habit, DateTime date) {
     final id = habit['id']?.toString();
 
     if (id == null || id.isEmpty) return;
 
     final key = dateKey(date);
 
-    habitsByDate[key]?.removeWhere(
-      (item) => item['id']?.toString() == id,
-    );
+    habitsByDate[key]?.removeWhere((item) => item['id']?.toString() == id);
 
-    archivedOccurrences.removeWhere(
-      (item) => item['id']?.toString() == id,
-    );
+    archivedOccurrences.removeWhere((item) => item['id']?.toString() == id);
 
     _occurrenceExceptions[id] = 'deleted';
 
     notifyListeners();
   }
 
-  void deleteOccurrences(
-    List<Map<String, dynamic>> occurrences,
-  ) {
+  void deleteOccurrences(List<Map<String, dynamic>> occurrences) {
     for (final habit in occurrences) {
       final dateString = habit['occurrenceDate']?.toString();
 
@@ -910,9 +957,7 @@ DateTime _parseDate(String key) {
 
     if (id == null || key == null) return;
 
-    archivedOccurrences.removeWhere(
-      (item) => item['id']?.toString() == id,
-    );
+    archivedOccurrences.removeWhere((item) => item['id']?.toString() == id);
 
     _occurrenceExceptions.remove(id);
 
@@ -993,9 +1038,7 @@ DateTime _parseDate(String key) {
   // =========================================================
 
   void deleteRecurringHabit(String habitId) {
-    recurringHabits.removeWhere(
-      (habit) => habit['id']?.toString() == habitId,
-    );
+    recurringHabits.removeWhere((habit) => habit['id']?.toString() == habitId);
 
     archivedRecurringHabits.removeWhere(
       (habit) => habit['id']?.toString() == habitId,
@@ -1011,17 +1054,11 @@ DateTime _parseDate(String key) {
 
     final prefix = '${habitId}__';
 
-    _completionOverrides.removeWhere(
-      (id, _) => id.startsWith(prefix),
-    );
+    _completionOverrides.removeWhere((id, _) => id.startsWith(prefix));
 
-    _scheduleOverrides.removeWhere(
-      (id, _) => id.startsWith(prefix),
-    );
+    _scheduleOverrides.removeWhere((id, _) => id.startsWith(prefix));
 
-    _occurrenceExceptions.removeWhere(
-      (id, _) => id.startsWith(prefix),
-    );
+    _occurrenceExceptions.removeWhere((id, _) => id.startsWith(prefix));
 
     archivedOccurrences.removeWhere(
       (habit) =>
@@ -1043,7 +1080,8 @@ DateTime _parseDate(String key) {
       habitsByDate[key]?.removeWhere((habit) {
         final id = habit['id']?.toString() ?? '';
         return habit['isOccurrence'] == true &&
-            (habit['masterId']?.toString() == masterId || id.startsWith(prefix));
+            (habit['masterId']?.toString() == masterId ||
+                id.startsWith(prefix));
       });
     }
   }
@@ -1170,10 +1208,12 @@ DateTime _parseDate(String key) {
     final key = dateKey(date);
     habitsByDate.putIfAbsent(key, () => []);
     // Replace the selected occurrence or any previous converted record in place.
-    habitsByDate[key]!.removeWhere((habit) =>
-        habit['id']?.toString() == once['id'] ||
-        (habit['masterId']?.toString() == habitId &&
-         habit['occurrenceDate']?.toString() == key));
+    habitsByDate[key]!.removeWhere(
+      (habit) =>
+          habit['id']?.toString() == once['id'] ||
+          (habit['masterId']?.toString() == habitId &&
+              habit['occurrenceDate']?.toString() == key),
+    );
     habitsByDate[key]!.add(once);
     notifyListeners();
     return true;
@@ -1199,12 +1239,15 @@ DateTime _parseDate(String key) {
     final master = Map<String, dynamic>.from(source);
     master['id'] = _generateId();
     master['repeat'] = 'Custom';
-    master['startDate'] = startDate == null ? null : dateKey(_dateOnly(startDate));
+    master['startDate'] = startDate == null
+        ? null
+        : dateKey(_dateOnly(startDate));
     master['endDate'] = endDate == null ? null : dateKey(_dateOnly(endDate));
     master['weekdays'] = List<int>.from(weekdays)..sort();
     master['completed'] = false;
     master['status'] = 'active';
-    master['createdAt'] = source['createdAt'] ?? DateTime.now().toIso8601String();
+    master['createdAt'] =
+        source['createdAt'] ?? DateTime.now().toIso8601String();
     master['updatedAt'] = DateTime.now().toIso8601String();
     master.remove('isOccurrence');
     master.remove('masterId');
@@ -1212,8 +1255,11 @@ DateTime _parseDate(String key) {
     if (!_isValidHabit(master)) return false;
 
     // Retain the original Once record as an archived snapshot.
-    archivedHabits.add({...source, 'archiveType': 'convertedToCustom',
-      'convertedAt': DateTime.now().toIso8601String()});
+    archivedHabits.add({
+      ...source,
+      'archiveType': 'convertedToCustom',
+      'convertedAt': DateTime.now().toIso8601String(),
+    });
     day.removeAt(index);
     recurringHabits.add(master);
     habitsForDate(sourceDate);
@@ -1225,10 +1271,7 @@ DateTime _parseDate(String key) {
   // SPLIT SERIES: THIS AND FOLLOWING
   // =========================================================
 
-  String? splitRecurringHabit(
-    String habitId,
-    DateTime splitDate,
-  ) {
+  String? splitRecurringHabit(String habitId, DateTime splitDate) {
     final index = recurringHabits.indexWhere(
       (habit) => habit['id']?.toString() == habitId,
     );
@@ -1239,9 +1282,7 @@ DateTime _parseDate(String key) {
 
     final normalizedSplitDate = _dateOnly(splitDate);
 
-    final originalStart = _parseDate(
-      original['startDate'].toString(),
-    );
+    final originalStart = _parseDate(original['startDate'].toString());
 
     if (!normalizedSplitDate.isAfter(originalStart)) {
       return null;
@@ -1255,9 +1296,7 @@ DateTime _parseDate(String key) {
       return null;
     }
 
-    final previousDay = normalizedSplitDate.subtract(
-      const Duration(days: 1),
-    );
+    final previousDay = normalizedSplitDate.subtract(const Duration(days: 1));
 
     original['endDate'] = dateKey(previousDay);
     original['updatedAt'] = DateTime.now().toIso8601String();
@@ -1279,325 +1318,319 @@ DateTime _parseDate(String key) {
     return newId;
   }
 
-    // =========================================================
+  // =========================================================
   // RECURRING SCOPE-AWARE EDIT TRANSACTION
   // =========================================================
 
-bool applyRecurringEditScopeTransaction({
-  required String habitId,
-  required String scope,
-  required DateTime selectedDate,
-  required Map<String, dynamic> editedHabit,
-  List<DateTime> selectedDates = const [],
-}) {
-  final date = _dateOnly(selectedDate);
+  bool applyRecurringEditScopeTransaction({
+    required String habitId,
+    required String scope,
+    required DateTime selectedDate,
+    required Map<String, dynamic> editedHabit,
+    List<DateTime> selectedDates = const [],
+  }) {
+    final date = _dateOnly(selectedDate);
 
-  final masterIndex = recurringHabits.indexWhere(
-    (h) => h['id']?.toString() == habitId,
-  );
+    final masterIndex = recurringHabits.indexWhere(
+      (h) => h['id']?.toString() == habitId,
+    );
 
-  if (masterIndex == -1) return false;
-  if (!['thisOccurrence', 'followingOccurrences', 'selectedDates'].contains(scope)) {
-    return false;
-  }
-
-  // Snapshot before validation because habitsForDate() can materialize cache.
-  final recSnap = recurringHabits
-      .map((h) => Map<String, dynamic>.from(h))
-      .toList();
-
-  final datesSnap = habitsByDate.map(
-    (k, v) => MapEntry(
-      k,
-      v.map((h) => Map<String, dynamic>.from(h)).toList(),
-    ),
-  );
-
-  final compSnap = Map<String, bool>.from(_completionOverrides);
-
-  final schedSnap = _scheduleOverrides.map(
-    (k, v) => MapEntry(k, Map<String, dynamic>.from(v)),
-  );
-
-  final excSnap = Map<String, String>.from(_occurrenceExceptions);
-
-  final archSnap = archivedOccurrences
-      .map((h) => Map<String, dynamic>.from(h))
-      .toList();
-
-  void rollback() {
-    recurringHabits
-      ..clear()
-      ..addAll(recSnap);
-
-    habitsByDate
-      ..clear()
-      ..addAll(datesSnap);
-
-    _completionOverrides
-      ..clear()
-      ..addAll(compSnap);
-
-    _scheduleOverrides
-      ..clear()
-      ..addAll(schedSnap);
-
-    _occurrenceExceptions
-      ..clear()
-      ..addAll(excSnap);
-
-    archivedOccurrences
-      ..clear()
-      ..addAll(archSnap);
-  }
-
-  try {
-    final master = Map<String, dynamic>.from(recSnap[masterIndex]);
-
-    final edited = Map<String, dynamic>.from(master)
-      ..addAll(editedHabit);
-
-    edited['title'] = (edited['title'] as String).trim();
-    edited['id'] = master['id'];
-    edited['startDate'] = master['startDate'];
-    edited['endDate'] = master['endDate'];
-    edited['updatedAt'] = DateTime.now().toIso8601String();
-
-    if (!_isValidHabit(edited)) {
-      rollback();
+    if (masterIndex == -1) return false;
+    if (![
+      'thisOccurrence',
+      'followingOccurrences',
+      'selectedDates',
+    ].contains(scope)) {
       return false;
     }
 
-    final dates = scope == 'thisOccurrence'
-        ? <DateTime>[date]
-        : scope == 'selectedDates'
-            ? selectedDates.map(_dateOnly).toSet().toList()
-            : <DateTime>[date];
+    // Snapshot before validation because habitsForDate() can materialize cache.
+    final recSnap = recurringHabits
+        .map((h) => Map<String, dynamic>.from(h))
+        .toList();
 
-    if (scope == 'selectedDates' && dates.isEmpty) {
-      rollback();
-      return false;
+    final datesSnap = habitsByDate.map(
+      (k, v) =>
+          MapEntry(k, v.map((h) => Map<String, dynamic>.from(h)).toList()),
+    );
+
+    final compSnap = Map<String, bool>.from(_completionOverrides);
+
+    final schedSnap = _scheduleOverrides.map(
+      (k, v) => MapEntry(k, Map<String, dynamic>.from(v)),
+    );
+
+    final excSnap = Map<String, String>.from(_occurrenceExceptions);
+
+    final archSnap = archivedOccurrences
+        .map((h) => Map<String, dynamic>.from(h))
+        .toList();
+
+    void rollback() {
+      recurringHabits
+        ..clear()
+        ..addAll(recSnap);
+
+      habitsByDate
+        ..clear()
+        ..addAll(datesSnap);
+
+      _completionOverrides
+        ..clear()
+        ..addAll(compSnap);
+
+      _scheduleOverrides
+        ..clear()
+        ..addAll(schedSnap);
+
+      _occurrenceExceptions
+        ..clear()
+        ..addAll(excSnap);
+
+      archivedOccurrences
+        ..clear()
+        ..addAll(archSnap);
     }
 
-    // Pre-validation for occurrence-based scopes.
-    if (scope == 'thisOccurrence' || scope == 'selectedDates') {
-      for (final d in dates) {
-        final id = _occurrenceId(habitId, d);
+    try {
+      final master = Map<String, dynamic>.from(recSnap[masterIndex]);
 
-        if (_occurrenceExceptions.containsKey(id)) {
-          rollback();
-          return false;
-        }
+      final edited = Map<String, dynamic>.from(master)..addAll(editedHabit);
 
-        final day = habitsForDate(d)
-            .map((h) => Map<String, dynamic>.from(h))
-            .toList();
+      edited['title'] = (edited['title'] as String).trim();
+      edited['id'] = master['id'];
+      edited['startDate'] = master['startDate'];
+      edited['endDate'] = master['endDate'];
+      edited['updatedAt'] = DateTime.now().toIso8601String();
 
-        final idx = day.indexWhere(
-          (h) => h['id']?.toString() == id,
-        );
-
-        if (idx == -1) {
-          rollback();
-          return false;
-        }
-
-        day[idx].addAll({
-          'title': edited['title'],
-          'category': edited['category'],
-          'duration': edited['duration'],
-          'startHour': edited['startHour'],
-          'startMinute': edited['startMinute'],
-          'priority': edited['priority'],
-        });
-
-        if (!_isValidHabit(day[idx]) || _hasOverlaps(day)) {
-          rollback();
-          return false;
-        }
-      }
-    }
-
-    // =========================================================
-    // THIS OCCURRENCE / SELECTED DATES
-    // =========================================================
-    if (scope == 'thisOccurrence' || scope == 'selectedDates') {
-      for (final d in dates) {
-        final id = _occurrenceId(habitId, d);
-
-        final changes = {
-          'title': edited['title'],
-          'category': edited['category'],
-          'duration': edited['duration'],
-          'startHour': edited['startHour'],
-          'startMinute': edited['startMinute'],
-          'priority': edited['priority'],
-        };
-
-        _scheduleOverrides[id] = Map<String, dynamic>.from(changes);
-
-        final occurrence = habitsForDate(d).firstWhere(
-          (h) => h['id']?.toString() == id,
-        );
-
-        occurrence.addAll(changes);
-        habitsByDate[dateKey(d)] = habitsForDate(d);
-      }
-    }
-
-    // =========================================================
-    // THIS & FOLLOWING OCCURRENCES
-    // =========================================================
-    else {
-      final seriesStart = _parseDate(master['startDate'].toString());
-      final oldEnd = master['endDate'];
-
-      if (date.isBefore(seriesStart)) {
+      if (!_isValidHabit(edited)) {
         rollback();
         return false;
       }
 
-      if (oldEnd is String &&
-          oldEnd.isNotEmpty &&
-          date.isAfter(_parseDate(oldEnd))) {
+      final dates = scope == 'thisOccurrence'
+          ? <DateTime>[date]
+          : scope == 'selectedDates'
+          ? selectedDates.map(_dateOnly).toSet().toList()
+          : <DateTime>[date];
+
+      if (scope == 'selectedDates' && dates.isEmpty) {
         rollback();
         return false;
       }
 
-      // Ensure the selected date is actually part of this series.
-      final selectedOccurrenceId = _occurrenceId(habitId, date);
+      // Pre-validation for occurrence-based scopes.
+      if (scope == 'thisOccurrence' || scope == 'selectedDates') {
+        for (final d in dates) {
+          final id = _occurrenceId(habitId, d);
 
-      if (_occurrenceExceptions.containsKey(selectedOccurrenceId)) {
-        rollback();
-        return false;
+          if (_occurrenceExceptions.containsKey(id)) {
+            rollback();
+            return false;
+          }
+
+          final day = habitsForDate(d)
+              .map((h) => Map<String, dynamic>.from(h))
+              .toList();
+
+          final idx = day.indexWhere((h) => h['id']?.toString() == id);
+
+          if (idx == -1) {
+            rollback();
+            return false;
+          }
+
+          day[idx].addAll({
+            'title': edited['title'],
+            'category': edited['category'],
+            'duration': edited['duration'],
+            'startHour': edited['startHour'],
+            'startMinute': edited['startMinute'],
+            'priority': edited['priority'],
+          });
+
+          if (!_isValidHabit(day[idx]) || _hasOverlaps(day)) {
+            rollback();
+            return false;
+          }
+        }
       }
 
-      final selectedDay = habitsForDate(date);
+      // =========================================================
+      // THIS OCCURRENCE / SELECTED DATES
+      // =========================================================
+      if (scope == 'thisOccurrence' || scope == 'selectedDates') {
+        for (final d in dates) {
+          final id = _occurrenceId(habitId, d);
 
-      if (!selectedDay.any(
-        (h) => h['id']?.toString() == selectedOccurrenceId,
-      )) {
-        rollback();
-        return false;
+          final changes = {
+            'title': edited['title'],
+            'category': edited['category'],
+            'duration': edited['duration'],
+            'startHour': edited['startHour'],
+            'startMinute': edited['startMinute'],
+            'priority': edited['priority'],
+          };
+
+          _scheduleOverrides[id] = Map<String, dynamic>.from(changes);
+
+          final occurrence = habitsForDate(d)
+              .firstWhere((h) => h['id']?.toString() == id);
+
+          occurrence.addAll(changes);
+          habitsByDate[dateKey(d)] = habitsForDate(d);
+        }
       }
+      // =========================================================
+      // THIS & FOLLOWING OCCURRENCES
+      // =========================================================
+      else {
+        final seriesStart = _parseDate(master['startDate'].toString());
+        final oldEnd = master['endDate'];
 
-      // Split is inclusive:
-      // - Original series ends the day before selectedDate.
-      // - New series starts on selectedDate.
-      // - All data from selectedDate onward belongs to the new master.
-      if (date == seriesStart) {
-        // Editing from the first occurrence means no split is required.
-        recurringHabits[masterIndex] = edited;
-      } else {
-        recurringHabits[masterIndex] = {
-          ...master,
-          'endDate': dateKey(date.subtract(const Duration(days: 1))),
-          'updatedAt': DateTime.now().toIso8601String(),
-        };
-
-        final newId = _generateId();
-
-        final newSeries = Map<String, dynamic>.from(edited)
-          ..['id'] = newId
-          ..['startDate'] = dateKey(date)
-          ..['endDate'] = oldEnd
-          ..['createdAt'] = DateTime.now().toIso8601String();
-
-        if (!_isValidHabit(newSeries)) {
+        if (date.isBefore(seriesStart)) {
           rollback();
           return false;
         }
 
-        recurringHabits.add(newSeries);
+        if (oldEnd is String &&
+            oldEnd.isNotEmpty &&
+            date.isAfter(_parseDate(oldEnd))) {
+          rollback();
+          return false;
+        }
 
-        // -----------------------------------------------------
-        // MIGRATE OCCURRENCE-KEYED STATE
-        // -----------------------------------------------------
-        void migrateKeys<T>(Map<String, T> map) {
-          final prefix = '${habitId}__';
+        // Ensure the selected date is actually part of this series.
+        final selectedOccurrenceId = _occurrenceId(habitId, date);
 
-          for (final key in map.keys.toList()) {
-            if (!key.startsWith(prefix)) continue;
+        if (_occurrenceExceptions.containsKey(selectedOccurrenceId)) {
+          rollback();
+          return false;
+        }
 
-            final suffix = key.substring(prefix.length);
+        final selectedDay = habitsForDate(date);
 
-            DateTime keyDate;
-            try {
-              keyDate = _parseDate(suffix);
-            } catch (_) {
+        if (!selectedDay.any(
+          (h) => h['id']?.toString() == selectedOccurrenceId,
+        )) {
+          rollback();
+          return false;
+        }
+
+        // Split is inclusive:
+        // - Original series ends the day before selectedDate.
+        // - New series starts on selectedDate.
+        // - All data from selectedDate onward belongs to the new master.
+        if (date == seriesStart) {
+          // Editing from the first occurrence means no split is required.
+          recurringHabits[masterIndex] = edited;
+        } else {
+          recurringHabits[masterIndex] = {
+            ...master,
+            'endDate': dateKey(date.subtract(const Duration(days: 1))),
+            'updatedAt': DateTime.now().toIso8601String(),
+          };
+
+          final newId = _generateId();
+
+          final newSeries = Map<String, dynamic>.from(edited)
+            ..['id'] = newId
+            ..['startDate'] = dateKey(date)
+            ..['endDate'] = oldEnd
+            ..['createdAt'] = DateTime.now().toIso8601String();
+
+          if (!_isValidHabit(newSeries)) {
+            rollback();
+            return false;
+          }
+
+          recurringHabits.add(newSeries);
+
+          // -----------------------------------------------------
+          // MIGRATE OCCURRENCE-KEYED STATE
+          // -----------------------------------------------------
+          void migrateKeys<T>(Map<String, T> map) {
+            final prefix = '${habitId}__';
+
+            for (final key in map.keys.toList()) {
+              if (!key.startsWith(prefix)) continue;
+
+              final suffix = key.substring(prefix.length);
+
+              DateTime keyDate;
+              try {
+                keyDate = _parseDate(suffix);
+              } catch (_) {
+                continue;
+              }
+
+              if (!keyDate.isBefore(date)) {
+                final value = map.remove(key);
+                map['${newId}__$suffix'] = value as T;
+              }
+            }
+          }
+
+          migrateKeys<bool>(_completionOverrides);
+          migrateKeys<Map<String, dynamic>>(_scheduleOverrides);
+          migrateKeys<String>(_occurrenceExceptions);
+
+          // -----------------------------------------------------
+          // REMAP CACHED OCCURRENCES
+          // -----------------------------------------------------
+          for (final entry in habitsByDate.entries) {
+            final cachedDate = _parseDate(entry.key);
+
+            if (cachedDate.isBefore(date)) continue;
+
+            for (var i = 0; i < entry.value.length; i++) {
+              final habit = entry.value[i];
+
+              if (habit['masterId']?.toString() != habitId) continue;
+
+              entry.value[i] = Map<String, dynamic>.from(habit)
+                ..['id'] = _occurrenceId(newId, cachedDate)
+                ..['masterId'] = newId;
+            }
+          }
+
+          // -----------------------------------------------------
+          // REMAP ARCHIVED OCCURRENCES
+          // -----------------------------------------------------
+          for (var i = 0; i < archivedOccurrences.length; i++) {
+            final habit = archivedOccurrences[i];
+
+            final archiveDateKey = habit['archiveDateKey']?.toString();
+
+            if (habit['masterId']?.toString() != habitId ||
+                archiveDateKey == null ||
+                archiveDateKey.isEmpty) {
               continue;
             }
 
-            if (!keyDate.isBefore(date)) {
-              final value = map.remove(key);
-              map['${newId}__$suffix'] = value as T;
-            }
-          }
-        }
+            final archivedDate = _parseDate(archiveDateKey);
 
-        migrateKeys<bool>(_completionOverrides);
-        migrateKeys<Map<String, dynamic>>(_scheduleOverrides);
-        migrateKeys<String>(_occurrenceExceptions);
+            if (archivedDate.isBefore(date)) continue;
 
-        // -----------------------------------------------------
-        // REMAP CACHED OCCURRENCES
-        // -----------------------------------------------------
-        for (final entry in habitsByDate.entries) {
-          final cachedDate = _parseDate(entry.key);
-
-          if (cachedDate.isBefore(date)) continue;
-
-          for (var i = 0; i < entry.value.length; i++) {
-            final habit = entry.value[i];
-
-            if (habit['masterId']?.toString() != habitId) continue;
-
-            entry.value[i] = Map<String, dynamic>.from(habit)
-              ..['id'] = _occurrenceId(newId, cachedDate)
+            archivedOccurrences[i] = Map<String, dynamic>.from(habit)
+              ..['id'] = _occurrenceId(newId, archivedDate)
               ..['masterId'] = newId;
           }
         }
-
-        // -----------------------------------------------------
-        // REMAP ARCHIVED OCCURRENCES
-        // -----------------------------------------------------
-        for (var i = 0; i < archivedOccurrences.length; i++) {
-          final habit = archivedOccurrences[i];
-
-          final archiveDateKey = habit['archiveDateKey']?.toString();
-
-          if (habit['masterId']?.toString() != habitId ||
-              archiveDateKey == null ||
-              archiveDateKey.isEmpty) {
-            continue;
-          }
-
-          final archivedDate = _parseDate(archiveDateKey);
-
-          if (archivedDate.isBefore(date)) continue;
-
-          archivedOccurrences[i] = Map<String, dynamic>.from(habit)
-            ..['id'] = _occurrenceId(newId, archivedDate)
-            ..['masterId'] = newId;
-        }
       }
+
+      notifyListeners();
+      return true;
+    } catch (_) {
+      rollback();
+      return false;
     }
-
-    notifyListeners();
-    return true;
-  } catch (_) {
-    rollback();
-    return false;
   }
-}
 
-// ARCHIVE LEGACY / NON-RECURRING HABIT
+  // ARCHIVE LEGACY / NON-RECURRING HABIT
   // =========================================================
 
-  void archiveHabit(
-    Map<String, dynamic> habit,
-    DateTime date,
-  ) {
+  void archiveHabit(Map<String, dynamic> habit, DateTime date) {
     if (habit['isOccurrence'] == true) {
       archiveOccurrence(habit, date);
       return;
@@ -1605,13 +1638,9 @@ bool applyRecurringEditScopeTransaction({
 
     final key = dateKey(date);
 
-    habitsByDate[key]?.removeWhere(
-      (item) => item['id'] == habit['id'],
-    );
+    habitsByDate[key]?.removeWhere((item) => item['id'] == habit['id']);
 
-    archivedHabits.removeWhere(
-      (item) => item['id'] == habit['id'],
-    );
+    archivedHabits.removeWhere((item) => item['id'] == habit['id']);
 
     archivedHabits.add({
       ...Map<String, dynamic>.from(habit),
@@ -1633,9 +1662,12 @@ bool applyRecurringEditScopeTransaction({
     if (habitId != null && habitId.isNotEmpty) {
       archivedHabits.removeWhere((item) => item['id']?.toString() == habitId);
     } else {
-      archivedHabits.removeWhere((item) =>
-          item['archiveDateKey']?.toString() == habit['archiveDateKey']?.toString() &&
-          item['title']?.toString() == habit['title']?.toString());
+      archivedHabits.removeWhere(
+        (item) =>
+            item['archiveDateKey']?.toString() ==
+                habit['archiveDateKey']?.toString() &&
+            item['title']?.toString() == habit['title']?.toString(),
+      );
     }
 
     final key = habit['archiveDateKey']?.toString();
@@ -1678,9 +1710,12 @@ bool applyRecurringEditScopeTransaction({
       if (habitId != null && habitId.isNotEmpty) {
         archivedHabits.removeWhere((item) => item['id']?.toString() == habitId);
       } else {
-        archivedHabits.removeWhere((item) =>
-            item['archiveDateKey']?.toString() == habit['archiveDateKey']?.toString() &&
-            item['title']?.toString() == habit['title']?.toString());
+        archivedHabits.removeWhere(
+          (item) =>
+              item['archiveDateKey']?.toString() ==
+                  habit['archiveDateKey']?.toString() &&
+              item['title']?.toString() == habit['title']?.toString(),
+        );
       }
       notifyListeners();
       return;
@@ -1694,9 +1729,7 @@ bool applyRecurringEditScopeTransaction({
     if (date != null) {
       final key = dateKey(date);
 
-      habitsByDate[key]?.removeWhere(
-        (item) => item['id'] == habit['id'],
-      );
+      habitsByDate[key]?.removeWhere((item) => item['id'] == habit['id']);
     }
 
     notifyListeners();
@@ -1718,27 +1751,51 @@ bool applyRecurringEditScopeTransaction({
   void restorePersistenceSnapshot(Map<String, dynamic> snapshot) {
     final dates = snapshot['habitsByDate'];
     if (dates is Map) {
-      habitsByDate = dates.map((k, v) => MapEntry(k.toString(),
-        (v as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()));
+      habitsByDate = dates.map(
+        (k, v) => MapEntry(
+          k.toString(),
+          (v as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        ),
+      );
     }
     List<Map<String, dynamic>> restoreList(dynamic value) => value is List
-      ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList() : <Map<String, dynamic>>[];
-    recurringHabits..clear()..addAll(restoreList(snapshot['recurringHabits']));
-    archivedHabits..clear()..addAll(restoreList(snapshot['archivedHabits']));
-    archivedRecurringHabits..clear()..addAll(restoreList(snapshot['archivedRecurringHabits']));
-    archivedOccurrences..clear()..addAll(restoreList(snapshot['archivedOccurrences']));
+        ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
+    recurringHabits
+      ..clear()
+      ..addAll(restoreList(snapshot['recurringHabits']));
+    archivedHabits
+      ..clear()
+      ..addAll(restoreList(snapshot['archivedHabits']));
+    archivedRecurringHabits
+      ..clear()
+      ..addAll(restoreList(snapshot['archivedRecurringHabits']));
+    archivedOccurrences
+      ..clear()
+      ..addAll(restoreList(snapshot['archivedOccurrences']));
     _completionOverrides
       ..clear()
-      ..addAll((snapshot['completionOverrides'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), v == true)));
+      ..addAll(
+        (snapshot['completionOverrides'] as Map? ?? {}).map(
+          (k, v) => MapEntry(k.toString(), v == true),
+        ),
+      );
     _scheduleOverrides
       ..clear()
-      ..addAll((snapshot['scheduleOverrides'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), Map<String,dynamic>.from(v as Map))));
+      ..addAll(
+        (snapshot['scheduleOverrides'] as Map? ?? {}).map(
+          (k, v) => MapEntry(k.toString(), Map<String, dynamic>.from(v as Map)),
+        ),
+      );
     _occurrenceExceptions
       ..clear()
-      ..addAll((snapshot['occurrenceExceptions'] as Map? ?? {}).map((k,v) => MapEntry(k.toString(), v.toString())));
+      ..addAll(
+        (snapshot['occurrenceExceptions'] as Map? ?? {}).map(
+          (k, v) => MapEntry(k.toString(), v.toString()),
+        ),
+      );
     notifyListeners();
   }
-
 }
 
 final habitStore = HabitStore();

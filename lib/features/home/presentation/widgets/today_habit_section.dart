@@ -1,22 +1,25 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../accountability/domain/accountability.dart';
+import '../../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+import '../../../accountability/presentation/widgets/habit_action_menu.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+
 import '../../../habits/data/habit_store.dart';
 import '../../../habits/presentation/edit_habit_screen.dart';
 
-class TodayHabitSection extends StatefulWidget {
-  const TodayHabitSection({
-    super.key,
-    required this.selectedDate,
-  });
+class TodayHabitSection extends ConsumerStatefulWidget {
+  const TodayHabitSection({super.key, required this.selectedDate});
 
   final DateTime selectedDate;
 
   @override
-  State<TodayHabitSection> createState() => _TodayHabitSectionState();
+  ConsumerState<TodayHabitSection> createState() => _TodayHabitSectionState();
 }
 
-class _TodayHabitSectionState extends State<TodayHabitSection> {
+class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
   @override
   void initState() {
     super.initState();
@@ -74,12 +77,8 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     }
   }
 
-  TimeOfDay calculateEndTime(
-    TimeOfDay startTime,
-    int duration,
-  ) {
-    final totalMinutes =
-        startTime.hour * 60 + startTime.minute + duration;
+  TimeOfDay calculateEndTime(TimeOfDay startTime, int duration) {
+    final totalMinutes = startTime.hour * 60 + startTime.minute + duration;
 
     return TimeOfDay(
       hour: (totalMinutes ~/ 60) % 24,
@@ -92,18 +91,16 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
         '${time.minute.toString().padLeft(2, '0')}';
   }
 
- Future<void> handleEditHabit(Map<String, dynamic> habit) async {
-  if (!mounted) return;
-  Navigator.push(
-    context,
-    MaterialPageRoute(
-      builder: (context) => EditHabitScreen(
-        habit: habit,
-        selectedDate: widget.selectedDate,
+  Future<void> handleEditHabit(Map<String, dynamic> habit) async {
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            EditHabitScreen(habit: habit, selectedDate: widget.selectedDate),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Future<bool> showConfirmationDialog({
     required String title,
@@ -138,11 +135,22 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('$action recurring habit'),
-        content: const Text('Choose whether this action applies to this occurrence only or the entire recurring habit.'),
+        content: const Text(
+          'Choose whether this action applies to this occurrence only or the entire recurring habit.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, null), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, 'today'), child: const Text('Today only')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, 'series'), child: const Text('Entire series')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, null),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'today'),
+            child: const Text('Today only'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'series'),
+            child: const Text('Entire series'),
+          ),
         ],
       ),
     );
@@ -161,11 +169,16 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
 
   Future<void> archiveHabit(Map<String, dynamic> habit) async {
     final masterId = recurringMasterId(habit);
-    final isRecurringOccurrence = habit['isOccurrence'] == true && masterId != null;
-    final scope = isRecurringOccurrence ? await chooseRecurringScope('Archive') : 'today';
+    final isRecurringOccurrence =
+        habit['isOccurrence'] == true && masterId != null;
+    final scope = isRecurringOccurrence
+        ? await chooseRecurringScope('Archive')
+        : 'today';
     if (scope == null || !mounted) return;
 
-    final label = scope == 'series' ? 'the entire recurring habit' : 'this occurrence';
+    final label = scope == 'series'
+        ? 'the entire recurring habit'
+        : 'this occurrence';
     final confirmed = await showConfirmationDialog(
       title: 'Archive Habit',
       message: 'Archive "$label" for "${habit['title']}"?',
@@ -182,14 +195,20 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
 
   Future<void> deleteHabit(Map<String, dynamic> habit) async {
     final masterId = recurringMasterId(habit);
-    final isRecurringOccurrence = habit['isOccurrence'] == true && masterId != null;
-    final scope = isRecurringOccurrence ? await chooseRecurringScope('Delete') : 'today';
+    final isRecurringOccurrence =
+        habit['isOccurrence'] == true && masterId != null;
+    final scope = isRecurringOccurrence
+        ? await chooseRecurringScope('Delete')
+        : 'today';
     if (scope == null || !mounted) return;
 
-    final label = scope == 'series' ? 'the entire recurring habit and its series data' : 'this occurrence';
+    final label = scope == 'series'
+        ? 'the entire recurring habit and its series data'
+        : 'this occurrence';
     final confirmed = await showConfirmationDialog(
       title: 'Delete Habit',
-      message: 'Permanently delete $label for "${habit['title']}"? This cannot be undone.',
+      message:
+          'Permanently delete $label for "${habit['title']}"? This cannot be undone.',
       confirmLabel: 'Delete',
     );
     if (!confirmed || !mounted) return;
@@ -221,11 +240,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              color: Colors.white,
-              size: 21,
-            ),
+            Icon(icon, color: Colors.white, size: 21),
             const SizedBox(height: 5),
             Text(
               label,
@@ -245,10 +260,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     final color = getPriorityColor(priority);
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 4,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: getPriorityBackground(priority),
         borderRadius: BorderRadius.circular(8),
@@ -259,10 +271,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
           Container(
             width: 6,
             height: 6,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 5),
           Text(
@@ -283,7 +292,12 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
     required Map<String, dynamic> habit,
     required bool isLast,
   }) {
-    final isCompleted = habit['completed'] as bool;
+    final statuses =
+        ref.watch(accountabilityStatusesProvider).asData?.value ??
+        const <String, AccountabilityStatus>{};
+
+    final status = statusFromMap(habit, statuses);
+    final isCompleted = status == AccountabilityStatus.completed;
     final categoryColor = getCategoryColor(habit['category']);
     final priority = habit['priority'] ?? 'Medium';
 
@@ -292,10 +306,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
       minute: habit['startMinute'],
     );
 
-    final endTime = calculateEndTime(
-      startTime,
-      habit['duration'],
-    );
+    final endTime = calculateEndTime(startTime, habit['duration']);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -319,10 +330,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                 const SizedBox(height: 4),
                 Text(
                   formatTime(endTime),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.grey.shade600,
-                  ),
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                 ),
                 const SizedBox(height: 12),
 
@@ -347,22 +355,14 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(
-                    top: 18,
-                    right: 5,
-                  ),
+                  padding: const EdgeInsets.only(top: 18, right: 5),
                   child: Container(
                     width: 10,
                     height: 10,
                     decoration: BoxDecoration(
-                      color: isCompleted
-                          ? Colors.green
-                          : categoryColor,
+                      color: isCompleted ? Colors.green : categoryColor,
                       shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white,
-                        width: 2,
-                      ),
+                      border: Border.all(color: Colors.white, width: 2),
                       boxShadow: [
                         BoxShadow(
                           color: categoryColor.withOpacity(0.25),
@@ -416,7 +416,12 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                     ),
 
                     child: GestureDetector(
-                      onTap: () => habitStore.toggleCompleted(habit),
+                      onTap: () => showHabitActionMenu(
+                        context,
+                        ref,
+                        habit,
+                        widget.selectedDate,
+                      ),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 250),
                         padding: const EdgeInsets.all(12),
@@ -425,10 +430,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                             colors: isCompleted
-                                ? [
-                                    Colors.grey.shade100,
-                                    Colors.white,
-                                  ]
+                                ? [Colors.grey.shade100, Colors.white]
                                 : [
                                     categoryColor.withOpacity(0.10),
                                     Colors.white,
@@ -445,8 +447,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                           children: [
                             Expanded(
                               child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
                                     children: [
@@ -473,8 +474,8 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                                   const SizedBox(height: 5),
 
                                   Text(
-                                    '${habit['category']} · '
-                                    '${habit['duration']} min',
+                                    '${habit['category']} Â· '
+                                    '${habit['duration']} min - ${accountabilityLabel(status)}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: isCompleted
@@ -499,7 +500,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                                       ),
                                       const SizedBox(width: 5),
                                       Text(
-                                        '${formatTime(startTime)} – '
+                                        '${formatTime(startTime)} â€“ '
                                         '${formatTime(endTime)}',
                                         style: TextStyle(
                                           fontSize: 12,
@@ -528,12 +529,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
                                     : Icons.circle_outlined,
                                 key: ValueKey(isCompleted),
                                 color: isCompleted
-                                    ? const Color.fromARGB(
-                                        255,
-                                        82,
-                                        247,
-                                        16,
-                                      )
+                                    ? const Color.fromARGB(255, 82, 247, 16)
                                     : Colors.grey,
                                 size: 26,
                               ),
@@ -572,9 +568,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: Colors.grey.shade200,
-          ),
+          border: Border.all(color: Colors.grey.shade200),
         ),
         child: Column(
           children: [
@@ -586,10 +580,7 @@ class _TodayHabitSectionState extends State<TodayHabitSection> {
             const SizedBox(height: 10),
             Text(
               'No habits scheduled for this day.',
-              style: TextStyle(
-                color: Colors.grey.shade600,
-                fontSize: 13,
-              ),
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
             ),
           ],
         ),

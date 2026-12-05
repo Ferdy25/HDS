@@ -1,16 +1,22 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../accountability/domain/accountability.dart';
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+import '../../accountability/presentation/widgets/habit_action_menu.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/data/habit_store.dart';
 
-class ScheduleScreen extends StatefulWidget {
+class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key});
 
   @override
-  State<ScheduleScreen> createState() => _ScheduleScreenState();
+  ConsumerState<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
-class _ScheduleScreenState extends State<ScheduleScreen> {
+class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   static const Color primary = Color(0xFF7855D6);
   static const Color background = Color(0xFFFFF8FF);
 
@@ -34,14 +40,28 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 
   String _formatDate(DateTime date) {
     const months = [
-      'January', 'February', 'March', 'April',
-      'May', 'June', 'July', 'August',
-      'September', 'October', 'November', 'December'
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
 
     const weekdays = [
-      'Monday', 'Tuesday', 'Wednesday',
-      'Thursday', 'Friday', 'Saturday', 'Sunday'
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
     ];
 
     return '${weekdays[date.weekday - 1]}, '
@@ -54,8 +74,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   String _endTime(Map<String, dynamic> habit) {
-    final start = (habit['startHour'] as int) * 60 +
-        (habit['startMinute'] as int);
+    final start =
+        (habit['startHour'] as int) * 60 + (habit['startMinute'] as int);
     final end = start + (habit['duration'] as int);
 
     final hour = (end ~/ 60) % 24;
@@ -70,10 +90,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
 
     habits.sort((a, b) {
-      final aTime = (a['startHour'] as int) * 60 +
-          (a['startMinute'] as int);
-      final bTime = (b['startHour'] as int) * 60 +
-          (b['startMinute'] as int);
+      final aTime = (a['startHour'] as int) * 60 + (a['startMinute'] as int);
+      final bTime = (b['startHour'] as int) * 60 + (b['startMinute'] as int);
 
       return aTime.compareTo(bTime);
     });
@@ -85,12 +103,24 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget build(BuildContext context) {
     final selectedDate = dateContext.selectedDate;
     final habits = _getSortedHabits(selectedDate);
+    final statuses =
+        ref.watch(accountabilityStatusesProvider).asData?.value ??
+        const <String, AccountabilityStatus>{};
 
-    final completed = habits.where(
-      (habit) => habit['completed'] == true,
-    ).length;
+    final completed = habits
+        .where(
+          (habit) =>
+              statusFromMap(habit, statuses) == AccountabilityStatus.completed,
+        )
+        .length;
 
-    final remaining = habits.length - completed;
+    final remaining = habits.where((habit) {
+      final status = statusFromMap(habit, statuses);
+
+      return AccountabilityPolicy.isPending(status) ||
+          status == AccountabilityStatus.inProgress ||
+          status == AccountabilityStatus.recovery;
+    }).length;
 
     return Scaffold(
       backgroundColor: background,
@@ -139,10 +169,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             const SizedBox(height: 6),
             Text(
               _formatDate(date),
-              style: const TextStyle(
-                color: Color(0xFF81788D),
-                fontSize: 14,
-              ),
+              style: const TextStyle(color: Color(0xFF81788D), fontSize: 14),
             ),
           ],
         ),
@@ -206,10 +233,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     required Color backgroundColor,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        vertical: 18,
-        horizontal: 8,
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
       decoration: BoxDecoration(
         color: backgroundColor,
         borderRadius: BorderRadius.circular(18),
@@ -228,10 +252,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           Text(
             label,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-            ),
+            style: TextStyle(color: color, fontSize: 12),
           ),
         ],
       ),
@@ -259,7 +280,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final hour = habit['startHour'] as int;
     final minute = habit['startMinute'] as int;
     final duration = habit['duration'] as int;
-    final isCompleted = habit['completed'] == true;
+    final statuses =
+        ref.watch(accountabilityStatusesProvider).asData?.value ??
+        const <String, AccountabilityStatus>{};
+    final isCompleted =
+        statusFromMap(habit, statuses) == AccountabilityStatus.completed;
 
     final colors = _categoryColors(habit['category'] as String);
 
@@ -292,11 +317,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   shape: BoxShape.circle,
                 ),
               ),
-              Container(
-                width: 2,
-                height: 110,
-                color: const Color(0xFFE4D8F3),
-              ),
+              Container(width: 2, height: 110, color: const Color(0xFFE4D8F3)),
             ],
           ),
           const SizedBox(width: 12),
@@ -324,10 +345,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       decoration: BoxDecoration(
         color: colors['background'],
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: colors['border']!,
-          width: 1,
-        ),
+        border: Border.all(color: colors['border']!, width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,21 +360,22 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
                     color: const Color(0xFF292333),
-                    decoration: isCompleted
-                        ? TextDecoration.lineThrough
-                        : null,
+                    decoration: isCompleted ? TextDecoration.lineThrough : null,
                   ),
                 ),
               ),
               GestureDetector(
-                onTap: () => habitStore.toggleCompleted(habit),
+                onTap: () => showHabitActionMenu(
+                  context,
+                  ref,
+                  habit,
+                  dateContext.selectedDate,
+                ),
                 child: Container(
                   width: 26,
                   height: 26,
                   decoration: BoxDecoration(
-                    color: isCompleted
-                        ? Colors.green
-                        : Colors.transparent,
+                    color: isCompleted ? Colors.green : Colors.transparent,
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: isCompleted
@@ -366,11 +385,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     ),
                   ),
                   child: isCompleted
-                      ? const Icon(
-                          Icons.check,
-                          color: Colors.white,
-                          size: 16,
-                        )
+                      ? const Icon(Icons.check, color: Colors.white, size: 16)
                       : null,
                 ),
               ),
@@ -378,11 +393,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
           const SizedBox(height: 7),
           Text(
-            '${habit['category']} · $duration min',
-            style: const TextStyle(
-              color: Color(0xFF81788D),
-              fontSize: 12,
-            ),
+            '${habit['category']} Â· $duration min',
+            style: const TextStyle(color: Color(0xFF81788D), fontSize: 12),
           ),
           const SizedBox(height: 10),
           Row(
@@ -395,7 +407,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               const SizedBox(width: 5),
               Text(
                 '${_formatTime(habit['startHour'] as int, habit['startMinute'] as int)}'
-                ' – ${_endTime(habit)}',
+                ' â€“ ${_endTime(habit)}',
                 style: TextStyle(
                   color: colors['accent'],
                   fontSize: 12,
@@ -462,21 +474,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget _buildEmptyState() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        vertical: 40,
-        horizontal: 24,
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
       ),
       child: const Column(
         children: [
-          Icon(
-            Icons.event_note_rounded,
-            size: 48,
-            color: Color(0xFFB49BDB),
-          ),
+          Icon(Icons.event_note_rounded, size: 48, color: Color(0xFFB49BDB)),
           SizedBox(height: 16),
           Text(
             'Nothing scheduled yet',
@@ -490,10 +495,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           Text(
             'Your habits will appear here once you plan your day.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              color: Color(0xFF81788D),
-            ),
+            style: TextStyle(fontSize: 13, color: Color(0xFF81788D)),
           ),
         ],
       ),
