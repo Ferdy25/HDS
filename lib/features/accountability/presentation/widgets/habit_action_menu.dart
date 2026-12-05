@@ -1,3 +1,5 @@
+import '../../../reminder/data/habit_reminder_service.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -27,6 +29,9 @@ Future<void> showHabitActionMenu(
   final canRecover =
       status == AccountabilityStatus.missed &&
       AccountabilityPolicy.canRecover(target, now);
+
+  final reminder = ref.read(habitReminderServiceProvider);
+  var reminderEnabled = reminder.isEnabled(habit);
 
   var busy = false;
   String? error;
@@ -196,6 +201,90 @@ Future<void> showHabitActionMenu(
 
                     if (status == AccountabilityStatus.skipped)
                       const Text('This occurrence was skipped.'),
+
+                    const Divider(height: 24),
+
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(
+                        reminderEnabled
+                            ? Icons.notifications_active_outlined
+                            : Icons.notifications_off_outlined,
+                      ),
+                      title: const Text('Habit Reminder'),
+                      subtitle: Text(
+                        habit['isOccurrence'] == true
+                            ? 'Applies to all occurrences'
+                            : 'Notify at scheduled start time',
+                      ),
+                      value: reminderEnabled,
+                      onChanged: busy
+                          ? null
+                          : (value) async {
+                              setState(() {
+                                busy = true;
+                                error = null;
+                              });
+
+                              try {
+                                await reminder.setEnabled(
+                                  occurrenceId: target.occurrenceId,
+                                  date: target.date,
+                                  enabled: value,
+                                );
+
+                                if (!context.mounted) return;
+
+                                setState(() {
+                                  reminderEnabled = value;
+                                });
+                              } catch (_) {
+                                if (context.mounted) {
+                                  setState(() {
+                                    reminderEnabled = reminder.isEnabled(habit);
+                                    error =
+                                        'Reminder could not be synchronized.';
+                                  });
+                                }
+                              } finally {
+                                if (context.mounted) {
+                                  setState(() => busy = false);
+                                }
+                              }
+                            },
+                    ),
+
+                    TextButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              setState(() {
+                                busy = true;
+                                error = null;
+                              });
+
+                              try {
+                                final message = await reminder
+                                    .requestPermissions(exact: true);
+
+                                if (context.mounted) {
+                                  setState(() => error = message);
+                                }
+                              } catch (_) {
+                                if (context.mounted) {
+                                  setState(() {
+                                    error = 'Unable to request permissions.';
+                                  });
+                                }
+                              } finally {
+                                if (context.mounted) {
+                                  setState(() => busy = false);
+                                }
+                              }
+                            },
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Notification permissions'),
+                    ),
 
                     if (error != null) ...[
                       const SizedBox(height: 12),

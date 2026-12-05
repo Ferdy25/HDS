@@ -1,3 +1,5 @@
+import 'features/reminder/presentation/reminder_monitor.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -28,7 +30,9 @@ Future<void> main() async {
         hdsDatabaseProvider.overrideWithValue(hdsDatabase),
         habitStorePersistenceProvider.overrideWithValue(habitStorePersistence),
       ],
-      child: const AccountabilityMonitor(child: HDSApp()),
+      child: const ReminderMonitor(
+        child: AccountabilityMonitor(child: HDSApp()),
+      ),
     ),
   );
 }

@@ -825,6 +825,61 @@ class HabitStore extends ChangeNotifier {
     return true;
   }
 
+  bool reminderEnabledFor(Map<String, dynamic> habit) {
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      for (final master in recurringHabits) {
+        if (master['id']?.toString() == masterId) {
+          return master['reminderEnabled'] != false;
+        }
+      }
+
+      return false;
+    }
+
+    return habit['reminderEnabled'] != false;
+  }
+
+  bool setHabitReminderEnabled(
+    String occurrenceId,
+    DateTime date,
+    bool enabled,
+  ) {
+    final day = habitsForDate(date);
+
+    final index = day.indexWhere((h) => h['id']?.toString() == occurrenceId);
+
+    if (index == -1) return false;
+
+    final habit = day[index];
+
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      final masterIndex = recurringHabits.indexWhere(
+        (h) => h['id']?.toString() == masterId,
+      );
+
+      if (masterIndex == -1) return false;
+
+      recurringHabits[masterIndex]['reminderEnabled'] = enabled;
+
+      for (final habits in habitsByDate.values) {
+        for (final item in habits) {
+          if (item['masterId']?.toString() == masterId) {
+            item['reminderEnabled'] = enabled;
+          }
+        }
+      }
+    } else {
+      habit['reminderEnabled'] = enabled;
+    }
+
+    notifyListeners();
+    return true;
+  }
+
   void toggleCompleted(Map<String, dynamic> habit) {
     final id = habit['id']?.toString();
 
