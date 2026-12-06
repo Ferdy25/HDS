@@ -131,10 +131,12 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
           now.isBefore(target.startAt!) ||
           now
               .add(Duration(minutes: requested))
-              .isAfter(DateTime(now.year, now.month, now.day + 1)))
+              .isAfter(DateTime(now.year, now.month, now.day + 1))) {
         return false;
-      if (!carry && (![5, 10].contains(requested) || requested >= original))
+      }
+      if (!carry && (![5, 10].contains(requested) || requested >= original)) {
         return false;
+      }
       snapshot['originalDurationMinutes'] = original;
       snapshot['creditedMinutes'] = carry ? prior : 0;
       snapshot['sessionDurationMinutes'] = requested;
@@ -152,8 +154,9 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
       }
     }
     if (action == AccountabilityAction.rescheduleFocus &&
-        (old['creditedMinutes'] as int? ?? 0) > 0)
+        (old['creditedMinutes'] as int? ?? 0) > 0) {
       return false;
+    }
     if (high &&
         [
           AccountabilityAction.completeDirect,
@@ -161,8 +164,9 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
           AccountabilityAction.reschedule,
           AccountabilityAction.rescheduleFocus,
           AccountabilityAction.pauseFocus,
-        ].contains(action))
+        ].contains(action)) {
       return false;
+    }
     if (high &&
         (action == AccountabilityAction.start ||
             action == AccountabilityAction.recover)) {
@@ -187,8 +191,9 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
     if (action == AccountabilityAction.completeDirect &&
         (!AccountabilityPolicy.sameDay(target.date, now) ||
             (current == AccountabilityStatus.missed &&
-                !AccountabilityPolicy.canRecover(target, now))))
+                !AccountabilityPolicy.canRecover(target, now)))) {
       return false;
+    }
     if (AccountabilityPolicy.isActive(current)) {
       if (existing == null) return false;
       final deadline = AccountabilityPolicy.focusDeadline(
@@ -210,15 +215,17 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             ) ||
             !stopped.isBefore(deadline) ||
             !breakUntil.isAfter(now) ||
-            (priorBreak != null && stopped.isBefore(priorBreak)))
+            (priorBreak != null && stopped.isBefore(priorBreak))) {
           return false;
+        }
         final length = breakUntil.difference(stopped);
         if (![
           const Duration(minutes: 1),
           const Duration(minutes: 5),
           const Duration(minutes: 7),
-        ].contains(length))
+        ].contains(length)) {
           return false;
+        }
         snapshot.addAll(old);
         snapshot['focusStartedAt'] = AccountabilityPolicy.focusStartedAt(
           old,

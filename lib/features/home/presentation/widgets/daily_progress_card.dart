@@ -31,22 +31,15 @@ class DailyProgressCard extends ConsumerWidget {
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0C332211),
-                blurRadius: 7,
-                offset: Offset(0, 2),
-              ),
-            ],
+            color: const Color(0xFFA7EAB6),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Icon(
                 Icons.track_changes,
-                color: Color(0xFFF68B13),
+                color: Color(0xFFC44F00),
                 size: 27,
               ),
               const SizedBox(width: 10),
@@ -65,7 +58,7 @@ class DailyProgressCard extends ConsumerWidget {
                         Text(
                           '$completed/$total',
                           style: const TextStyle(
-                            color: Color(0xFF22B63A),
+                            color: Color(0xFF187C3A),
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
                           ),
@@ -79,7 +72,7 @@ class DailyProgressCard extends ConsumerWidget {
                       child: LinearProgressIndicator(
                         value: total == 0 ? 0.0 : completed / total,
                         minHeight: 8,
-                        color: const Color(0xFF22B63A),
+                        color: const Color(0xFF187C3A),
                         backgroundColor: const Color(0xFFE5E5E5),
                       ),
                     ),
@@ -88,7 +81,7 @@ class DailyProgressCard extends ConsumerWidget {
                       '$completed of $total habits completed',
                       style: const TextStyle(
                         fontSize: 11,
-                        color: Colors.black54,
+                        color: Color(0xFF515151),
                       ),
                     ),
                   ],

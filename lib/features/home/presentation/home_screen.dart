@@ -46,7 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String title,
     String? subtitle,
     required VoidCallback onTap,
-    Color color = const Color(0xFF17152B),
+    Color color = const Color(0xFF1F1F1F),
   }) => Material(
     color: Colors.white,
     borderRadius: BorderRadius.circular(14),
@@ -75,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle,
                       style: const TextStyle(
                         fontSize: 11,
-                        color: Colors.black54,
+                        color: Color(0xFF515151),
                       ),
                     ),
                 ],
@@ -89,7 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
   );
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFFFF8F4),
+    backgroundColor: const Color(0xFFFFFFFF),
     body: SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(13, 10, 13, 80),
@@ -109,7 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icons.edit_note,
               title: 'Quick Note',
               subtitle: 'Quick access to write daily notes.',
-              color: const Color(0xFFF68B13),
+              color: const Color(0xFFC44F00),
               onTap: _quickNote,
             ),
             const SizedBox(height: 6),
@@ -132,7 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF17152B),
+                      color: Color(0xFF1F1F1F),
                     ),
                   ),
                 ),
@@ -148,7 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
     floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
     floatingActionButton: FloatingActionButton.extended(
       heroTag: 'quickNote',
-      backgroundColor: const Color(0xFFF68B13),
+      backgroundColor: const Color(0xFFFF9F1C),
       foregroundColor: Colors.white,
       onPressed: _quickNote,
       icon: const Icon(Icons.edit_note),

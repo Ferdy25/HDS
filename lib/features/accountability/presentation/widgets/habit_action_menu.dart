@@ -18,8 +18,9 @@ Future<void> showHabitActionMenu(
   if (!context.mounted) return;
   final now = DateTime.now();
   if (AccountabilityPolicy.isPending(status) &&
-      AccountabilityPolicy.isDue(target, now))
+      AccountabilityPolicy.isDue(target, now)) {
     status = AccountabilityStatus.missed;
+  }
   final pending = AccountabilityPolicy.isPending(status);
   final canRecover =
       status == AccountabilityStatus.missed &&
@@ -59,7 +60,7 @@ Future<void> showHabitActionMenu(
   String? error;
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: const Color(0xFFFFF8F4),
+    backgroundColor: const Color(0xFFFFFFFF),
     isScrollControlled: true,
     isDismissible: false,
     enableDrag: false,
@@ -73,8 +74,9 @@ Future<void> showHabitActionMenu(
                 AccountabilityAction.reschedule,
                 AccountabilityAction.skip,
                 AccountabilityAction.completeDirect,
-              ].contains(action))
+              ].contains(action)) {
             return;
+          }
           setState(() {
             busy = true;
             error = null;
@@ -135,10 +137,11 @@ Future<void> showHabitActionMenu(
             }
             setState(() => error = result);
           } catch (e) {
-            if (context.mounted)
+            if (context.mounted) {
               setState(
                 () => error = 'Unable to update habit. Check its schedule or permissions.',
               );
+            }
           } finally {
             if (context.mounted) setState(() => busy = false);
           }
@@ -165,8 +168,9 @@ Future<void> showHabitActionMenu(
             }
             setState(() => error = result);
           } catch (e) {
-            if (context.mounted)
+            if (context.mounted) {
               setState(() => error = 'Unable to start Small Step.');
+            }
           } finally {
             if (context.mounted) setState(() => busy = false);
           }
@@ -185,12 +189,12 @@ Future<void> showHabitActionMenu(
                 message: label,
                 child: Material(
                   color: main
-                      ? const Color(0xFFF68B13)
+                      ? const Color(0xFFC44F00)
                       : const Color(0xFFFFE8D2),
                   shape: const CircleBorder(),
                   child: IconButton(
                     icon: Icon(icon),
-                    color: main ? Colors.white : const Color(0xFFBD660F),
+                    color: main ? Colors.white : const Color(0xFF814400),
                     iconSize: main ? 38 : 24,
                     padding: EdgeInsets.all(main ? 21 : 13),
                     onPressed: onPressed,

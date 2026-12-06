@@ -109,8 +109,10 @@ class FocusSessionViewModel {
     required bool fullRemaining,
   }) async {
     final now = DateTime.now();
-    if (target.highPriority || !AccountabilityPolicy.sameDay(target.date, now))
+    if (target.highPriority ||
+        !AccountabilityPolicy.sameDay(target.date, now)) {
       return 'Small Step is only for Low priority today.';
+    }
     final store = accountability.persistence.store;
     final matches = store
         .habitsForDate(target.date)
@@ -127,8 +129,9 @@ class FocusSessionViewModel {
     if (live.highPriority ||
         settings['focusEnabled'] != true ||
         live.startAt == null ||
-        now.isBefore(live.startAt!))
+        now.isBefore(live.startAt!)) {
       return 'This shorter target is not available.';
+    }
     final status = await repository.readStatus(live);
     final previous = await readProgress(live.occurrenceId);
     final prior =
@@ -146,18 +149,21 @@ class FocusSessionViewModel {
     if (!continuing &&
         !AccountabilityPolicy.isPending(status) &&
         status != AccountabilityStatus.missed &&
-        status != AccountabilityStatus.skipped)
+        status != AccountabilityStatus.skipped) {
       return 'This habit cannot be recovered.';
+    }
     final length = fullRemaining ? remaining : minutes;
     if (length <= 0 ||
         length > remaining ||
-        (!continuing && (length >= original || ![5, 10].contains(length))))
+        (!continuing && (length >= original || ![5, 10].contains(length)))) {
       return 'This duration is not available.';
+    }
     final session = FocusSession(target: live, startedAt: now);
     if (now
         .add(Duration(minutes: length))
-        .isAfter(await _boundary(session, now)))
+        .isAfter(await _boundary(session, now))) {
       return 'This session overlaps another habit.';
+    }
     if (FocusLockPlatform.supported && settings['appLockEnabled'] == true) {
       final problem = await FocusLockPlatform().readinessProblem();
       if (problem != null) return problem;
@@ -186,8 +192,9 @@ class FocusSessionViewModel {
   }
 
   Future<String?> complete(FocusSession session) async {
-    if (!session.isExpiredAt(DateTime.now()))
+    if (!session.isExpiredAt(DateTime.now())) {
       return 'The timer is still running.';
+    }
     // If an occurrence was removed while minimized, keep its historical completion.
     final store = accountability.persistence.store;
     final available = store
@@ -224,18 +231,21 @@ class FocusSessionViewModel {
       if (h['isOccurrence'] == true &&
           !accountability.persistence.store.recurringHabits.any(
             (master) => master['id'] == h['masterId'],
-          ))
+          )) {
         continue;
+      }
       final status = statusFromMap(h, statuses);
       if (!AccountabilityPolicy.isPending(status) &&
-          !AccountabilityPolicy.isActive(status))
+          !AccountabilityPolicy.isActive(status)) {
         continue;
+      }
       final target = AccountabilityTarget.fromHabit(h, day);
       final start = target.startAt;
       final end = target.endAt;
       if (start == null || end == null || !end.isAfter(now)) continue;
-      if (start.isBefore(boundary))
+      if (start.isBefore(boundary)) {
         boundary = start.isBefore(now) ? now : start;
+      }
     }
     return boundary;
   }
@@ -246,8 +256,9 @@ class FocusSessionViewModel {
   ) async {
     if (session.highPriority ||
         session.isOnBreakAt(stopped) ||
-        session.isExpiredAt(stopped))
+        session.isExpiredAt(stopped)) {
       return [];
+    }
     final now = DateTime.now();
     final boundary = await _boundary(session, now);
     return [
@@ -270,8 +281,9 @@ class FocusSessionViewModel {
     DateTime? stoppedAt,
   }) async {
     final stopped = stoppedAt ?? DateTime.now();
-    if (!(await availableBreaks(session, stopped)).contains(minutes))
+    if (!(await availableBreaks(session, stopped)).contains(minutes)) {
       return 'This break no longer fits. Try again.';
+    }
     return await repository.transition(
           session.target,
           AccountabilityAction.pauseFocus,

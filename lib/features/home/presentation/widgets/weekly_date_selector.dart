@@ -260,14 +260,10 @@ class DayItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
 
         decoration: BoxDecoration(
-          color: isSelected
-              ? const Color.fromARGB(255, 253, 157, 12)
-              : Colors.transparent,
+          color: isSelected ? const Color(0xFFFF9F1C) : Colors.white,
 
           border: Border.all(
-            color: isSelected
-                ? const Color.fromARGB(255, 253, 157, 12)
-                : Colors.grey.shade300,
+            color: isSelected ? const Color(0xFFFF9F1C) : Colors.grey.shade300,
             width: 1,
           ),
 
@@ -282,7 +278,9 @@ class DayItem extends StatelessWidget {
               day,
               style: TextStyle(
                 fontSize: 12,
-                color: isSelected ? Colors.white : Colors.grey,
+                color: isSelected
+                    ? const Color(0xFF1F1F1F)
+                    : const Color(0xFF515151),
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -293,7 +291,9 @@ class DayItem extends StatelessWidget {
               '$dateNumber',
               style: TextStyle(
                 fontSize: 15,
-                color: isSelected ? Colors.white : Colors.grey,
+                color: isSelected
+                    ? const Color(0xFF1F1F1F)
+                    : const Color(0xFF515151),
                 fontWeight: FontWeight.bold,
               ),
             ),

@@ -108,11 +108,11 @@ class FocusLockService : AccessibilityService() {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(15),dp(8),dp(15),dp(8))
-                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.rgb(255,170,69),Color.rgb(244,119,8))).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(196,79,0))
                     cornerRadius = dp(24).toFloat()
                 }
-                elevation = dp(4).toFloat()
+                elevation = 0f
                 isClickable = true
                 contentDescription = "Return to Focus Session"
                 setOnClickListener {

@@ -18,7 +18,7 @@ class FocusSessionHost extends ConsumerStatefulWidget {
 
 class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     with WidgetsBindingObserver {
-  static const primary = Color(0xFFF68B13);
+  static const primary = Color(0xFFC44F00);
   String _audioMode = 'None';
   String? _audioKey;
   bool _muted = false;
@@ -80,13 +80,15 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
           request == null ||
           session.highPriority ||
           request['sessionId'] != session.id ||
-          request['at'] is! int)
+          request['at'] is! int) {
         return;
+      }
       final at = DateTime.fromMillisecondsSinceEpoch(request['at'] as int);
       if (at.isBefore(session.startedAt) ||
           at.isAfter(DateTime.now()) ||
-          DateTime.now().difference(at).inMinutes >= 7)
+          DateTime.now().difference(at).inMinutes >= 7) {
         return;
+      }
       setState(() => _expanded = true);
       await _askStop(session, stoppedAt: at);
     } catch (e) {
@@ -127,8 +129,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
 
   Future<void> _readBannerOpen() async {
     try {
-      if (await FocusLockPlatform().takeBannerOpen() && mounted)
+      if (await FocusLockPlatform().takeBannerOpen() && mounted) {
         setState(() => _expanded = true);
+      }
     } catch (_) {}
   }
 
@@ -160,8 +163,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
 
   Future<void> _offerNext() async {
     final target = _pendingSmallStep;
-    if (target == null || !_foreground || !mounted || _offeringNext || _busy)
+    if (target == null || !_foreground || !mounted || _offeringNext || _busy) {
       return;
+    }
     _offeringNext = true;
     try {
       final vm = ref.read(focusSessionViewModelProvider);
@@ -206,11 +210,12 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
           ? await vm.continueRemaining(target)
           : await vm.startSmallStep(target, 5);
       if (!mounted) return;
-      if (result != null)
+      if (result != null) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(result)));
-      else
+      } else {
         setState(() => _expanded = true);
+      }
     } catch (e) {
       debugPrint('Small Step continuation: $e');
     } finally {
@@ -239,8 +244,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       if (mounted && message != null) setState(() => _error = message);
     } catch (error) {
       debugPrint('Focus session update failed: $error');
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Unable to save session. Try again.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -254,8 +260,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       final breaks = await vm.availableBreaks(session, stopped);
       if (!mounted ||
           _sessionId != session.id ||
-          session.isExpiredAt(DateTime.now()))
+          session.isExpiredAt(DateTime.now())) {
         return;
+      }
       setState(() {
         _stoppedAt = stopped;
         _breaks = breaks;
@@ -277,8 +284,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     if (!mounted ||
         picked == null ||
         _sessionId != session.id ||
-        session.isExpiredAt(DateTime.now()))
+        session.isExpiredAt(DateTime.now())) {
       return;
+    }
     final vm = ref.read(focusSessionViewModelProvider);
     await _run(() => vm.reschedule(session, picked.hour * 60 + picked.minute));
   }
@@ -373,7 +381,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                       const Duration(seconds: 1),
                       (i) => i,
                     ),
-                    builder: (_, __) => _banner(
+                    builder: (_, _) => _banner(
                       session,
                       DateTime.now(),
                       onTap: () => Navigator.pop(c),
@@ -480,17 +488,8 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
           onTap: onTap ?? () => setState(() => _expanded = true),
           child: Ink(
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFFFFAA45), Color(0xFFF47708)],
-              ),
+              color: const Color(0xFFC44F00),
               borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: primary.withValues(alpha: .23),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             ),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             child: Row(
@@ -549,9 +548,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     mainAxisSize: MainAxisSize.min,
     children: [
       Material(
-        color: main ? primary : Colors.white,
+        color: main ? primary : const Color(0xFFD0B9FF),
         shape: const CircleBorder(),
-        elevation: 3,
+        elevation: 0,
         child: IconButton(
           tooltip: label,
           onPressed: callback,
@@ -559,7 +558,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
           padding: EdgeInsets.all(main ? 20 : 14),
           icon: Icon(
             icon,
-            color: main ? Colors.white : const Color(0xFF241D37),
+            color: main ? Colors.white : const Color(0xFF1F1F1F),
           ),
         ),
       ),
@@ -571,7 +570,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     final onBreak = session.isOnBreakAt(now),
         expired = session.isExpiredAt(now);
     return Material(
-      color: const Color(0xFFFFF8F4),
+      color: const Color(0xFFFFFFFF),
       child: SafeArea(
         child: LayoutBuilder(
           builder: (context, c) {
@@ -599,7 +598,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                 style: const TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF201C35),
+                                  color: Color(0xFF1F1F1F),
                                 ),
                               ),
                               Text(
@@ -639,7 +638,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                           .toDouble()
                                     : 1 - session.progressAt(now),
                                 color: primary,
-                                backgroundColor: const Color(0xFFFFE6CC),
+                                backgroundColor: const Color(0xFFFFDBA6),
                                 strokeWidth: 9,
                                 strokeCap: StrokeCap.round,
                               ),
@@ -677,7 +676,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                       style: const TextStyle(
                                         fontSize: 56,
                                         fontWeight: FontWeight.w800,
-                                        color: Color(0xFF201C35),
+                                        color: Color(0xFF1F1F1F),
                                       ),
                                     ),
                                   ),
@@ -687,7 +686,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                       vertical: 6,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFFFE9D2),
+                                      color: const Color(0xFFFFDBA6),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text(
@@ -700,7 +699,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                           ? 'Small Step'
                                           : 'Focus Mode',
                                       style: const TextStyle(
-                                        color: Color(0xFFAD590A),
+                                        color: Color(0xFF814400),
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -796,7 +795,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     }
     final now = DateTime.now();
     return ColoredBox(
-      color: const Color(0xFFFFF8F4),
+      color: const Color(0xFFFFFFFF),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -907,8 +906,8 @@ class _FocusLandscape extends CustomPainter {
     for (final layer in [0, 1]) {
       final p = Paint()
         ..color = layer == 0
-            ? const Color(0xFFFFE9CF)
-            : const Color(0xFFFFD6A1);
+            ? const Color(0xFFFFDBA6)
+            : const Color(0xFFFFB5D5);
       final y = size.height * (layer == 0 ? 0.35 : 0.68);
       final path = Path()
         ..moveTo(0, y)

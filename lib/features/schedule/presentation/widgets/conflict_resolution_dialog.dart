@@ -199,16 +199,6 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     return null;
   }
 
-  int _startForHabit(Map<String, dynamic> habit) {
-    final proposed = _selectedStartForHabit(habit);
-
-    if (proposed != null) {
-      return proposed;
-    }
-
-    return _engine.getStartMinutes(habit);
-  }
-
   int get _effectiveTargetStart {
     final targetProposal = _proposalForHabit(widget.targetHabit);
 
@@ -374,7 +364,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.10),
+        color: color.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(

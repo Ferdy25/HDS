@@ -53,16 +53,19 @@ class FocusLockPlatform {
     if (await _channel.invokeMethod<bool>('setSelected', {
           'packages': packages.toList(),
         }) !=
-        true)
+        true) {
       throw StateError('Unable to save apps');
+    }
   }
 
   Future<String?> readinessProblem() async {
     if (!supported) return 'App Lock requires Android.';
-    if (!await consented())
+    if (!await consented()) {
       return 'Open Choose apps & permissions and review the disclosure.';
-    if (!await enabled())
+    }
+    if (!await enabled()) {
       return 'Enable HDS Focus Lock in Accessibility Settings first.';
+    }
     if ((await selected()).isEmpty) return 'Choose at least one app to lock.';
     return null;
   }
@@ -100,23 +103,25 @@ class FocusLockPlatform {
   }
 
   Future<void> audio(String mode, {int deadline = 0}) async {
-    if (supported)
+    if (supported) {
       await _channel.invokeMethod<void>('focusAudio', {
         'mode': mode,
         'deadline': deadline,
       });
+    }
   }
 
   Future<bool> takeBannerOpen() async =>
       supported &&
       (await _channel.invokeMethod<bool>('takeBannerOpen') ?? false);
   Future<void> syncBanner(String title, int deadline, int breakUntil) async {
-    if (supported)
+    if (supported) {
       await _channel.invokeMethod<void>('setFocusBanner', {
         'title': title,
         'deadline': deadline,
         'breakUntil': breakUntil,
       });
+    }
   }
 
   Future<void> sync(FocusLockWindow? window) async {
@@ -124,7 +129,8 @@ class FocusLockPlatform {
     final args =
         window?.toArguments() ??
         {'sessionId': '', 'deadline': 0, 'breakUntil': 0};
-    if (await _channel.invokeMethod<bool>('setSession', args) != true)
+    if (await _channel.invokeMethod<bool>('setSession', args) != true) {
       throw StateError('App Lock sync failed');
+    }
   }
 }

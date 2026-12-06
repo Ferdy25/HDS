@@ -34,10 +34,11 @@ Future<void> showFocusLockSettings(BuildContext context) async {
       MaterialPageRoute<void>(builder: (_) => const FocusLockSettingsScreen()),
     );
   } catch (_) {
-    if (context.mounted)
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Unable to open App Lock settings.')),
       );
+    }
   }
 }
 
@@ -69,7 +70,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
       final apps = await _platform.apps();
       final selected = await _platform.selected();
       final enabled = await _platform.enabled();
-      if (mounted)
+      if (mounted) {
         setState(() {
           _apps = apps;
           _selected = selected.intersection(
@@ -78,12 +79,14 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
           _enabled = enabled;
           _loading = false;
         });
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _loading = false;
           _error = 'Unable to load applications.';
         });
+      }
     }
   }
 
@@ -113,7 +116,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                 context: c,
                 initialTime: time(first ? start : end),
               );
-              if (value != null && c.mounted)
+              if (value != null && c.mounted) {
                 update(() {
                   if (first) {
                     start = value.hour * 60 + value.minute;
@@ -121,6 +124,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                     end = value.hour * 60 + value.minute;
                   }
                 });
+              }
             }
 
             return AlertDialog(
@@ -177,11 +181,12 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
       await _platform.saveSelected(_selected);
       if (mounted) Navigator.pop(context);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _saving = false;
           _error = 'Unable to save selection.';
         });
+      }
     }
   }
 
@@ -229,11 +234,12 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                           try {
                             await _platform.openSettings();
                           } catch (_) {
-                            if (mounted)
+                            if (mounted) {
                               setState(
                                 () =>
                                     _error = 'Unable to open Android Settings.',
                               );
+                            }
                           }
                         },
                         icon: const Icon(Icons.settings_outlined),
@@ -293,12 +299,12 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
                                   color: selected
-                                      ? const Color(0xFFFFE6CC)
+                                      ? const Color(0xFFFFDBA6)
                                       : Colors.white,
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
                                     color: selected
-                                        ? const Color(0xFFF68B13)
+                                        ? const Color(0xFFC44F00)
                                         : Colors.grey.shade300,
                                   ),
                                 ),
@@ -323,7 +329,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                                             child: CircleAvatar(
                                               radius: 11,
                                               backgroundColor: Color(
-                                                0xFFF68B13,
+                                                0xFFC44F00,
                                               ),
                                               child: Icon(
                                                 Icons.lock,

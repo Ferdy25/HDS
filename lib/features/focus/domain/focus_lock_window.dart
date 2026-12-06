@@ -18,8 +18,9 @@ class FocusLockWindow {
   static FocusLockWindow? fromSession(FocusSession? session, DateTime now) {
     if (session == null ||
         session.target.snapshot['appLockEnabled'] != true ||
-        session.isExpiredAt(now))
+        session.isExpiredAt(now)) {
       return null;
+    }
     return FocusLockWindow(
       sessionId: session.id,
       deadline: session.endsAt,

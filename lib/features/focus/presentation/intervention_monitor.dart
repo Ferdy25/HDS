@@ -48,8 +48,9 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   }
 
   Future<void> _sync() async {
-    if (!mounted || _busy || _nativeMissing || !FocusLockPlatform.supported)
+    if (!mounted || _busy || _nativeMissing || !FocusLockPlatform.supported) {
       return;
+    }
     _busy = true;
     try {
       final active = ref.read(activeFocusSessionProvider).asData;
@@ -68,12 +69,16 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
       ]) {
         for (final h in store.habitsForDate(day)) {
           if (h['isOccurrence'] == true &&
-              !store.recurringHabits.any((m) => m['id'] == h['masterId']))
+              !store.recurringHabits.any((m) => m['id'] == h['masterId'])) {
             continue;
-          if (store.executionSettingsFor(h)['antiInterventionEnabled'] != true)
+          }
+          if (store.executionSettingsFor(h)['antiInterventionEnabled'] !=
+              true) {
             continue;
-          if (!AccountabilityPolicy.isPending(statusFromMap(h, statuses)))
+          }
+          if (!AccountabilityPolicy.isPending(statusFromMap(h, statuses))) {
             continue;
+          }
           final t = AccountabilityTarget.fromHabit(h, day);
           final start = t.startAt, end = t.endAt;
           if (start == null || end == null || !end.isAfter(now)) continue;
@@ -112,8 +117,9 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
             );
         acknowledged.add(id);
       }
-      if (acknowledged.isNotEmpty)
+      if (acknowledged.isNotEmpty) {
         await _platform.acknowledgeEvents(acknowledged);
+      }
     } on MissingPluginException catch (e) {
       _nativeMissing = true;
       debugPrint(
@@ -136,7 +142,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(activeFocusSessionProvider, (_, __) => unawaited(_sync()));
+    ref.listen(activeFocusSessionProvider, (_, _) => unawaited(_sync()));
     return widget.child;
   }
 }

@@ -45,7 +45,7 @@ class HabitExecutionSettings extends ConsumerWidget {
       bool editable = true,
     }) => SwitchListTile(
       contentPadding: EdgeInsets.zero,
-      secondary: Icon(icon, color: const Color(0xFFEF8A0C)),
+      secondary: Icon(icon, color: const Color(0xFFC44F00)),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(subtitle),
       value: v[key] == true,
@@ -111,7 +111,7 @@ class HabitExecutionSettings extends ConsumerWidget {
                             .showSnackBar(SnackBar(content: Text(message)));
                       }
                     } catch (_) {
-                      if (context.mounted)
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
@@ -119,6 +119,7 @@ class HabitExecutionSettings extends ConsumerWidget {
                             ),
                           ),
                         );
+                      }
                     }
                   }
                 : null,

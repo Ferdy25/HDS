@@ -138,12 +138,6 @@ class HabitStore extends ChangeNotifier {
     return '${habitId}__${dateKey(date)}';
   }
 
-  bool _isRecurringHabit(Map<String, dynamic> habit) {
-    final repeat = habit['repeat'];
-
-    return repeat == 'Custom';
-  }
-
   // =========================================================
   // RECURRENCE ENGINE
   // =========================================================
@@ -1309,6 +1303,7 @@ class HabitStore extends ChangeNotifier {
           habit['id']?.toString() == habitId,
     );
 
+    _occurrenceExceptions[habitId] = 'deleted';
     notifyListeners();
   }
 
@@ -1976,6 +1971,9 @@ class HabitStore extends ChangeNotifier {
               item['title']?.toString() == habit['title']?.toString(),
         );
       }
+      if (habitId != null && habitId.isNotEmpty) {
+        _occurrenceExceptions[habitId] = 'deleted';
+      }
       notifyListeners();
       return;
     }
@@ -1991,6 +1989,10 @@ class HabitStore extends ChangeNotifier {
       habitsByDate[key]?.removeWhere((item) => item['id'] == habit['id']);
     }
 
+    final deletedId = habit['id']?.toString();
+    if (date != null && deletedId != null && deletedId.isNotEmpty) {
+      _occurrenceExceptions[deletedId] = 'deleted';
+    }
     notifyListeners();
   }
 

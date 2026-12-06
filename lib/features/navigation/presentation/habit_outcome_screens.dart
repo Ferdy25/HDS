@@ -1,4 +1,8 @@
 import 'dart:convert';
+import 'dart:math' as math;
+
+import '../../habits/data/habit_store.dart';
+import '../../habits/presentation/widgets/habit_palette.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,10 +24,10 @@ final _journalsProvider = StreamProvider<List<Journal>>((ref) {
   final db = ref.watch(hdsDatabaseProvider);
   return db.select(db.journals).watch();
 });
-const _orange = Color(0xFFF68B13);
-const _background = Color(0xFFFFF8F4);
-const _green = Color(0xFF20A643);
-const _ink = Color(0xFF17152B);
+const _orange = HabitPalette.accent;
+const _background = HabitPalette.surface;
+const _green = HabitPalette.green;
+const _ink = HabitPalette.ink;
 Map<String, dynamic> _decode(String? raw) {
   try {
     final j = jsonDecode(raw ?? '{}');
@@ -59,12 +63,7 @@ int? _actual(HabitOccurrence r) {
   return null;
 }
 
-Color _categoryColor(String c) => switch (c) {
-  'Health' => const Color(0xFFF26848),
-  'Work' || 'Learning' || 'Productivity' => const Color(0xFF1598D7),
-  'Personal Growth' => const Color(0xFF159B67),
-  _ => const Color(0xFF9D59DC),
-};
+Color _categoryColor(String c) => HabitPalette.foreground(c);
 IconData _categoryIcon(String c) => switch (c) {
   'Health' => Icons.directions_run,
   'Work' || 'Productivity' => Icons.laptop_mac,
@@ -72,6 +71,124 @@ IconData _categoryIcon(String c) => switch (c) {
   'Personal Growth' => Icons.menu_book_outlined,
   _ => Icons.sports_esports_outlined,
 };
+
+// The existing store retains archived/converted definitions and per-occurrence exceptions.
+// Only consult persisted lifecycle information; do not delete historical DB rows.
+class _Lifecycle {
+  final Set<String> ids;
+  final Set<String> deleted;
+  final Set<String> archived;
+  _Lifecycle(this.ids, this.deleted, this.archived);
+  factory _Lifecycle.read() {
+    final s = habitStore.exportPersistenceSnapshot();
+    final ids = <String>{}, deleted = <String>{}, archived = <String>{};
+    void scan(dynamic value, {bool isArchived = false}) {
+      if (value is List) {
+        for (final h in value.whereType<Map>()) {
+          final id = h['id']?.toString();
+          if (id == null || id.isEmpty) continue;
+          ids.add(id);
+          if (isArchived &&
+              !h['archiveType'].toString().startsWith('converted')) {
+            archived.add(id);
+          }
+        }
+      }
+    }
+
+    final days = s['habitsByDate'];
+    if (days is Map) {
+      for (final list in days.values) {
+        scan(list);
+      }
+    }
+    scan(s['recurringHabits']);
+    scan(s['archivedHabits'], isArchived: true);
+    scan(s['archivedOccurrences'], isArchived: true);
+    scan(s['archivedRecurringHabits'], isArchived: true);
+    final exceptions = s['occurrenceExceptions'];
+    if (exceptions is Map) {
+      exceptions.forEach((k, v) {
+        if (v == 'deleted') deleted.add(k.toString());
+        if (v == 'archived') archived.add(k.toString());
+      });
+    }
+    return _Lifecycle(ids, deleted, archived);
+  }
+  bool isDeleted(HabitOccurrence r) {
+    if (deleted.contains(r.id) || deleted.contains(r.habitId)) return true;
+    // Missing definition is treated as removed from the current product dataset.
+    return !ids.contains(r.id) && !ids.contains(r.habitId);
+  }
+
+  bool isArchived(HabitOccurrence r) =>
+      archived.contains(r.id) || archived.contains(r.habitId);
+}
+
+Widget _metricBar(double fraction, Color color) => ClipRRect(
+  borderRadius: BorderRadius.circular(4),
+  child: LinearProgressIndicator(
+    value: fraction.clamp(0.0, 1.0).toDouble(),
+    minHeight: 8,
+    color: color,
+    backgroundColor: const Color(0xFFDEDEDE),
+  ),
+);
+double _ratio(int a, int b) => b <= 0 ? 0 : a / b;
+
+class _OutcomePie extends CustomPainter {
+  final List<int> counts;
+  final List<Color> colors;
+  _OutcomePie(this.counts, this.colors);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = counts.fold<int>(0, (a, b) => a + b);
+    final center = size.center(Offset.zero);
+    final radius = math.min(size.width, size.height) / 2 - 2;
+    if (radius <= 0) return;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    if (total == 0) {
+      canvas.drawCircle(center, radius, paint..color = HabitPalette.line);
+      return;
+    }
+    double start = -math.pi / 2;
+    for (var i = 0; i < counts.length; i++) {
+      if (counts[i] == 0) continue;
+      final sweep = 2 * math.pi * counts[i] / total;
+      canvas.drawArc(rect, start, sweep, true, paint..color = colors[i]);
+      start += sweep;
+    }
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = HabitPalette.line,
+    );
+    if (counts.where((n) => n > 0).length > 1) {
+      start = -math.pi / 2;
+      for (final n in counts) {
+        if (n == 0) continue;
+        canvas.drawLine(
+          center,
+          center + Offset(math.cos(start) * radius, math.sin(start) * radius),
+          Paint()
+            ..color = const Color(0xFFB6B6B6)
+            ..strokeWidth = 1,
+        );
+        start += 2 * math.pi * n / total;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OutcomePie old) => true;
+}
+
 String _percent(int n, int d) => d == 0 ? '—' : '${(100 * n / d).round()}%';
 bool _inRange(DateTime d, int days) {
   final today = _day(DateTime.now());
@@ -85,7 +202,7 @@ Widget _panel(Widget child) => Container(
   decoration: BoxDecoration(
     color: Colors.white,
     borderRadius: BorderRadius.circular(16),
-    border: Border.all(color: const Color(0xFFF0E5DD)),
+    border: Border.all(color: HabitPalette.line),
   ),
   child: child,
 );
@@ -108,7 +225,7 @@ Widget _heading(String text, {String? subtitle, IconData? icon}) => Row(
           if (subtitle != null)
             Text(
               subtitle,
-              style: const TextStyle(fontSize: 11, color: Colors.black54),
+              style: const TextStyle(fontSize: 11, color: HabitPalette.muted),
             ),
         ],
       ),
@@ -149,8 +266,9 @@ int _streak(List<HabitOccurrence> rows, {required bool best}) {
     return max;
   }
   var date = _day(DateTime.now());
-  if (!dates.contains(date))
+  if (!dates.contains(date)) {
     date = DateTime(date.year, date.month, date.day - 1);
+  }
   var n = 0;
   while (dates.contains(date)) {
     n++;
@@ -168,18 +286,24 @@ class HabitOutcomeAnalytics extends ConsumerStatefulWidget {
 class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
   int _days = 30;
   String _categoryFilter = 'All Categories';
+  int _year = DateTime.now().year;
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: _background,
-    body: SafeArea(
-      child: ref
-          .watch(recordedHabitOutcomesProvider)
-          .when(
+  Widget build(BuildContext context) {
+    final outcomes = ref.watch(recordedHabitOutcomesProvider);
+    return Scaffold(
+      backgroundColor: _background,
+      body: SafeArea(
+        child: AnimatedBuilder(
+          animation: habitStore,
+          builder: (context, _) => outcomes.when(
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, s) =>
                 const Center(child: Text('Unable to load analytics.')),
             data: (all) {
-              final terminal = all.where(_outcome).toList();
+              final lifecycle = _Lifecycle.read();
+              final terminal = all
+                  .where((r) => _outcome(r) && !lifecycle.isDeleted(r))
+                  .toList();
               final rows = terminal
                   .where((r) => _inRange(r.occurrenceDate, _days))
                   .toList();
@@ -225,26 +349,35 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                 String value,
                 IconData icon,
                 Color color,
+                Color fill,
               ) => Expanded(
-                child: _panel(
-                  Column(
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(icon, color: color, size: 23),
-                      const SizedBox(height: 5),
+                      Icon(icon, color: color, size: 24),
+                      const SizedBox(height: 8),
                       Text(
                         label,
                         style: const TextStyle(
-                          fontSize: 10,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
+                          color: HabitPalette.ink,
                         ),
                       ),
+                      const SizedBox(height: 4),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
                           value,
                           style: TextStyle(
-                            fontSize: 23,
+                            fontSize: 22,
                             fontWeight: FontWeight.w800,
                             color: color,
                           ),
@@ -255,21 +388,57 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                 ),
               );
               final today = _day(DateTime.now());
-              final first = today.subtract(Duration(days: _days - 1));
-              final monday = first.subtract(Duration(days: first.weekday - 1));
+              final first = DateTime(_year, 1, 1);
+              final last = DateTime(_year, 12, 31);
+              final monday = DateTime(_year, 1, 2 - first.weekday);
+              final weeks =
+                  ((DateTime.utc(_year, 12, 31)
+                          .difference(
+                            DateTime.utc(monday.year, monday.month, monday.day),
+                          )
+                          .inDays) ~/
+                      7) +
+                  1;
+              final years = <int>{
+                today.year,
+                _year,
+                ...terminal.map((r) => r.occurrenceDate.year),
+              }.toList()..sort((a, b) => b.compareTo(a));
+              final missed = selected.where((r) => r.status == 'missed').length;
+              final skipped = selected
+                  .where((r) => r.status == 'skipped')
+                  .length;
+              final failed = selected.where((r) => r.status == 'failed').length;
+              const pieColors = [
+                Color(0xFF22C55E),
+                Colors.white,
+                Color(0xFFFFB52C),
+                Color(0xFFE64C52),
+              ];
               final byDay = <DateTime, List<HabitOccurrence>>{};
-              for (final row in rows) {
+              for (final row in terminal.where(
+                (r) => r.occurrenceDate.year == _year,
+              )) {
                 byDay.putIfAbsent(_day(row.occurrenceDate), () => []).add(row);
               }
               Color heat(DateTime date) {
-                if (date.isBefore(first) || date.isAfter(today))
-                  return Colors.transparent;
+                if (date.isBefore(first) ||
+                    date.isAfter(last) ||
+                    date.isAfter(today)) {
+                  return const Color(0xFFF3F3F3);
+                }
                 final day = byDay[date] ?? [];
-                if (day.isEmpty) return const Color(0xFFEEEEEE);
+                if (day.isEmpty) return const Color(0xFFE7E7E7);
                 final f = day.where(_done).length / day.length;
                 return f == 0
-                    ? const Color(0xFFE8E8E8)
-                    : Color.lerp(const Color(0xFFD6F0CC), _green, f)!;
+                    ? Colors.white
+                    : f <= .25
+                    ? const Color(0xFFC8F1D1)
+                    : f <= .5
+                    ? const Color(0xFF8BDF9D)
+                    : f <= .75
+                    ? const Color(0xFF36BD65)
+                    : _green;
               }
 
               return ListView(
@@ -293,7 +462,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                               'Track your habit progress and consistency.',
                               style: TextStyle(
                                 fontSize: 11,
-                                color: Colors.black54,
+                                color: HabitPalette.muted,
                               ),
                             ),
                           ],
@@ -312,21 +481,24 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                         'Current streak',
                         '${_streak(terminal, best: false)} days',
                         Icons.local_fire_department,
-                        _orange,
+                        const Color(0xFF814400),
+                        const Color(0xFFFFD28A),
                       ),
                       const SizedBox(width: 5),
                       stat(
                         'Best streak',
                         '${_streak(terminal, best: true)} days',
                         Icons.emoji_events,
-                        Colors.amber.shade800,
+                        const Color(0xFF9C2160),
+                        const Color(0xFFFFB5D5),
                       ),
                       const SizedBox(width: 5),
                       stat(
                         'Weekly completion',
                         _percent(weekly.where(_done).length, weekly.length),
                         Icons.track_changes,
-                        _green,
+                        const Color(0xFF166837),
+                        const Color(0xFFA7EAB6),
                       ),
                     ],
                   ),
@@ -334,12 +506,29 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _heading(
-                          'Consistency Heatmap',
-                          subtitle: 'Completed / recorded outcomes each day',
-                          icon: Icons.calendar_month,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _heading(
+                                'Consistency Heatmap',
+                                subtitle: 'Calendar year · daily completion',
+                                icon: Icons.calendar_month,
+                              ),
+                            ),
+                            DropdownButton<int>(
+                              value: _year,
+                              underline: const SizedBox.shrink(),
+                              items: [
+                                for (final y in years)
+                                  DropdownMenuItem(value: y, child: Text('$y')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) setState(() => _year = v);
+                              },
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
@@ -347,6 +536,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                             children: [
                               Column(
                                 children: [
+                                  const SizedBox(height: 24),
                                   for (final d in [
                                     'Mon',
                                     'Tue',
@@ -357,57 +547,151 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     'Sun',
                                   ])
                                     SizedBox(
-                                      height: 16,
-                                      width: 30,
+                                      height: 19,
+                                      width: 33,
                                       child: Text(
                                         d,
-                                        style: const TextStyle(fontSize: 9),
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          color: HabitPalette.muted,
+                                        ),
                                       ),
                                     ),
                                 ],
                               ),
-                              for (
-                                var week = 0;
-                                week <= (today.difference(monday).inDays ~/ 7);
-                                week++
-                              )
+                              for (var week = 0; week < weeks; week++)
                                 Column(
                                   children: [
+                                    SizedBox(
+                                      width: 19,
+                                      height: 24,
+                                      child: Builder(
+                                        builder: (_) {
+                                          final date = DateTime(
+                                            monday.year,
+                                            monday.month,
+                                            monday.day + week * 7,
+                                          );
+                                          final weekEnd = DateTime(
+                                            date.year,
+                                            date.month,
+                                            date.day + 6,
+                                          );
+                                          final month = week == 0
+                                              ? 1
+                                              : weekEnd.month;
+                                          final monthStart = DateTime(
+                                            _year,
+                                            month,
+                                            1,
+                                          );
+                                          final show =
+                                              week == 0 ||
+                                              (!monthStart.isBefore(date) &&
+                                                  !monthStart.isAfter(
+                                                    weekEnd,
+                                                  ) &&
+                                                  !monthStart.isAfter(last));
+                                          return show
+                                              ? OverflowBox(
+                                                  maxWidth: 34,
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                    const [
+                                                      'Jan',
+                                                      'Feb',
+                                                      'Mar',
+                                                      'Apr',
+                                                      'May',
+                                                      'Jun',
+                                                      'Jul',
+                                                      'Aug',
+                                                      'Sep',
+                                                      'Oct',
+                                                      'Nov',
+                                                      'Dec',
+                                                    ][month - 1],
+                                                    style: const TextStyle(
+                                                      fontSize: 10,
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink();
+                                        },
+                                      ),
+                                    ),
                                     for (var day = 0; day < 7; day++)
-                                      Tooltip(
-                                        message: _date(
-                                          monday.add(
-                                            Duration(days: week * 7 + day),
-                                          ),
-                                        ),
-                                        child: Container(
-                                          width: 13,
-                                          height: 13,
-                                          margin: const EdgeInsets.only(
-                                            right: 3,
-                                            bottom: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: heat(
-                                              monday.add(
-                                                Duration(days: week * 7 + day),
+                                      Builder(
+                                        builder: (_) {
+                                          final d = DateTime(
+                                            monday.year,
+                                            monday.month,
+                                            monday.day + week * 7 + day,
+                                          );
+                                          final list = byDay[d] ?? [];
+                                          return Tooltip(
+                                            message:
+                                                '${_date(d)} · ${list.where(_done).length}/${list.length} Done',
+                                            child: Container(
+                                              width: 15,
+                                              height: 15,
+                                              margin: const EdgeInsets.only(
+                                                right: 4,
+                                                bottom: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: heat(d),
+                                                borderRadius:
+                                                    BorderRadius.circular(2),
+                                                border: Border.all(
+                                                  color: HabitPalette.line,
+                                                  width: .5,
+                                                ),
                                               ),
                                             ),
-                                            borderRadius: BorderRadius.circular(
-                                              3,
-                                            ),
-                                          ),
-                                        ),
+                                          );
+                                        },
                                       ),
                                   ],
                                 ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Grey: no completion / no activity   ·   Green: higher completion',
-                          style: TextStyle(fontSize: 10, color: Colors.black54),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          children: [
+                            for (final entry in <(Color, String)>[
+                              (const Color(0xFFE7E7E7), 'No activity'),
+                              (Colors.white, '0%'),
+                              (const Color(0xFFC8F1D1), '1–25%'),
+                              (const Color(0xFF8BDF9D), '26–50%'),
+                              (const Color(0xFF36BD65), '51–75%'),
+                              (_green, '76–100%'),
+                            ])
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 12,
+                                    height: 12,
+                                    decoration: BoxDecoration(
+                                      color: entry.$1,
+                                      border: Border.all(
+                                        color: HabitPalette.line,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    entry.$2,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -432,59 +716,79 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                             if (v != null) setState(() => _categoryFilter = v);
                           },
                         ),
+                        const SizedBox(height: 8),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             SizedBox(
-                              width: 106,
-                              height: 106,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  SizedBox.expand(
-                                    child: CircularProgressIndicator(
-                                      value: selected.isEmpty
-                                          ? 0
-                                          : done / selected.length,
-                                      strokeWidth: 10,
-                                      color: _green,
-                                      backgroundColor: const Color(0xFFE8E8E8),
-                                    ),
-                                  ),
-                                  Text(
-                                    _percent(done, selected.length),
-                                    style: const TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
+                              width: 112,
+                              height: 112,
+                              child: CustomPaint(
+                                painter: _OutcomePie([
+                                  done,
+                                  missed,
+                                  skipped,
+                                  failed,
+                                ], pieColors),
                               ),
                             ),
-                            const SizedBox(width: 18),
+                            const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '$done Completed',
+                                    '${_percent(done, selected.length)} completion',
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: _green,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
+                                  const SizedBox(height: 7),
+                                  for (final e in <(String, int, Color)>[
+                                    ('Completed', done, pieColors[0]),
+                                    ('Missed', missed, pieColors[1]),
+                                    ('Skipped', skipped, pieColors[2]),
+                                    ('Failed', failed, pieColors[3]),
+                                  ])
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 5),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 12,
+                                            height: 12,
+                                            decoration: BoxDecoration(
+                                              color: e.$3,
+                                              border: Border.all(
+                                                color: HabitPalette.line,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              e.$1,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${e.$2}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   Text(
-                                    '${selected.where((r) => r.status == "missed").length} Missed',
-                                  ),
-                                  Text(
-                                    '${selected.where((r) => r.status == "skipped").length} Skipped',
-                                  ),
-                                  Text(
-                                    '${selected.where((r) => r.status == "failed").length} Failed',
-                                  ),
-                                  Text('${selected.length} Total recorded'),
-                                  Text(
-                                    '$small Small Step',
-                                    style: const TextStyle(color: _orange),
+                                    '${selected.length} recorded · $small Small Step',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: HabitPalette.muted,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -521,14 +825,14 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     .clamp(0.0, 1.0)
                                     .toDouble(),
                           color: _green,
-                          backgroundColor: const Color(0xFFE8E8E8),
+                          backgroundColor: const Color(0xFFE4E4E4),
                         ),
                         const SizedBox(height: 8),
                         Text(
                           'All recorded targets: $target min · $unmeasured manual completions have unknown actual time.',
                           style: const TextStyle(
                             fontSize: 11,
-                            color: Colors.black54,
+                            color: HabitPalette.muted,
                           ),
                         ),
                       ],
@@ -573,58 +877,91 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                 0,
                                 (n, r) => n + _planned(r),
                               );
-                              return Column(
-                                children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        _categoryIcon(c),
-                                        color: _categoryColor(c),
-                                        size: 21,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          c,
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          _categoryIcon(c),
+                                          color: _categoryColor(c),
+                                          size: 22,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            c,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text(
+                                            'Habit completion',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                        Text(
+                                          '$count/${group.length} · ${_percent(count, group.length)}',
                                           style: const TextStyle(
+                                            fontSize: 12,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
-                                      ),
-                                      Text(
-                                        '$count/${group.length} · ${_percent(count, group.length)}',
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 5),
-                                  LinearProgressIndicator(
-                                    value: group.isEmpty
-                                        ? 0
-                                        : count / group.length,
-                                    color: _green,
-                                    backgroundColor: const Color(0xFFE8E8E8),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Duration: $actual / $mt min · ${_percent(actual, mt)}',
-                                          style: const TextStyle(fontSize: 11),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    _metricBar(
+                                      _ratio(count, group.length),
+                                      _categoryColor(c),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text(
+                                            'Duration completion',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
                                         ),
-                                      ),
-                                      Text(
-                                        'Target $target min',
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Colors.black54,
+                                        Text(
+                                          '$actual/$mt min · ${_percent(actual, mt)}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    _metricBar(
+                                      _ratio(actual, mt),
+                                      _categoryColor(c),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'All planned: $target min · Timed target: $mt min',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: HabitPalette.muted,
                                       ),
-                                    ],
-                                  ),
-                                  const Divider(),
-                                ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const Divider(
+                                      height: 1,
+                                      color: HabitPalette.line,
+                                    ),
+                                  ],
+                                ),
                               );
                             },
                           ),
@@ -636,8 +973,10 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
               );
             },
           ),
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
 class HabitOutcomeHistory extends ConsumerStatefulWidget {
@@ -655,266 +994,319 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
   Widget build(BuildContext context) {
     final outcomes = ref.watch(recordedHabitOutcomesProvider);
     final events = ref.watch(_eventsProvider).asData?.value ?? [];
-    return Scaffold(
-      backgroundColor: _background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'History',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      color: _ink,
-                    ),
-                  ),
-                  const Text(
-                    'View your past habits and journal entries.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
+    final journals = ref.watch(_journalsProvider);
+    return AnimatedBuilder(
+      animation: habitStore,
+      builder: (context, _) {
+        final lifecycle = _Lifecycle.read();
+        return Scaffold(
+          backgroundColor: _background,
+          body: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _journal ? Colors.white : _orange,
-                            foregroundColor: _journal ? _ink : Colors.white,
-                          ),
-                          onPressed: () => setState(() => _journal = false),
-                          icon: const Icon(
-                            Icons.check_circle_outline,
-                            size: 17,
-                          ),
-                          label: const Text(
-                            'Habit History',
-                            style: TextStyle(fontSize: 11),
-                          ),
+                      const Text(
+                        'History',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: _ink,
                         ),
                       ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _journal ? _orange : Colors.white,
-                            foregroundColor: _journal ? Colors.white : _ink,
-                          ),
-                          onPressed: () => setState(() => _journal = true),
-                          icon: const Icon(Icons.menu_book_outlined, size: 17),
-                          label: const Text(
-                            'Daily Journal',
-                            style: TextStyle(fontSize: 11),
-                          ),
+                      const Text(
+                        'View your past habits and journal entries.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: HabitPalette.muted,
                         ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _journal
+                                    ? Colors.white
+                                    : _orange,
+                                foregroundColor: _journal ? _ink : Colors.white,
+                              ),
+                              onPressed: () => setState(() => _journal = false),
+                              icon: const Icon(
+                                Icons.check_circle_outline,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                'Habit History',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _journal
+                                    ? _orange
+                                    : Colors.white,
+                                foregroundColor: _journal ? Colors.white : _ink,
+                              ),
+                              onPressed: () => setState(() => _journal = true),
+                              icon: const Icon(
+                                Icons.menu_book_outlined,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                'Daily Journal',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          _period(_days, (v) {
+                            if (v != null) setState(() => _days = v);
+                          }),
+                          const Spacer(),
+                          if (_journal) ...[
+                            IconButton(
+                              tooltip: 'Grid view',
+                              onPressed: () => setState(() => _grid = true),
+                              icon: Icon(
+                                Icons.grid_view,
+                                color: _grid ? _orange : HabitPalette.muted,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'List view',
+                              onPressed: () => setState(() => _grid = false),
+                              icon: Icon(
+                                Icons.list,
+                                color: !_grid ? _orange : HabitPalette.muted,
+                              ),
+                            ),
+                          ] else
+                            DropdownButton<String>(
+                              value: _status,
+                              items: [
+                                for (final s in [
+                                  'All',
+                                  'Done',
+                                  'Missed',
+                                  'Skipped',
+                                  'Failed',
+                                  'Deleted',
+                                  'Archived',
+                                  'Events',
+                                ])
+                                  DropdownMenuItem(value: s, child: Text(s)),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) setState(() => _status = v);
+                              },
+                            ),
+                        ],
                       ),
                     ],
                   ),
-                  Row(
-                    children: [
-                      _period(_days, (v) {
-                        if (v != null) setState(() => _days = v);
-                      }),
-                      const Spacer(),
-                      if (_journal) ...[
-                        IconButton(
-                          tooltip: 'Grid view',
-                          onPressed: () => setState(() => _grid = true),
-                          icon: Icon(
-                            Icons.grid_view,
-                            color: _grid ? _orange : Colors.grey,
+                ),
+                Expanded(
+                  child: _journal
+                      ? _journalBody(journals)
+                      : outcomes.when(
+                          loading: () =>
+                              const Center(child: CircularProgressIndicator()),
+                          error: (e, s) => const Center(
+                            child: Text('Unable to load history.'),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'List view',
-                          onPressed: () => setState(() => _grid = false),
-                          icon: Icon(
-                            Icons.list,
-                            color: !_grid ? _orange : Colors.grey,
-                          ),
-                        ),
-                      ] else
-                        DropdownButton<String>(
-                          value: _status,
-                          items: [
-                            for (final s in [
-                              'All',
-                              'Done',
-                              'Missed',
-                              'Skipped',
-                              'Failed',
-                              'Events',
-                            ])
-                              DropdownMenuItem(value: s, child: Text(s)),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setState(() => _status = v);
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _journal
-                  ? _journalBody()
-                  : outcomes.when(
-                      loading: () =>
-                          const Center(child: CircularProgressIndicator()),
-                      error: (e, s) =>
-                          const Center(child: Text('Unable to load history.')),
-                      data: (all) {
-                        if (_status == 'Events') {
-                          final list =
-                              events
-                                  .where((e) => _inRange(e.occurredAt, _days))
-                                  .toList()
-                                ..sort(
-                                  (a, b) =>
-                                      b.occurredAt.compareTo(a.occurredAt),
+                          data: (all) {
+                            if (_status == 'Events') {
+                              final list =
+                                  events
+                                      .where(
+                                        (e) => _inRange(e.occurredAt, _days),
+                                      )
+                                      .toList()
+                                    ..sort(
+                                      (a, b) =>
+                                          b.occurredAt.compareTo(a.occurredAt),
+                                    );
+                              if (list.isEmpty) {
+                                return const Center(
+                                  child: Text('No recorded events.'),
                                 );
-                          if (list.isEmpty)
-                            return const Center(
-                              child: Text('No recorded events.'),
-                            );
-                          return ListView(
-                            padding: const EdgeInsets.all(12),
-                            children: [
-                              for (final e in list)
-                                _panel(
-                                  ListTile(
-                                    leading: const Icon(
-                                      Icons.history,
-                                      color: _orange,
-                                    ),
-                                    title: Text(
-                                      e.eventType.replaceAll('_', ' '),
-                                    ),
-                                    subtitle: Text(
-                                      '${_date(e.occurredAt)} · ${_decode(e.payloadJson)['occurrenceId'] ?? e.habitId}',
-                                    ),
-                                    onTap: () => showDialog<void>(
-                                      context: context,
-                                      builder: (c) => AlertDialog(
-                                        title: Text(e.eventType),
-                                        content: SingleChildScrollView(
-                                          child: Text(
-                                            const JsonEncoder.withIndent(
-                                              '  ',
-                                            ).convert(_decode(e.payloadJson)),
+                              }
+                              return ListView(
+                                padding: const EdgeInsets.all(12),
+                                children: [
+                                  for (final e in list)
+                                    _panel(
+                                      ListTile(
+                                        leading: const Icon(
+                                          Icons.history,
+                                          color: _orange,
+                                        ),
+                                        title: Text(
+                                          e.eventType.replaceAll('_', ' '),
+                                        ),
+                                        subtitle: Text(
+                                          '${_date(e.occurredAt)} · ${_decode(e.payloadJson)['occurrenceId'] ?? e.habitId}',
+                                        ),
+                                        onTap: () => showDialog<void>(
+                                          context: context,
+                                          builder: (c) => AlertDialog(
+                                            title: Text(e.eventType),
+                                            content: SingleChildScrollView(
+                                              child: Text(
+                                                const JsonEncoder.withIndent(
+                                                  '  ',
+                                                ).convert(
+                                                  _decode(e.payloadJson),
+                                                ),
+                                              ),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(c),
+                                                child: const Text('Close'),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.pop(c),
-                                            child: const Text('Close'),
-                                          ),
-                                        ],
+                                      ),
+                                    ),
+                                ],
+                              );
+                            }
+                            final rows =
+                                all
+                                    .where(
+                                      (r) =>
+                                          _outcome(r) &&
+                                          _inRange(r.occurrenceDate, _days) &&
+                                          (_status == 'All' ||
+                                              (_status == 'Deleted'
+                                                  ? lifecycle.isDeleted(r)
+                                                  : _status == 'Archived'
+                                                  ? lifecycle.isArchived(r) &&
+                                                        !lifecycle.isDeleted(r)
+                                                  : !lifecycle.isDeleted(r) &&
+                                                        (_status == 'Done'
+                                                            ? _done(r)
+                                                            : r.status ==
+                                                                  _status
+                                                                      .toLowerCase()))),
+                                    )
+                                    .toList()
+                                  ..sort(
+                                    (a, b) => b.occurrenceDate.compareTo(
+                                      a.occurrenceDate,
+                                    ),
+                                  );
+                            final groups = <DateTime, List<HabitOccurrence>>{};
+                            for (final r in rows) {
+                              groups
+                                  .putIfAbsent(_day(r.occurrenceDate), () => [])
+                                  .add(r);
+                            }
+                            if (rows.isEmpty) {
+                              return const Center(
+                                child: Text(
+                                  'No recorded outcomes in this period.',
+                                ),
+                              );
+                            }
+                            return ListView(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                              children: [
+                                for (final day in groups.keys) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE9E9E9),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      _date(day),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
-                          );
-                        }
-                        final rows =
-                            all
-                                .where(
-                                  (r) =>
-                                      _outcome(r) &&
-                                      _inRange(r.occurrenceDate, _days) &&
-                                      (_status == 'All' ||
-                                          (_status == 'Done'
-                                              ? _done(r)
-                                              : r.status ==
-                                                    _status.toLowerCase())),
-                                )
-                                .toList()
-                              ..sort(
-                                (a, b) => b.occurrenceDate.compareTo(
-                                  a.occurrenceDate,
-                                ),
-                              );
-                        final groups = <DateTime, List<HabitOccurrence>>{};
-                        for (final r in rows) {
-                          groups
-                              .putIfAbsent(_day(r.occurrenceDate), () => [])
-                              .add(r);
-                        }
-                        if (rows.isEmpty)
-                          return const Center(
-                            child: Text('No recorded outcomes in this period.'),
-                          );
-                        return ListView(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-                          children: [
-                            for (final day in groups.keys) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEAE7E4),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  _date(day),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                                  const SizedBox(height: 5),
+                                  _panel(
+                                    Column(
+                                      children: [
+                                        for (final r in groups[day]!)
+                                          _historyRow(r, events, lifecycle),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              _panel(
-                                Column(
-                                  children: [
-                                    for (final r in groups[day]!)
-                                      _historyRow(r, events),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _historyRow(HabitOccurrence r, List<HabitEvent> events) {
+  Widget _historyRow(
+    HabitOccurrence r,
+    List<HabitEvent> events,
+    _Lifecycle lifecycle,
+  ) {
     final s = _snapshot(r),
         cat = _category(r),
         done = _done(r),
         actual = _actual(r),
         target = _planned(r);
-    final label = done
+    final outcome = done
         ? (s['completionType'] == 'small_step'
               ? 'Small Step · Done'
               : 'Completed')
         : r.status;
+    final label = lifecycle.isDeleted(r)
+        ? '${lifecycle.deleted.contains(r.id) || lifecycle.deleted.contains(r.habitId) ? 'Deleted' : 'Removed'} · $outcome'
+        : lifecycle.isArchived(r)
+        ? 'Archived · $outcome'
+        : outcome;
     return ListTile(
-      contentPadding: EdgeInsets.zero,
+      tileColor: r.status == 'failed'
+          ? HabitPalette.failed
+          : r.status == 'missed'
+          ? Colors.white
+          : done
+          ? HabitPalette.completed
+          : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
       leading: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             done ? Icons.check_circle : Icons.radio_button_unchecked,
-            color: done ? _green : Colors.grey,
+            color: done ? _green : HabitPalette.muted,
           ),
           const SizedBox(width: 6),
           CircleAvatar(
             radius: 17,
-            backgroundColor: _categoryColor(cat).withValues(alpha: .12),
+            backgroundColor: HabitPalette.fill(cat),
             child: Icon(
               _categoryIcon(cat),
               color: _categoryColor(cat),
@@ -931,13 +1323,15 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
         '$label · ${actual == null ? "Unmeasured" : "$actual/$target min"}',
         style: TextStyle(
           fontSize: 11,
-          color: done ? _green : Colors.red.shade600,
+          color: r.status == 'failed'
+              ? HabitPalette.failedInk
+              : HabitPalette.muted,
         ),
       ),
       trailing: Container(
         padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
-          color: _categoryColor(cat).withValues(alpha: .10),
+          color: HabitPalette.fill(cat),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Text(
@@ -994,102 +1388,98 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
     );
   }
 
-  Widget _journalBody() => ref
-      .watch(_journalsProvider)
-      .when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) => const Center(child: Text('Unable to load journals.')),
-        data: (data) {
-          final entries =
-              data.where((j) => _inRange(j.journalDate, _days)).toList()
-                ..sort((a, b) => b.journalDate.compareTo(a.journalDate));
-          if (entries.isEmpty)
-            return const Center(
-              child: Text('No journal entries in this period.'),
-            );
-          const colors = [
-            Color(0xFFFFECD4),
-            Color(0xFFE0F1E2),
-            Color(0xFFEAE2FA),
-            Color(0xFFDFEFF9),
-            Color(0xFFFCE3E9),
-            Color(0xFFFFF0CE),
-          ];
-          Widget entry(Journal j, int i) => InkWell(
+  Widget _journalBody(AsyncValue<List<Journal>> journals) => journals.when(
+    loading: () => const Center(child: CircularProgressIndicator()),
+    error: (e, s) => const Center(child: Text('Unable to load journals.')),
+    data: (data) {
+      final entries = data.where((j) => _inRange(j.journalDate, _days)).toList()
+        ..sort((a, b) => b.journalDate.compareTo(a.journalDate));
+      if (entries.isEmpty) {
+        return const Center(child: Text('No journal entries in this period.'));
+      }
+      const colors = [
+        Color(0xFFFFD28A),
+        Color(0xFFA7EAB6),
+        Color(0xFFA9E9E3),
+        Color(0xFFA9DFFF),
+        Color(0xFFFFB5D5),
+        Color(0xFFFFD28A),
+      ];
+      Widget entry(Journal j, int i) => InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text('Journal · ${_date(j.journalDate)}'),
+            content: const Text(
+              'Journal reader is not connected to the approved encryption layer yet.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: colors[i % colors.length],
             borderRadius: BorderRadius.circular(12),
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (c) => AlertDialog(
-                title: Text('Journal · ${_date(j.journalDate)}'),
-                content: const Text(
-                  'Journal reader is not connected to the approved encryption layer yet.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(c),
-                    child: const Text('Close'),
-                  ),
-                ],
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+          child: Stack(
+            children: [
+              const Align(
+                alignment: Alignment.topRight,
+                child: Icon(Icons.bookmark, color: _orange, size: 20),
               ),
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: colors[i % colors.length],
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white, width: 2),
-              ),
-              child: Stack(
-                children: [
-                  const Align(
-                    alignment: Alignment.topRight,
-                    child: Icon(Icons.bookmark, color: _orange, size: 20),
-                  ),
-                  Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Journal',
-                          style: TextStyle(color: Colors.black54),
-                        ),
-                        Text(
-                          _date(j.journalDate),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        const SizedBox(height: 12),
-                        const Icon(
-                          Icons.menu_book_outlined,
-                          color: Colors.black38,
-                        ),
-                      ],
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Journal',
+                      style: TextStyle(color: HabitPalette.muted),
                     ),
-                  ),
-                ],
+                    Text(
+                      _date(j.journalDate),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 12),
+                    const Icon(
+                      Icons.menu_book_outlined,
+                      color: HabitPalette.muted,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-          return _grid
-              ? GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    crossAxisSpacing: 9,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: .76,
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (c, i) => entry(entries[i], i),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: entries.length,
-                  itemBuilder: (c, i) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: SizedBox(height: 105, child: entry(entries[i], i)),
-                  ),
-                );
-        },
+            ],
+          ),
+        ),
       );
+      return _grid
+          ? GridView.builder(
+              padding: const EdgeInsets.all(12),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                crossAxisSpacing: 9,
+                mainAxisSpacing: 12,
+                childAspectRatio: .76,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (c, i) => entry(entries[i], i),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: entries.length,
+              itemBuilder: (c, i) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(height: 105, child: entry(entries[i], i)),
+              ),
+            );
+    },
+  );
 }

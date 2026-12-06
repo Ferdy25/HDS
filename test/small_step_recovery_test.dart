@@ -18,7 +18,7 @@ void main() {
           'duration': 60,
           'startHour': 9,
           'startMinute': 0,
-          if (small != null) 'smallStepMinutes': small,
+          'smallStepMinutes': ?small,
         },
       );
   test(
@@ -211,7 +211,7 @@ void main() {
           'duration': 6,
           'startHour': 9,
           'startMinute': 0,
-          if (segment != null) 'sessionDurationMinutes': segment,
+          'sessionDurationMinutes': ?segment,
         },
       );
       expect(
