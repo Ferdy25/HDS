@@ -1,18 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../features/habits/data/habit_store.dart';
 import 'hds_database.dart';
 
-/// DB-2 Stage 1 bridge: hydrates HabitStore and serializes subsequent changes.
-/// It intentionally preserves the existing synchronous HabitStore API.
 class HabitStorePersistence {
   HabitStorePersistence._(this.db, this.store);
 
   final HdsDatabase db;
   final HabitStore store;
+
   bool _hydrating = false;
+  bool _coordinating = false;
+
   Future<void> _writeQueue = Future<void>.value();
 
   static Future<HabitStorePersistence> attach({
@@ -20,18 +22,24 @@ class HabitStorePersistence {
     required HabitStore store,
   }) async {
     final adapter = HabitStorePersistence._(db, store);
+
     await adapter._hydrate();
     store.addListener(adapter._onStoreChanged);
+
     return adapter;
   }
 
   Future<void> _hydrate() async {
     _hydrating = true;
+
     try {
-      final row = await (db.select(db.habitStoreSnapshots)
-        ..where((t) => t.id.equals('habit-store-v1'))).getSingleOrNull();
+      final row = await (db.select(
+        db.habitStoreSnapshots,
+      )..where((t) => t.id.equals('habit-store-v1'))).getSingleOrNull();
+
       if (row != null) {
         final decoded = jsonDecode(row.payloadJson);
+
         if (decoded is Map<String, dynamic>) {
           store.restorePersistenceSnapshot(decoded);
         }
@@ -41,18 +49,74 @@ class HabitStorePersistence {
     }
   }
 
+  Future<void> _saveSnapshot(String payload) async {
+    await db
+        .into(db.habitStoreSnapshots)
+        .insertOnConflictUpdate(
+          HabitStoreSnapshotsCompanion.insert(
+            id: 'habit-store-v1',
+            payloadJson: payload,
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
   void _onStoreChanged() {
     if (_hydrating) return;
+
     final payload = jsonEncode(store.exportPersistenceSnapshot());
-    _writeQueue = _writeQueue.then((_) async {
-      await db.into(db.habitStoreSnapshots).insertOnConflictUpdate(
-        HabitStoreSnapshotsCompanion.insert(
-          id: 'habit-store-v1',
-          payloadJson: payload,
-          updatedAt: DateTime.now(),
-        ),
-      );
-    });
+
+    _writeQueue = _writeQueue
+        .catchError((Object error, StackTrace stack) {
+          debugPrint('Previous persistence write failed: $error');
+        })
+        .then((_) => _saveSnapshot(payload));
+
+    unawaited(
+      _writeQueue.catchError((Object error, StackTrace stack) {
+        debugPrint('Habit persistence failed: $error');
+      }),
+    );
+  }
+
+  Future<bool> commitProjection({
+    required Future<bool> Function(Future<void> Function()) write,
+    required bool Function() apply,
+  }) async {
+    if (_coordinating) return false;
+
+    _coordinating = true;
+
+    try {
+      try {
+        await _writeQueue;
+      } catch (error) {
+        debugPrint('Retrying persistence after failure: $error');
+      }
+
+      final before = jsonDecode(
+        jsonEncode(store.exportPersistenceSnapshot()),
+      ) as Map<String, dynamic>;
+
+      _hydrating = true;
+
+      try {
+        return await write(() async {
+          if (!apply()) {
+            throw StateError('Habit projection rejected');
+          }
+
+          await _saveSnapshot(jsonEncode(store.exportPersistenceSnapshot()));
+        });
+      } catch (_) {
+        store.restorePersistenceSnapshot(before);
+        rethrow;
+      } finally {
+        _hydrating = false;
+      }
+    } finally {
+      _coordinating = false;
+    }
   }
 
   Future<void> flush() => _writeQueue;

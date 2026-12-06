@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 class DateContextStore extends ChangeNotifier {
@@ -9,15 +8,10 @@ class DateContextStore extends ChangeNotifier {
   DateTime get selectedDate => _selectedDate;
 
   bool isSameDate(DateTime a, DateTime b) {
-    return a.year == b.year &&
-        a.month == b.month &&
-        a.day == b.day;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
-  bool get isSelectedDateToday => isSameDate(
-        _selectedDate,
-        DateTime.now(),
-      );
+  bool get isSelectedDateToday => isSameDate(_selectedDate, DateTime.now());
 
   bool get isSelectedDateInPast {
     final selected = DateTime(
@@ -27,11 +21,7 @@ class DateContextStore extends ChangeNotifier {
     );
 
     final today = DateTime.now();
-    final currentDay = DateTime(
-      today.year,
-      today.month,
-      today.day,
-    );
+    final currentDay = DateTime(today.year, today.month, today.day);
 
     return selected.isBefore(currentDay);
   }
@@ -44,11 +34,7 @@ class DateContextStore extends ChangeNotifier {
     );
 
     final today = DateTime.now();
-    final currentDay = DateTime(
-      today.year,
-      today.month,
-      today.day,
-    );
+    final currentDay = DateTime(today.year, today.month, today.day);
 
     return selected.isAfter(currentDay);
   }
@@ -56,11 +42,7 @@ class DateContextStore extends ChangeNotifier {
   void selectDate(DateTime date) {
     if (isSameDate(_selectedDate, date)) return;
 
-    _selectedDate = DateTime(
-      date.year,
-      date.month,
-      date.day,
-    );
+    _selectedDate = DateTime(date.year, date.month, date.day);
 
     notifyListeners();
   }

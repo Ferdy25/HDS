@@ -1,0 +1,3 @@
+<resources>
+    <string name="hds_focus_lock_description">HDS detects foreground app packages to block selected apps during a focus session. It does not read screen contents.</string>
+</resources>
