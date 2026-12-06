@@ -1,3 +1,5 @@
+import 'habit_outcome_screens.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../home/presentation/home_screen.dart';
@@ -18,8 +20,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   final List<Widget> _screens = const [
     HomeScreen(),
-    _PlaceholderScreen(title: 'Analytics', icon: Icons.bar_chart_rounded),
-    _PlaceholderScreen(title: 'History', icon: Icons.history_rounded),
+    HabitOutcomeAnalytics(),
+    HabitOutcomeHistory(),
     _PlaceholderScreen(title: 'Profile', icon: Icons.person_outline_rounded),
   ];
 

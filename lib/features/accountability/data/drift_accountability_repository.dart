@@ -83,8 +83,6 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
         : target.legacyCompleted
         ? AccountabilityStatus.completed
         : AccountabilityStatus.scheduled;
-    final next = AccountabilityPolicy.nextStatus(current, action);
-    if (next == null) return false;
     final now = clock();
     final old = _snapshot(existing);
     final snapshot = <String, dynamic>{...target.snapshot};
@@ -93,6 +91,69 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             ? old['priority']
             : snapshot['priority']) ==
         'High';
+    final starting =
+        action == AccountabilityAction.start ||
+        action == AccountabilityAction.recover;
+    final original = snapshot['duration'];
+    final prior = old['actualDurationMinutes'] is int
+        ? old['actualDurationMinutes'] as int
+        : 0;
+    final carry =
+        starting &&
+        current == AccountabilityStatus.completed &&
+        old['completionType'] == 'small_step' &&
+        original is int &&
+        prior > 0 &&
+        prior < original;
+    final requested =
+        snapshot['sessionDurationMinutes'] ?? snapshot['smallStepMinutes'];
+    final custom = starting && requested != null;
+    final preserveDone =
+        action == AccountabilityAction.cancelSession &&
+        AccountabilityPolicy.isActive(current) &&
+        (old['creditedMinutes'] as int? ?? 0) > 0;
+    final next = preserveDone
+        ? AccountabilityStatus.completed
+        : (custom &&
+              action == AccountabilityAction.recover &&
+              (current == AccountabilityStatus.skipped || carry))
+        ? AccountabilityStatus.recovery
+        : AccountabilityPolicy.nextStatus(current, action);
+    if (next == null) return false;
+    if (custom) {
+      if (high ||
+          original is! int ||
+          requested is! int ||
+          requested <= 0 ||
+          requested > original - (carry ? prior : 0) ||
+          !AccountabilityPolicy.sameDay(target.date, now) ||
+          target.startAt == null ||
+          now.isBefore(target.startAt!) ||
+          now
+              .add(Duration(minutes: requested))
+              .isAfter(DateTime(now.year, now.month, now.day + 1)))
+        return false;
+      if (!carry && (![5, 10].contains(requested) || requested >= original))
+        return false;
+      snapshot['originalDurationMinutes'] = original;
+      snapshot['creditedMinutes'] = carry ? prior : 0;
+      snapshot['sessionDurationMinutes'] = requested;
+      snapshot['focusEnabled'] = true;
+      snapshot['antiInterventionEnabled'] = true;
+      snapshot['recoveryFromStatus'] = current.name;
+      if (carry) {
+        snapshot['actualDurationMinutes'] = prior;
+        snapshot['completionType'] = 'small_step';
+      }
+      if (requested < original - (carry ? prior : 0)) {
+        snapshot['smallStepMinutes'] = requested;
+      } else {
+        snapshot.remove('smallStepMinutes');
+      }
+    }
+    if (action == AccountabilityAction.rescheduleFocus &&
+        (old['creditedMinutes'] as int? ?? 0) > 0)
+      return false;
     if (high &&
         [
           AccountabilityAction.completeDirect,
@@ -107,6 +168,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             action == AccountabilityAction.recover)) {
       snapshot['focusEnabled'] = true;
       snapshot['appLockEnabled'] = true;
+      snapshot['antiInterventionEnabled'] = true;
     }
     if (action == AccountabilityAction.start ||
         action == AccountabilityAction.recover) {
@@ -170,6 +232,26 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
       } else if (action == AccountabilityAction.complete ||
           action == AccountabilityAction.cancelSession) {
         snapshot.addAll(old);
+      }
+    }
+    if (next == AccountabilityStatus.completed) {
+      final planned =
+          snapshot['originalDurationMinutes'] ?? snapshot['duration'];
+      snapshot['originalDurationMinutes'] = planned;
+      if (preserveDone) {
+        snapshot['actualDurationMinutes'] = old['creditedMinutes'];
+        snapshot['completionType'] = 'small_step';
+      } else if (action == AccountabilityAction.completeDirect) {
+        snapshot['completionType'] = 'manual';
+        snapshot['actualDurationMinutes'] = null;
+      } else {
+        final cumulative =
+            (snapshot['creditedMinutes'] as int? ?? 0) +
+            AccountabilityPolicy.focusDuration(snapshot);
+        snapshot['actualDurationMinutes'] = cumulative;
+        snapshot['completionType'] = planned is int && cumulative < planned
+            ? 'small_step'
+            : 'full';
       }
     }
     await db

@@ -61,6 +61,8 @@ class AccountabilityTarget {
         ])
           key: habit[key],
         'priority': habit['priority'] == 'High' ? 'High' : 'Low',
+        'antiInterventionEnabled':
+            habit['priority'] == 'High' || habit['focusEnabled'] == true,
         if (habit['priority'] == 'High') ...{
           'focusEnabled': true,
           'appLockEnabled': true,
@@ -121,7 +123,10 @@ class AccountabilityPolicy {
           ?.toLocal() ??
       fallback.toLocal();
   static int focusDuration(Map<String, dynamic> snapshot) {
-    final d = snapshot['duration'];
+    final d =
+        snapshot['sessionDurationMinutes'] ??
+        snapshot['smallStepMinutes'] ??
+        snapshot['duration'];
     return d is int && d > 0 ? d : 1;
   }
 

@@ -400,7 +400,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
           ),
           _reviewRow(
             'Anti-intervention',
-            _executionSettings['antiInterventionEnabled'] == true
+            (_priority == 'High' || _executionSettings['focusEnabled'] == true)
                 ? 'On'
                 : 'Off',
           ),

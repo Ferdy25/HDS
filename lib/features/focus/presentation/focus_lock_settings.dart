@@ -12,7 +12,7 @@ Future<void> showFocusLockSettings(BuildContext context) async {
         builder: (dialogContext) => AlertDialog(
           title: const Text('App Lock permission'),
           content: const Text(
-            'HDS uses Android Accessibility to detect the foreground app package and show a blocking screen over apps you choose during focus. It does not read screen contents, messages, or passwords. App selection and the focus deadline are stored locally; no app activity is uploaded. You can disable the service anytime in Android Settings.',
+            'HDS uses Android Accessibility to detect the foreground app package and show a blocking screen over apps you choose during focus or prompt you about pending habits when you enable Anti-Intervention. It does not read screen contents, messages, or passwords. App selection and the focus deadline are stored locally; no app activity is uploaded. You can disable the service anytime in Android Settings.',
           ),
           actions: [
             TextButton(
@@ -96,6 +96,78 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
     }
   }
 
+  Future<void> _quietHours() async {
+    try {
+      final v = await _platform.quietHours();
+      if (!mounted) return;
+      var enabled = v['enabled'] == true;
+      var start = v['start'] as int? ?? 1320;
+      var end = v['end'] as int? ?? 420;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+          builder: (c, update) {
+            TimeOfDay time(int m) => TimeOfDay(hour: m ~/ 60, minute: m % 60);
+            Future<void> pick(bool first) async {
+              final value = await showTimePicker(
+                context: c,
+                initialTime: time(first ? start : end),
+              );
+              if (value != null && c.mounted)
+                update(() {
+                  if (first) {
+                    start = value.hour * 60 + value.minute;
+                  } else {
+                    end = value.hour * 60 + value.minute;
+                  }
+                });
+            }
+
+            return AlertDialog(
+              title: const Text('Quiet hours'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(
+                    title: const Text('Enable'),
+                    value: enabled,
+                    onChanged: (x) => update(() => enabled = x),
+                  ),
+                  ListTile(
+                    title: const Text('Start'),
+                    trailing: Text(time(start).format(c)),
+                    onTap: () => pick(true),
+                  ),
+                  ListTile(
+                    title: const Text('End'),
+                    trailing: Text(time(end).format(c)),
+                    onTap: () => pick(false),
+                  ),
+                  const Text(
+                    'Suppress intervention prompts and follow-up notifications during this interval.',
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (ok == true) await _platform.saveQuietHours(enabled, start, end);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Unable to save quiet hours.');
+    }
+  }
+
   Future<void> _save() async {
     setState(() {
       _saving = true;
@@ -167,6 +239,11 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                         icon: const Icon(Icons.settings_outlined),
                         label: const Text('Accessibility settings'),
                       ),
+                      OutlinedButton.icon(
+                        onPressed: _quietHours,
+                        icon: const Icon(Icons.bedtime_outlined),
+                        label: const Text('Quiet hours'),
+                      ),
                       const SizedBox(height: 8),
                       Text(
                         'Choose distracting apps · ${_selected.length} selected',
@@ -191,7 +268,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                           itemCount: _apps.length,
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 3,
+                                crossAxisCount: 4,
                                 crossAxisSpacing: 10,
                                 mainAxisSpacing: 10,
                                 childAspectRatio: .9,
@@ -216,12 +293,12 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
                                   color: selected
-                                      ? const Color(0xFFF0EBFF)
+                                      ? const Color(0xFFFFE6CC)
                                       : Colors.white,
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
                                     color: selected
-                                        ? const Color(0xFF7256CB)
+                                        ? const Color(0xFFF68B13)
                                         : Colors.grey.shade300,
                                   ),
                                 ),
@@ -246,7 +323,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
                                             child: CircleAvatar(
                                               radius: 11,
                                               backgroundColor: Color(
-                                                0xFF7256CB,
+                                                0xFFF68B13,
                                               ),
                                               child: Icon(
                                                 Icons.lock,

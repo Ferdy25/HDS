@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../habits/data/habit_store.dart';
 import '../../../accountability/domain/accountability.dart';
 import '../../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+import '../../../focus/data/focus_session_providers.dart';
 
 class DailyProgressCard extends ConsumerWidget {
   const DailyProgressCard({super.key, required this.selectedDate});
@@ -13,17 +14,20 @@ class DailyProgressCard extends ConsumerWidget {
     final statuses =
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};
+    final progress =
+        ref.watch(habitFocusProgressProvider).asData?.value ??
+        const <String, Map<String, dynamic>>{};
     return AnimatedBuilder(
       animation: habitStore,
       builder: (context, _) {
         final habits = habitStore.habitsForDate(selectedDate);
         final total = habits.length;
-        final completed = habits
-            .where(
-              (h) =>
-                  statusFromMap(h, statuses) == AccountabilityStatus.completed,
-            )
-            .length;
+        final completed = habits.where((h) {
+          final status = statusFromMap(h, statuses);
+          final credited = progress[h['id']]?['creditedMinutes'] as int? ?? 0;
+          return status == AccountabilityStatus.completed ||
+              (AccountabilityPolicy.isActive(status) && credited > 0);
+        }).length;
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(

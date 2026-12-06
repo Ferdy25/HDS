@@ -1019,7 +1019,7 @@ class HabitStore extends ChangeNotifier {
       'reminderEnabled': source['reminderEnabled'] != false,
       'focusEnabled': focus,
       'appLockEnabled': high || (focus && source['appLockEnabled'] == true),
-      'antiInterventionEnabled': source['antiInterventionEnabled'] == true,
+      'antiInterventionEnabled': focus,
     };
   }
 

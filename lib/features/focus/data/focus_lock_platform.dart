@@ -72,6 +72,53 @@ class FocusLockPlatform {
     return _channel.invokeMapMethod<dynamic, dynamic>('takeBreakRequest');
   }
 
+  Future<void> syncIntervention(
+    List<Map<String, Object>> windows,
+    int activeUntil,
+  ) async {
+    if (!supported) return;
+    await _channel.invokeMethod<void>('setInterventionWindows', {
+      'windows': windows,
+      'activeUntil': activeUntil,
+    });
+  }
+
+  Future<Map<dynamic, dynamic>> quietHours() async =>
+      await _channel.invokeMapMethod<dynamic, dynamic>('getQuietHours') ?? {};
+  Future<void> saveQuietHours(bool enabled, int start, int end) async {
+    await _channel.invokeMethod<void>('setQuietHours', {
+      'enabled': enabled,
+      'start': start,
+      'end': end,
+    });
+  }
+
+  Future<List<dynamic>> interventionEvents() async =>
+      await _channel.invokeListMethod<dynamic>('getInterventionEvents') ?? [];
+  Future<void> acknowledgeEvents(List<String> ids) async {
+    await _channel.invokeMethod<void>('ackInterventionEvents', {'ids': ids});
+  }
+
+  Future<void> audio(String mode, {int deadline = 0}) async {
+    if (supported)
+      await _channel.invokeMethod<void>('focusAudio', {
+        'mode': mode,
+        'deadline': deadline,
+      });
+  }
+
+  Future<bool> takeBannerOpen() async =>
+      supported &&
+      (await _channel.invokeMethod<bool>('takeBannerOpen') ?? false);
+  Future<void> syncBanner(String title, int deadline, int breakUntil) async {
+    if (supported)
+      await _channel.invokeMethod<void>('setFocusBanner', {
+        'title': title,
+        'deadline': deadline,
+        'breakUntil': breakUntil,
+      });
+  }
+
   Future<void> sync(FocusLockWindow? window) async {
     if (!supported) return;
     final args =

@@ -1,3 +1,5 @@
+import '../../../focus/data/focus_session_providers.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../accountability/domain/accountability.dart';
@@ -238,7 +240,33 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};
     final status = statusFromMap(habit, statuses);
-    final completed = status == AccountabilityStatus.completed;
+    final id = habit['id']?.toString();
+    final snapshot =
+        ref.watch(habitFocusProgressProvider).asData?.value[id] ??
+        const <String, dynamic>{};
+    final planned = habit['duration'] as int? ?? 0;
+    final actual = snapshot['actualDurationMinutes'] as int? ?? 0;
+    final done =
+        status == AccountabilityStatus.completed ||
+        (AccountabilityPolicy.isActive(status) && actual > 0);
+    final completed =
+        done &&
+        (snapshot['completionType'] != 'small_step' || actual >= planned);
+    final running = ref.watch(activeFocusSessionProvider).asData?.value;
+    final live = running != null && running.id == id;
+    final now = live
+        ? (ref.watch(focusProgressClockProvider).asData?.value ??
+              DateTime.now())
+        : DateTime.now();
+    final measured = live
+        ? actual + running!.progressAt(now) * running.durationMinutes
+        : (done ? actual.toDouble() : 0.0);
+    final fraction = completed
+        ? 1.0
+        : planned > 0
+        ? (measured / planned).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final partial = !completed && fraction > 0;
     final category = habit['category']?.toString() ?? 'Other';
     final color = getCategoryColor(category);
     final high = habit['priority'] == 'High';
@@ -374,6 +402,23 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                     color: completed
                         ? const Color(0xFFE5E5E5)
                         : color.withValues(alpha: 0.12),
+                    gradient: partial
+                        ? LinearGradient(
+                            colors: [
+                              Color.alphaBlend(
+                                color.withValues(alpha: 0.24),
+                                Colors.white,
+                              ),
+                              Color.alphaBlend(
+                                color.withValues(alpha: 0.24),
+                                Colors.white,
+                              ),
+                              const Color(0xFFDADADA),
+                              const Color(0xFFDADADA),
+                            ],
+                            stops: [0, 1 - fraction, 1 - fraction, 1],
+                          )
+                        : null,
                   ),
                   child: Row(
                     children: [
@@ -436,7 +481,17 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                                     ),
                                   ),
                                 ),
-                                if (status != AccountabilityStatus.scheduled &&
+                                if (partial)
+                                  Text(
+                                    '${(fraction * 100).round()}% · ${measured.floor().clamp(0, planned)}/$planned min',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: textColor,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                if (!partial &&
+                                    status != AccountabilityStatus.scheduled &&
                                     status != AccountabilityStatus.completed)
                                   Text(
                                     accountabilityLabel(status),
@@ -452,12 +507,10 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                       ),
                       const SizedBox(width: 5),
                       Icon(
-                        completed
+                        done
                             ? Icons.check_box_rounded
                             : Icons.check_box_outline_blank_rounded,
-                        color: completed
-                            ? const Color(0xFF22B63A)
-                            : Colors.grey,
+                        color: done ? const Color(0xFF22B63A) : Colors.grey,
                         size: 24,
                       ),
                     ],

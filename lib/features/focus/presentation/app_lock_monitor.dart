@@ -1,3 +1,5 @@
+import 'intervention_monitor.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -79,6 +81,6 @@ class _AppLockMonitorState extends ConsumerState<AppLockMonitor>
       final data = next.asData;
       if (data != null) _send(data.value);
     });
-    return widget.child;
+    return InterventionMonitor(child: widget.child);
   }
 }
