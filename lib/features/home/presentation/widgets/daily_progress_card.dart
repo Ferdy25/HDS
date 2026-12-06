@@ -1,16 +1,13 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../habits/data/habit_store.dart';
 import '../../../accountability/domain/accountability.dart';
 import '../../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
-
-import 'package:flutter/material.dart';
-
-import '../../../habits/data/habit_store.dart';
 
 class DailyProgressCard extends ConsumerWidget {
   const DailyProgressCard({super.key, required this.selectedDate});
   final DateTime selectedDate;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final statuses =
@@ -27,99 +24,70 @@ class DailyProgressCard extends ConsumerWidget {
                   statusFromMap(h, statuses) == AccountabilityStatus.completed,
             )
             .length;
-        final ratio = total == 0 ? 0.0 : completed / total;
-        final dateLabel =
-            '${selectedDate.day}/${selectedDate.month}/${selectedDate.year}';
-
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE9E6EF)),
-            boxShadow: [
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: const [
               BoxShadow(
-                color: Colors.black.withOpacity(.025),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
+                color: Color(0x0C332211),
+                blurRadius: 7,
+                offset: Offset(0, 2),
               ),
             ],
           ),
-          child: Column(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.insights_rounded,
-                    color: Color(0xFF6B55B5),
-                    size: 18,
-                  ),
-                  const SizedBox(width: 7),
-                  const Expanded(
-                    child: Text(
-                      'Daily Progress',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
+              const Icon(
+                Icons.track_changes,
+                color: Color(0xFFF68B13),
+                size: 27,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Daily Progress',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        Text(
+                          '$completed/$total',
+                          style: const TextStyle(
+                            color: Color(0xFF22B63A),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const Text(' Habit', style: TextStyle(fontSize: 11)),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: LinearProgressIndicator(
+                        value: total == 0 ? 0.0 : completed / total,
+                        minHeight: 8,
+                        color: const Color(0xFF22B63A),
+                        backgroundColor: const Color(0xFFE5E5E5),
                       ),
                     ),
-                  ),
-                  Text(
-                    dateLabel,
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(
-                    '$completed',
-                    style: const TextStyle(
-                      fontSize: 30,
-                      height: 1.0,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '/ $total',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      'habits completed',
-                      style: TextStyle(
+                    const SizedBox(height: 5),
+                    Text(
+                      '$completed of $total habits completed',
+                      style: const TextStyle(
                         fontSize: 11,
-                        color: Colors.grey.shade600,
+                        color: Colors.black54,
                       ),
                     ),
-                  ),
-                  Text(
-                    '${(ratio * 100).round()}%',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF6B55B5),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 7),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 6,
-                  backgroundColor: const Color(0xFFEDEAF5),
-                  valueColor: const AlwaysStoppedAnimation(Color(0xFF6B55B5)),
+                  ],
                 ),
               ),
             ],

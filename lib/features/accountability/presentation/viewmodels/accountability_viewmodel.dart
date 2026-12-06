@@ -53,6 +53,7 @@ String accountabilityLabel(AccountabilityStatus status) {
     AccountabilityStatus.skipped => 'Skipped',
     AccountabilityStatus.missed => 'Missed',
     AccountabilityStatus.recovery => 'Recovery',
+    AccountabilityStatus.failed => 'Failed',
   };
 }
 
@@ -128,7 +129,8 @@ class AccountabilityViewModel {
         return 'This action is unavailable for the current status.';
       }
 
-      if (action == AccountabilityAction.reschedule) {
+      if (action == AccountabilityAction.reschedule ||
+          action == AccountabilityAction.rescheduleFocus) {
         if (startMinutes == null || startMinutes < 0 || startMinutes >= 1440) {
           return 'Invalid start time.';
         }
@@ -158,7 +160,8 @@ class AccountabilityViewModel {
         return success ? null : 'Unable to reschedule habit.';
       }
 
-      if (action == AccountabilityAction.complete) {
+      if (action == AccountabilityAction.complete ||
+          action == AccountabilityAction.completeDirect) {
         final success = await persistence.commitProjection(
           write: (save) =>
               repository.transition(live, action, writeProjection: save),

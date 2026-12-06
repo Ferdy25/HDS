@@ -4223,40 +4223,38 @@ abstract class _$HdsDatabase extends GeneratedDatabase {
   ];
 }
 
-typedef $$HabitsTableCreateCompanionBuilder =
-    HabitsCompanion Function({
-      required String id,
-      required String title,
-      Value<String?> category,
-      required int durationMinutes,
-      required String habitType,
-      Value<String?> weekdaysJson,
-      Value<DateTime?> startDate,
-      Value<DateTime?> endDate,
-      Value<DateTime?> onceDate,
-      Value<String> status,
-      Value<DateTime?> archivedAt,
-      required DateTime createdAt,
-      required DateTime updatedAt,
-      Value<int> rowid,
-    });
-typedef $$HabitsTableUpdateCompanionBuilder =
-    HabitsCompanion Function({
-      Value<String> id,
-      Value<String> title,
-      Value<String?> category,
-      Value<int> durationMinutes,
-      Value<String> habitType,
-      Value<String?> weekdaysJson,
-      Value<DateTime?> startDate,
-      Value<DateTime?> endDate,
-      Value<DateTime?> onceDate,
-      Value<String> status,
-      Value<DateTime?> archivedAt,
-      Value<DateTime> createdAt,
-      Value<DateTime> updatedAt,
-      Value<int> rowid,
-    });
+typedef $$HabitsTableCreateCompanionBuilder = HabitsCompanion Function({
+  required String id,
+  required String title,
+  Value<String?> category,
+  required int durationMinutes,
+  required String habitType,
+  Value<String?> weekdaysJson,
+  Value<DateTime?> startDate,
+  Value<DateTime?> endDate,
+  Value<DateTime?> onceDate,
+  Value<String> status,
+  Value<DateTime?> archivedAt,
+  required DateTime createdAt,
+  required DateTime updatedAt,
+  Value<int> rowid,
+});
+typedef $$HabitsTableUpdateCompanionBuilder = HabitsCompanion Function({
+  Value<String> id,
+  Value<String> title,
+  Value<String?> category,
+  Value<int> durationMinutes,
+  Value<String> habitType,
+  Value<String?> weekdaysJson,
+  Value<DateTime?> startDate,
+  Value<DateTime?> endDate,
+  Value<DateTime?> onceDate,
+  Value<String> status,
+  Value<DateTime?> archivedAt,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
 
 class $$HabitsTableFilterComposer
     extends Composer<_$HdsDatabase, $HabitsTable> {
@@ -5794,28 +5792,26 @@ typedef $$HabitArchivesTableProcessedTableManager =
       HabitArchive,
       PrefetchHooks Function()
     >;
-typedef $$JournalsTableCreateCompanionBuilder =
-    JournalsCompanion Function({
-      required String id,
-      required DateTime journalDate,
-      required String content,
-      Value<String?> linkedHabitId,
-      Value<String?> linkedOccurrenceId,
-      required DateTime createdAt,
-      required DateTime updatedAt,
-      Value<int> rowid,
-    });
-typedef $$JournalsTableUpdateCompanionBuilder =
-    JournalsCompanion Function({
-      Value<String> id,
-      Value<DateTime> journalDate,
-      Value<String> content,
-      Value<String?> linkedHabitId,
-      Value<String?> linkedOccurrenceId,
-      Value<DateTime> createdAt,
-      Value<DateTime> updatedAt,
-      Value<int> rowid,
-    });
+typedef $$JournalsTableCreateCompanionBuilder = JournalsCompanion Function({
+  required String id,
+  required DateTime journalDate,
+  required String content,
+  Value<String?> linkedHabitId,
+  Value<String?> linkedOccurrenceId,
+  required DateTime createdAt,
+  required DateTime updatedAt,
+  Value<int> rowid,
+});
+typedef $$JournalsTableUpdateCompanionBuilder = JournalsCompanion Function({
+  Value<String> id,
+  Value<DateTime> journalDate,
+  Value<String> content,
+  Value<String?> linkedHabitId,
+  Value<String?> linkedOccurrenceId,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
 
 class $$JournalsTableFilterComposer
     extends Composer<_$HdsDatabase, $JournalsTable> {

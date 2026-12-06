@@ -100,7 +100,9 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   List<Map<String, dynamic>> get _combinedArchive {
     final combined = <Map<String, dynamic>>[
       ...habitStore.archivedHabits.map((h) => Map<String, dynamic>.from(h)),
-      ...habitStore.archivedOccurrences.map((h) => Map<String, dynamic>.from(h)),
+      ...habitStore.archivedOccurrences.map(
+        (h) => Map<String, dynamic>.from(h),
+      ),
     ];
     combined.sort((a, b) {
       final aDate = (a['archivedAt'] ?? a['archiveDateKey'] ?? '').toString();
@@ -126,9 +128,11 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }
 
   String _scheduledDate(Map<String, dynamic> habit) => _formatDate(
-        habit['archiveDateKey'] ?? habit['startDate'] ?? habit['date'] ??
+    habit['archiveDateKey'] ??
+        habit['startDate'] ??
+        habit['date'] ??
         habit['occurrenceDate'],
-      );
+  );
 
   String _archivedDate(Map<String, dynamic> habit) =>
       _formatDate(habit['archivedAt']);
@@ -139,8 +143,10 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Archived Habits',
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
+        title: const Text(
+          'Archived Habits',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
+        ),
       ),
       body: Padding(
         padding: const EdgeInsets.all(20),
@@ -149,18 +155,29 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.archive_outlined,
-                        size: 56, color: Colors.grey.shade400),
+                    Icon(
+                      Icons.archive_outlined,
+                      size: 56,
+                      color: Colors.grey.shade400,
+                    ),
                     const SizedBox(height: 16),
-                    Text('No archived habits yet',
-                        style: TextStyle(fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade700)),
+                    Text(
+                      'No archived habits yet',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    Text('Your archived habits will appear here.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 14,
-                            color: Colors.grey.shade500)),
+                    Text(
+                      'Your archived habits will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
                   ],
                 ),
               )

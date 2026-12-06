@@ -7,47 +7,40 @@ import '../domain/accountability.dart';
 
 class DriftAccountabilityRepository implements AccountabilityRepository {
   final HdsDatabase db;
-
-  DriftAccountabilityRepository(this.db);
-
-  Future<HabitOccurrence?> _find(String id) {
-    return (db.select(
-      db.habitOccurrences,
-    )..where((t) => t.id.equals(id))).getSingleOrNull();
+  final DateTime Function() clock;
+  DriftAccountabilityRepository(this.db, {DateTime Function()? clock})
+    : clock = clock ?? DateTime.now;
+  Future<HabitOccurrence?> _find(String id) => (db.select(
+    db.habitOccurrences,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
+  Map<String, dynamic> _snapshot(HabitOccurrence? row) {
+    final decoded = jsonDecode(row?.snapshotJson ?? '{}');
+    return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
   }
 
   @override
-  Stream<AccountabilityStatus?> watchStatus(String occurrenceId) {
-    return (db.select(
-      db.habitOccurrences,
-    )..where((t) => t.id.equals(occurrenceId))).watchSingleOrNull().map(
-      (row) =>
-          row == null ? null : AccountabilityStatus.values.byName(row.status),
-    );
-  }
-
+  Stream<AccountabilityStatus?> watchStatus(String id) =>
+      (db.select(
+        db.habitOccurrences,
+      )..where((t) => t.id.equals(id))).watchSingleOrNull().map(
+        (r) => r == null ? null : AccountabilityStatus.values.byName(r.status),
+      );
   @override
-  Stream<Map<String, AccountabilityStatus>> watchStatuses() {
-    return db
-        .select(db.habitOccurrences)
-        .watch()
-        .map(
-          (rows) => {
-            for (final row in rows)
-              row.id: AccountabilityStatus.values.byName(row.status),
-          },
-        );
-  }
-
+  Stream<Map<String, AccountabilityStatus>> watchStatuses() => db
+      .select(db.habitOccurrences)
+      .watch()
+      .map(
+        (rows) => {
+          for (final row in rows)
+            row.id: AccountabilityStatus.values.byName(row.status),
+        },
+      );
   @override
   Future<AccountabilityStatus> readStatus(AccountabilityTarget target) async {
     final row = await _find(target.occurrenceId);
-
-    if (row != null) {
-      return AccountabilityStatus.values.byName(row.status);
-    }
-
-    return target.legacyCompleted
+    return row != null
+        ? AccountabilityStatus.values.byName(row.status)
+        : target.legacyCompleted
         ? AccountabilityStatus.completed
         : AccountabilityStatus.scheduled;
   }
@@ -57,9 +50,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
     final row = await (db.select(
       db.habitStoreSnapshots,
     )..where((t) => t.id.equals('accountability-scan-v1'))).getSingleOrNull();
-
     if (row == null) return null;
-
     final value = jsonDecode(row.payloadJson);
     return value is String ? DateTime.tryParse(value) : null;
   }
@@ -72,7 +63,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
           HabitStoreSnapshotsCompanion.insert(
             id: 'accountability-scan-v1',
             payloadJson: jsonEncode(date.toIso8601String()),
-            updatedAt: DateTime.now(),
+            updatedAt: clock(),
           ),
         );
   }
@@ -83,85 +74,168 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
     AccountabilityAction action, {
     Map<String, dynamic>? previousSnapshot,
     Future<void> Function()? writeProjection,
-  }) {
-    return db.transaction(() async {
-      final existing = await _find(target.occurrenceId);
-
-      final current = existing != null
-          ? AccountabilityStatus.values.byName(existing.status)
-          : target.legacyCompleted
-          ? AccountabilityStatus.completed
-          : AccountabilityStatus.scheduled;
-
-      final next = AccountabilityPolicy.nextStatus(current, action);
-
-      if (next == null) return false;
-
-      final now = DateTime.now();
-
+    DateTime? breakUntil,
+    DateTime? pausedAt,
+  }) => db.transaction(() async {
+    final existing = await _find(target.occurrenceId);
+    final current = existing != null
+        ? AccountabilityStatus.values.byName(existing.status)
+        : target.legacyCompleted
+        ? AccountabilityStatus.completed
+        : AccountabilityStatus.scheduled;
+    final next = AccountabilityPolicy.nextStatus(current, action);
+    if (next == null) return false;
+    final now = clock();
+    final old = _snapshot(existing);
+    final snapshot = <String, dynamic>{...target.snapshot};
+    final high =
+        (AccountabilityPolicy.isActive(current)
+            ? old['priority']
+            : snapshot['priority']) ==
+        'High';
+    if (high &&
+        [
+          AccountabilityAction.completeDirect,
+          AccountabilityAction.skip,
+          AccountabilityAction.reschedule,
+          AccountabilityAction.rescheduleFocus,
+          AccountabilityAction.pauseFocus,
+        ].contains(action))
+      return false;
+    if (high &&
+        (action == AccountabilityAction.start ||
+            action == AccountabilityAction.recover)) {
+      snapshot['focusEnabled'] = true;
+      snapshot['appLockEnabled'] = true;
+    }
+    if (action == AccountabilityAction.start ||
+        action == AccountabilityAction.recover) {
+      final active =
+          await (db.select(db.habitOccurrences)
+                ..where((t) => t.status.isIn(['inProgress', 'recovery']))
+                ..limit(1))
+              .getSingleOrNull();
+      if (active != null) return false;
+      snapshot['focusStartedAt'] = now.toIso8601String();
+      snapshot['focusEndsAt'] = now
+          .add(Duration(minutes: AccountabilityPolicy.focusDuration(snapshot)))
+          .toIso8601String();
+      snapshot.remove('focusBreakUntil');
+    }
+    if (action == AccountabilityAction.completeDirect &&
+        (!AccountabilityPolicy.sameDay(target.date, now) ||
+            (current == AccountabilityStatus.missed &&
+                !AccountabilityPolicy.canRecover(target, now))))
+      return false;
+    if (AccountabilityPolicy.isActive(current)) {
+      if (existing == null) return false;
+      final deadline = AccountabilityPolicy.focusDeadline(
+        old,
+        existing.updatedAt,
+      );
+      final expired = !now.isBefore(deadline);
+      if (action == AccountabilityAction.complete && !expired) return false;
+      if (action != AccountabilityAction.complete && expired) return false;
+      if (action == AccountabilityAction.pauseFocus) {
+        final priorBreak = DateTime.tryParse(
+          old['focusBreakUntil']?.toString() ?? '',
+        );
+        final stopped = pausedAt ?? now;
+        if (breakUntil == null ||
+            stopped.isAfter(now) ||
+            stopped.isBefore(
+              AccountabilityPolicy.focusStartedAt(old, existing.updatedAt),
+            ) ||
+            !stopped.isBefore(deadline) ||
+            !breakUntil.isAfter(now) ||
+            (priorBreak != null && stopped.isBefore(priorBreak)))
+          return false;
+        final length = breakUntil.difference(stopped);
+        if (![
+          const Duration(minutes: 1),
+          const Duration(minutes: 5),
+          const Duration(minutes: 7),
+        ].contains(length))
+          return false;
+        snapshot.addAll(old);
+        snapshot['focusStartedAt'] = AccountabilityPolicy.focusStartedAt(
+          old,
+          existing.updatedAt,
+        ).toIso8601String();
+        snapshot['focusEndsAt'] = deadline
+            .add(breakUntil.difference(stopped))
+            .toIso8601String();
+        snapshot['focusBreakUntil'] = breakUntil.toIso8601String();
+        snapshot['focusBreakDurationMs'] = length.inMilliseconds;
+      } else if (action == AccountabilityAction.complete ||
+          action == AccountabilityAction.cancelSession) {
+        snapshot.addAll(old);
+      }
+    }
+    await db
+        .into(db.habitOccurrences)
+        .insertOnConflictUpdate(
+          HabitOccurrencesCompanion.insert(
+            id: target.occurrenceId,
+            habitId: target.habitId,
+            occurrenceDate: target.date,
+            status: Value(next.name),
+            snapshotJson: Value(jsonEncode(snapshot)),
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          ),
+        );
+    final eventName = switch (action) {
+      AccountabilityAction.markMissed => 'habit_missed',
+      AccountabilityAction.recover => 'habit_recovery_started',
+      AccountabilityAction.cancelSession => 'habit_session_failed',
+      AccountabilityAction.pauseFocus => 'habit_focus_break',
+      AccountabilityAction.rescheduleFocus ||
+      AccountabilityAction.reschedule => 'habit_reschedule',
+      AccountabilityAction.completeDirect ||
+      AccountabilityAction.complete => 'habit_complete',
+      _ => 'habit_${action.name}',
+    };
+    await db
+        .into(db.habitEvents)
+        .insert(
+          HabitEventsCompanion.insert(
+            id: '${target.occurrenceId}:${action.name}:${now.microsecondsSinceEpoch}',
+            habitId: target.habitId,
+            eventType: eventName,
+            occurredAt: now,
+            payloadJson: Value(
+              jsonEncode({
+                'occurrenceId': target.occurrenceId,
+                'occurrenceDate': target.date.toIso8601String(),
+                'previousStatus': current.name,
+                'newStatus': next.name,
+                'habit': snapshot,
+                'previousHabit': ?previousSnapshot,
+              }),
+            ),
+          ),
+        );
+    if (next == AccountabilityStatus.completed) {
+      final completedAt =
+          action == AccountabilityAction.complete && existing != null
+          ? AccountabilityPolicy.focusDeadline(old, existing.updatedAt)
+          : now;
       await db
-          .into(db.habitOccurrences)
+          .into(db.habitCompletions)
           .insertOnConflictUpdate(
-            HabitOccurrencesCompanion.insert(
-              id: target.occurrenceId,
+            HabitCompletionsCompanion.insert(
+              id: '${target.occurrenceId}:completed',
               habitId: target.habitId,
+              occurrenceId: Value(target.occurrenceId),
               occurrenceDate: target.date,
-              status: Value(next.name),
-              snapshotJson: Value(jsonEncode(target.snapshot)),
-              createdAt: existing?.createdAt ?? now,
-              updatedAt: now,
+              completionStatus: 'completed',
+              completedAt: Value(completedAt),
+              createdAt: now,
             ),
           );
-
-      final eventName = switch (action) {
-        AccountabilityAction.markMissed => 'habit_missed',
-        AccountabilityAction.recover => 'habit_recovery_started',
-        _ => 'habit_${action.name}',
-      };
-
-      await db
-          .into(db.habitEvents)
-          .insert(
-            HabitEventsCompanion.insert(
-              id: '${target.occurrenceId}:${action.name}:${now.microsecondsSinceEpoch}',
-              habitId: target.habitId,
-              eventType: eventName,
-              occurredAt: now,
-              payloadJson: Value(
-                jsonEncode({
-                  'occurrenceId': target.occurrenceId,
-                  'occurrenceDate': target.date.toIso8601String(),
-                  'previousStatus': current.name,
-                  'newStatus': next.name,
-                  'habit': target.snapshot,
-                  if (previousSnapshot != null)
-                    'previousHabit': previousSnapshot,
-                }),
-              ),
-            ),
-          );
-
-      if (next == AccountabilityStatus.completed) {
-        await db
-            .into(db.habitCompletions)
-            .insertOnConflictUpdate(
-              HabitCompletionsCompanion.insert(
-                id: '${target.occurrenceId}:completed',
-                habitId: target.habitId,
-                occurrenceId: Value(target.occurrenceId),
-                occurrenceDate: target.date,
-                completionStatus: 'completed',
-                completedAt: Value(now),
-                createdAt: now,
-              ),
-            );
-      }
-
-      if (writeProjection != null) {
-        await writeProjection();
-      }
-
-      return true;
-    });
-  }
+    }
+    if (writeProjection != null) await writeProjection();
+    return true;
+  });
 }

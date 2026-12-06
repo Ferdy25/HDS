@@ -1,10 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum RecurringScope {
-  thisOccurrence,
-  followingOccurrences,
-  selectedDates,
-}
+enum RecurringScope { thisOccurrence, followingOccurrences, selectedDates }
 
 class RecurringScopeResult {
   final RecurringScope scope;
@@ -31,8 +27,7 @@ class RecurringScopePicker {
         return StatefulBuilder(
           builder: (context, setState) {
             final theme = Theme.of(context);
-            final isSelectDates =
-                selectedScope == RecurringScope.selectedDates;
+            final isSelectDates = selectedScope == RecurringScope.selectedDates;
 
             Future<void> addDate() async {
               final picked = await showDatePicker(
@@ -103,8 +98,7 @@ class RecurringScopePicker {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: theme.colorScheme.primary
-                                  .withAlpha(25),
+                              color: theme.colorScheme.primary.withAlpha(25),
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: Icon(
@@ -115,23 +109,19 @@ class RecurringScopePicker {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   '$action recurring habit',
-                                  style: theme.textTheme.titleLarge
-                                      ?.copyWith(
+                                  style: theme.textTheme.titleLarge?.copyWith(
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
                                   'Choose how this change applies',
-                                  style: theme.textTheme.bodySmall
-                                      ?.copyWith(
-                                    color: theme.colorScheme
-                                        .onSurfaceVariant,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ],
@@ -143,8 +133,7 @@ class RecurringScopePicker {
                       const SizedBox(height: 20),
 
                       ...options.map((option) {
-                        final isSelected =
-                            selectedScope == option.scope;
+                        final isSelected = selectedScope == option.scope;
 
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -156,22 +145,18 @@ class RecurringScopePicker {
                               });
                             },
                             child: AnimatedContainer(
-                              duration: const Duration(
-                                milliseconds: 180,
-                              ),
+                              duration: const Duration(milliseconds: 180),
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                   color: isSelected
                                       ? theme.colorScheme.primary
-                                      : theme.colorScheme.outline
-                                          .withAlpha(70),
+                                      : theme.colorScheme.outline.withAlpha(70),
                                   width: isSelected ? 1.6 : 1,
                                 ),
                                 color: isSelected
-                                    ? theme.colorScheme.primary
-                                        .withAlpha(18)
+                                    ? theme.colorScheme.primary.withAlpha(18)
                                     : theme.colorScheme.surface,
                               ),
                               child: Row(
@@ -181,19 +166,19 @@ class RecurringScopePicker {
                                     height: 42,
                                     decoration: BoxDecoration(
                                       color: isSelected
-                                          ? theme.colorScheme.primary
-                                              .withAlpha(25)
-                                          : theme.colorScheme
-                                              .surfaceContainerHighest,
-                                      borderRadius:
-                                          BorderRadius.circular(12),
+                                          ? theme.colorScheme.primary.withAlpha(
+                                              25,
+                                            )
+                                          : theme
+                                                .colorScheme
+                                                .surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(12),
                                     ),
                                     child: Icon(
                                       option.icon,
                                       color: isSelected
                                           ? theme.colorScheme.primary
-                                          : theme.colorScheme
-                                              .onSurfaceVariant,
+                                          : theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                   const SizedBox(width: 12),
@@ -205,8 +190,7 @@ class RecurringScopePicker {
                                         Text(
                                           option.title,
                                           style: const TextStyle(
-                                            fontWeight:
-                                                FontWeight.w600,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                         const SizedBox(height: 4),
@@ -214,9 +198,10 @@ class RecurringScopePicker {
                                           option.subtitle,
                                           style: theme.textTheme.bodySmall
                                               ?.copyWith(
-                                            color: theme.colorScheme
-                                                .onSurfaceVariant,
-                                          ),
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
                                         ),
                                       ],
                                     ),
@@ -224,14 +209,11 @@ class RecurringScopePicker {
                                   const SizedBox(width: 8),
                                   Icon(
                                     isSelected
-                                        ? Icons
-                                            .check_circle_rounded
-                                        : Icons
-                                            .radio_button_unchecked,
+                                        ? Icons.check_circle_rounded
+                                        : Icons.radio_button_unchecked,
                                     color: isSelected
                                         ? theme.colorScheme.primary
-                                        : theme.colorScheme
-                                            .onSurfaceVariant,
+                                        : theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ],
                               ),
@@ -246,12 +228,10 @@ class RecurringScopePicker {
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(16),
-                            color: theme.colorScheme
-                                .surfaceContainerLow,
+                            color: theme.colorScheme.surfaceContainerLow,
                           ),
                           child: Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
@@ -260,8 +240,8 @@ class RecurringScopePicker {
                                       'Dates to apply',
                                       style: theme.textTheme.titleSmall
                                           ?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                     ),
                                   ),
                                   TextButton.icon(
@@ -276,16 +256,13 @@ class RecurringScopePicker {
                               ),
                               if (selectedDates.isEmpty)
                                 Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(
+                                  padding: const EdgeInsets.symmetric(
                                     vertical: 8,
                                   ),
                                   child: Text(
                                     'Add at least one date.',
-                                    style: theme.textTheme.bodySmall
-                                        ?.copyWith(
-                                      color: theme.colorScheme
-                                          .onSurfaceVariant,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                 ),
@@ -326,16 +303,14 @@ class RecurringScopePicker {
                           const SizedBox(width: 12),
                           Expanded(
                             child: FilledButton(
-                              onPressed: isSelectDates &&
-                                      selectedDates.isEmpty
+                              onPressed: isSelectDates && selectedDates.isEmpty
                                   ? null
                                   : () {
                                       Navigator.pop(
                                         dialogContext,
                                         RecurringScopeResult(
                                           scope: selectedScope,
-                                          selectedDates:
-                                              List<DateTime>.from(
+                                          selectedDates: List<DateTime>.from(
                                             selectedDates,
                                           ),
                                         ),

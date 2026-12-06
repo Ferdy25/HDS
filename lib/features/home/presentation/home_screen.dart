@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import 'widgets/home_header.dart';
@@ -6,158 +5,154 @@ import 'widgets/weekly_date_selector.dart';
 import 'widgets/today_habit_section.dart';
 import 'widgets/recommendation_section.dart';
 import 'widgets/daily_progress_card.dart';
-
 import '../../archive/presentation/archive_screen.dart';
 import '../../date_context/data/date_context_store.dart';
+import '../../habits/data/habit_store.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
-
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
   DateTime get selectedDate => dateContext.selectedDate;
-
   @override
   void initState() {
     super.initState();
-    dateContext.addListener(_onDateChanged);
+    dateContext.addListener(_refresh);
+    habitStore.addListener(_refresh);
   }
 
   @override
   void dispose() {
-    dateContext.removeListener(_onDateChanged);
+    dateContext.removeListener(_refresh);
+    habitStore.removeListener(_refresh);
     super.dispose();
   }
 
-  void _onDateChanged() {
-    if (mounted) {
-      setState(() {});
-    }
+  void _refresh() {
+    if (mounted) setState(() {});
   }
 
-  Widget buildArchiveEntry() {
-    return Padding(
-      padding: const EdgeInsets.only(
-        top: 12,
-        bottom: 24,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => const ArchiveScreen(),
+  void _quickNote() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Quick Note is not implemented yet.')),
+    );
+  }
+
+  Widget _tile({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+    Color color = const Color(0xFF17152B),
+  }) => Material(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(14),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 23),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.black54,
+                      ),
+                    ),
+                ],
               ),
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: 10,
-              horizontal: 4,
             ),
-            child: Row(
+            const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFFFF8F4),
+    body: SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(13, 10, 13, 80),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const HomeHeader(),
+            const SizedBox(height: 6),
+            WeeklyDateSelector(
+              selectedDate: selectedDate,
+              onDateSelected: dateContext.selectDate,
+            ),
+            const SizedBox(height: 10),
+            DailyProgressCard(selectedDate: selectedDate),
+            const SizedBox(height: 8),
+            _tile(
+              icon: Icons.edit_note,
+              title: 'Quick Note',
+              subtitle: 'Quick access to write daily notes.',
+              color: const Color(0xFFF68B13),
+              onTap: _quickNote,
+            ),
+            const SizedBox(height: 6),
+            const RecommendationSection(),
+            const SizedBox(height: 6),
+            _tile(
+              icon: Icons.archive_outlined,
+              title: 'Archived Habits',
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ArchiveScreen()),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
               children: [
-                Icon(
-                  Icons.archive_outlined,
-                  size: 20,
-                  color: Colors.grey.shade700,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Archived Habits',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.grey.shade800,
+                Expanded(
+                  child: Text(
+                    'Today’s Activities (${habitStore.habitsForDate(selectedDate).length})',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF17152B),
+                    ),
                   ),
                 ),
-                const Spacer(),
-                Icon(
-                  Icons.chevron_right,
-                  color: Colors.grey.shade600,
-                  size: 20,
-                ),
+                const Icon(Icons.format_list_bulleted, size: 19),
               ],
             ),
-          ),
+            const SizedBox(height: 8),
+            TodayHabitSection(selectedDate: selectedDate),
+          ],
         ),
       ),
-    );
-  }
-
-  Widget buildScheduleHeader() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Daily Schedule',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF25212E),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Your routines for the selected day',
-            style: TextStyle(
-              fontSize: 13,
-              color: Colors.grey.shade600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F7FC),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const HomeHeader(),
-
-                const SizedBox(height: 24),
-
-                WeeklyDateSelector(
-                  selectedDate: selectedDate,
-                  onDateSelected: dateContext.selectDate,
-                ),
-
-                const SizedBox(height: 12),
-
-                DailyProgressCard(selectedDate: selectedDate),
-
-                const SizedBox(height: 24),
-
-                const RecommendationSection(),
-
-                buildArchiveEntry(),
-
-                buildScheduleHeader(),
-
-                TodayHabitSection(
-                  selectedDate: selectedDate,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+    ),
+    floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
+    floatingActionButton: FloatingActionButton.extended(
+      heroTag: 'quickNote',
+      backgroundColor: const Color(0xFFF68B13),
+      foregroundColor: Colors.white,
+      onPressed: _quickNote,
+      icon: const Icon(Icons.edit_note),
+      label: const Text('Quick Note'),
+    ),
+  );
 }

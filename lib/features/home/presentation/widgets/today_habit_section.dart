@@ -36,46 +36,20 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     if (mounted) setState(() {});
   }
 
-  Color getCategoryColor(String category) {
-    switch (category) {
-      case 'Health':
-        return const Color.fromARGB(255, 4, 248, 12);
-      case 'Personal Growth':
-        return const Color.fromARGB(255, 13, 128, 112);
-      case 'Learning':
-        return const Color.fromARGB(255, 255, 102, 0);
-      case 'Productivity':
-        return const Color.fromARGB(255, 255, 2, 213);
-      default:
-        return Colors.grey;
-    }
-  }
-
-  Color getPriorityColor(String priority) {
-    switch (priority) {
-      case 'High':
-        return const Color.fromARGB(255, 0, 0, 0);
-      case 'Medium':
-        return const Color.fromARGB(255, 0, 0, 0);
-      case 'Low':
-        return const Color.fromARGB(255, 0, 0, 0);
-      default:
-        return const Color.fromARGB(255, 0, 0, 0);
-    }
-  }
-
-  Color getPriorityBackground(String priority) {
-    switch (priority) {
-      case 'High':
-        return const Color.fromARGB(255, 247, 5, 5);
-      case 'Medium':
-        return const Color.fromARGB(255, 200, 255, 0);
-      case 'Low':
-        return const Color.fromARGB(255, 0, 124, 248);
-      default:
-        return const Color.fromARGB(255, 136, 134, 134);
-    }
-  }
+  Color getCategoryColor(String category) => switch (category) {
+    'Health' => const Color(0xFFF26848),
+    'Work' || 'Productivity' => const Color(0xFF1598D7),
+    'Personal Growth' => const Color(0xFF159B67),
+    'Learning' => const Color(0xFF1598D7),
+    _ => const Color(0xFF9D59DC),
+  };
+  IconData getCategoryIcon(String category) => switch (category) {
+    'Health' => Icons.directions_run,
+    'Work' || 'Productivity' => Icons.computer,
+    'Personal Growth' => Icons.menu_book_outlined,
+    'Learning' => Icons.school_outlined,
+    _ => Icons.sports_esports_outlined,
+  };
 
   TimeOfDay calculateEndTime(TimeOfDay startTime, int duration) {
     final totalMinutes = startTime.hour * 60 + startTime.minute + duration;
@@ -256,38 +230,6 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     );
   }
 
-  Widget buildPriorityBadge(String priority) {
-    final color = getPriorityColor(priority);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: getPriorityBackground(priority),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            priority.toUpperCase(),
-            style: TextStyle(
-              fontSize: 9,
-              letterSpacing: 0.5,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget buildHabitCard({
     required Map<String, dynamic> habit,
     required bool isLast,
@@ -295,252 +237,233 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     final statuses =
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};
-
     final status = statusFromMap(habit, statuses);
-    final isCompleted = status == AccountabilityStatus.completed;
-    final categoryColor = getCategoryColor(habit['category']);
-    final priority = habit['priority'] ?? 'Medium';
-
-    final startTime = TimeOfDay(
-      hour: habit['startHour'],
-      minute: habit['startMinute'],
+    final completed = status == AccountabilityStatus.completed;
+    final category = habit['category']?.toString() ?? 'Other';
+    final color = getCategoryColor(category);
+    final high = habit['priority'] == 'High';
+    final priorityColor = high
+        ? const Color(0xFFE94C4C)
+        : const Color(0xFF159B4A);
+    final start = TimeOfDay(
+      hour: habit['startHour'] as int,
+      minute: habit['startMinute'] as int,
     );
-
-    final endTime = calculateEndTime(startTime, habit['duration']);
-
+    final duration = habit['duration'] as int;
+    final end = calculateEndTime(start, duration);
+    final durationText = duration < 60
+        ? '$duration min'
+        : duration % 60 == 0
+        ? '${duration ~/ 60} h'
+        : '${duration ~/ 60} h ${duration % 60} min';
+    final textColor = completed
+        ? const Color(0xFF777777)
+        : const Color(0xFF17152B);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 7),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Time column
           SizedBox(
-            width: 48,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            width: 17,
+            height: 62,
+            child: Stack(
+              alignment: Alignment.topCenter,
               children: [
-                Text(
-                  formatTime(startTime),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF38204F),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  formatTime(endTime),
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                ),
-                const SizedBox(height: 12),
-
-                // Fixed-height timeline connector.
                 if (!isLast)
-                  Container(
-                    margin: const EdgeInsets.only(left: 4),
-                    width: 2,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE5DDF8),
-                      borderRadius: BorderRadius.circular(2),
+                  Positioned(
+                    top: 9,
+                    bottom: 0,
+                    child: Container(
+                      width: 2,
+                      color: color.withValues(alpha: 0.55),
                     ),
                   ),
+                Positioned(
+                  top: 11,
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: completed ? Colors.grey : Colors.white,
+                      border: Border.all(
+                        color: completed ? Colors.grey : color,
+                        width: 2,
+                      ),
+                    ),
+                    child: completed
+                        ? const Icon(Icons.check, size: 7, color: Colors.white)
+                        : null,
+                  ),
+                ),
               ],
             ),
           ),
-
-          // Timeline dot + habit card
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 18, right: 5),
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: isCompleted ? Colors.green : categoryColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: categoryColor.withOpacity(0.25),
-                          blurRadius: 4,
-                        ),
-                      ],
+          SizedBox(
+            width: 50,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    formatTime(start),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
                     ),
                   ),
+                  Text(
+                    '– ${formatTime(end)}',
+                    style: const TextStyle(fontSize: 10, color: Colors.black54),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Slidable(
+              key: ValueKey(habit['id']),
+              closeOnScroll: true,
+              startActionPane: ActionPane(
+                motion: const DrawerMotion(),
+                extentRatio: 0.25,
+                children: [
+                  buildActionButton(
+                    backgroundColor: Colors.blue,
+                    icon: Icons.edit,
+                    label: 'Edit',
+                    onPressed: () => handleEditHabit(habit),
+                  ),
+                ],
+              ),
+              endActionPane: ActionPane(
+                motion: const DrawerMotion(),
+                extentRatio: 0.50,
+                children: [
+                  buildActionButton(
+                    backgroundColor: Colors.orange,
+                    icon: Icons.archive_outlined,
+                    label: 'Archive',
+                    onPressed: () => archiveHabit(habit),
+                  ),
+                  buildActionButton(
+                    backgroundColor: Colors.red,
+                    icon: Icons.delete_outline,
+                    label: 'Delete',
+                    onPressed: () => deleteHabit(habit),
+                  ),
+                ],
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13),
+                onTap: () => showHabitActionMenu(
+                  context,
+                  ref,
+                  habit,
+                  widget.selectedDate,
                 ),
-
-                Expanded(
-                  child: Slidable(
-                    key: ValueKey(
-                      '${habitStore.dateKey(widget.selectedDate)}_'
-                      '${habit['title']}',
-                    ),
-                    closeOnScroll: true,
-
-                    // Swipe right: Edit
-                    startActionPane: ActionPane(
-                      motion: const DrawerMotion(),
-                      extentRatio: 0.22,
-                      children: [
-                        buildActionButton(
-                          backgroundColor: Colors.blue,
-                          icon: Icons.edit,
-                          label: 'Edit',
-                          onPressed: () => handleEditHabit(habit),
-                        ),
-                      ],
-                    ),
-
-                    // Swipe left: Archive + Delete
-                    endActionPane: ActionPane(
-                      motion: const DrawerMotion(),
-                      extentRatio: 0.46,
-                      children: [
-                        buildActionButton(
-                          backgroundColor: Colors.orange,
-                          icon: Icons.archive_outlined,
-                          label: 'Archive',
-                          onPressed: () => archiveHabit(habit),
-                        ),
-                        buildActionButton(
-                          backgroundColor: Colors.red,
-                          icon: Icons.delete_outline,
-                          label: 'Delete',
-                          onPressed: () => deleteHabit(habit),
-                        ),
-                      ],
-                    ),
-
-                    child: GestureDetector(
-                      onTap: () => showHabitActionMenu(
-                        context,
-                        ref,
-                        habit,
-                        widget.selectedDate,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(13),
+                    color: completed
+                        ? const Color(0xFFE5E5E5)
+                        : color.withValues(alpha: 0.12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        getCategoryIcon(category),
+                        color: completed ? Colors.grey : color,
+                        size: 27,
                       ),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 250),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: isCompleted
-                                ? [Colors.grey.shade100, Colors.white]
-                                : [
-                                    categoryColor.withOpacity(0.10),
-                                    Colors.white,
-                                  ],
-                          ),
-                          border: Border.all(
-                            color: isCompleted
-                                ? Colors.grey.shade300
-                                : categoryColor.withOpacity(0.20),
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          habit['title'],
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                            color: isCompleted
-                                                ? Colors.grey
-                                                : Colors.black87,
-                                            decoration: isCompleted
-                                                ? TextDecoration.lineThrough
-                                                : TextDecoration.none,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      buildPriorityBadge(priority),
-                                    ],
-                                  ),
-
-                                  const SizedBox(height: 5),
-
-                                  Text(
-                                    '${habit['category']} Â· '
-                                    '${habit['duration']} min - ${accountabilityLabel(status)}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: isCompleted
-                                          ? Colors.grey
-                                          : Colors.grey.shade700,
-                                      decoration: isCompleted
-                                          ? TextDecoration.lineThrough
-                                          : TextDecoration.none,
-                                    ),
-                                  ),
-
-                                  const SizedBox(height: 8),
-
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        Icons.access_time,
-                                        size: 15,
-                                        color: isCompleted
-                                            ? Colors.grey
-                                            : categoryColor,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        '${formatTime(startTime)} â€“ '
-                                        '${formatTime(endTime)}',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500,
-                                          color: isCompleted
-                                              ? Colors.grey
-                                              : categoryColor,
-                                          decoration: isCompleted
-                                              ? TextDecoration.lineThrough
-                                              : TextDecoration.none,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                            Text(
+                              habit['title']?.toString() ?? 'Habit',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                decoration: completed
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
                             ),
-
-                            const SizedBox(width: 8),
-
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 200),
-                              child: Icon(
-                                isCompleted
-                                    ? Icons.check_circle
-                                    : Icons.circle_outlined,
-                                key: ValueKey(isCompleted),
-                                color: isCompleted
-                                    ? const Color.fromARGB(255, 82, 247, 16)
-                                    : Colors.grey,
-                                size: 26,
-                              ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 3,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '$category · $durationText',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: textColor,
+                                    decoration: completed
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: priorityColor.withValues(
+                                      alpha: 0.10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Text(
+                                    high ? '↑ High' : '↓ Low',
+                                    style: TextStyle(
+                                      color: priorityColor,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (status != AccountabilityStatus.scheduled &&
+                                    status != AccountabilityStatus.completed)
+                                  Text(
+                                    accountabilityLabel(status),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: textColor,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ],
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 5),
+                      Icon(
+                        completed
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        color: completed
+                            ? const Color(0xFF22B63A)
+                            : Colors.grey,
+                        size: 24,
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ],

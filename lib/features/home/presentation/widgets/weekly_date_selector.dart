@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 class WeeklyDateSelector extends StatefulWidget {
@@ -12,8 +11,7 @@ class WeeklyDateSelector extends StatefulWidget {
   final Function(DateTime) onDateSelected;
 
   @override
-  State<WeeklyDateSelector> createState() =>
-      _WeeklyDateSelectorState();
+  State<WeeklyDateSelector> createState() => _WeeklyDateSelectorState();
 }
 
 class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
@@ -32,10 +30,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
   void didUpdateWidget(covariant WeeklyDateSelector oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (!isSameDate(
-      oldWidget.selectedDate,
-      widget.selectedDate,
-    )) {
+    if (!isSameDate(oldWidget.selectedDate, widget.selectedDate)) {
       visibleDate = widget.selectedDate;
     }
   }
@@ -45,15 +40,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
   }
 
   String getDayName(DateTime date) {
-    const dayNames = [
-      'Mon',
-      'Tue',
-      'Wed',
-      'Thu',
-      'Fri',
-      'Sat',
-      'Sun',
-    ];
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     return dayNames[date.weekday - 1];
   }
@@ -105,7 +92,20 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
   }
 
   String monthNameForHeader(DateTime date) {
-    const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const names = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
     return names[date.month - 1];
   }
 
@@ -133,13 +133,20 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                   }
                 },
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 2,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         '${monthNameForHeader(visibleDate)} ${visibleDate.year}',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF25212E)),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF25212E),
+                        ),
                       ),
                       const SizedBox(width: 6),
                       const Icon(Icons.calendar_month_outlined, size: 19),
@@ -170,22 +177,20 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
             switchOutCurve: Curves.easeInOutCubic,
 
             transitionBuilder: (child, animation) {
-              final slideAnimation = Tween<Offset>(
-                begin: Offset(animationDirection * 0.2, 0),
-                end: Offset.zero,
-              ).animate(
-                CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.easeInOutCubic,
-                ),
-              );
+              final slideAnimation =
+                  Tween<Offset>(
+                    begin: Offset(animationDirection * 0.2, 0),
+                    end: Offset.zero,
+                  ).animate(
+                    CurvedAnimation(
+                      parent: animation,
+                      curve: Curves.easeInOutCubic,
+                    ),
+                  );
 
               return SlideTransition(
                 position: slideAnimation,
-                child: FadeTransition(
-                  opacity: animation,
-                  child: child,
-                ),
+                child: FadeTransition(opacity: animation, child: child),
               );
             },
 
@@ -201,9 +206,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                 final date = getDayDate(index);
                 final dayName = getDayName(date);
 
-                final displayDay = isSameDate(date, today)
-                    ? 'TODAY'
-                    : dayName;
+                final displayDay = dayName;
 
                 return GestureDetector(
                   onTap: () {
@@ -214,10 +217,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                     day: displayDay,
                     dateNumber: date.day,
                     month: getMonthName(date),
-                    isSelected: isSameDate(
-                      date,
-                      widget.selectedDate,
-                    ),
+                    isSelected: isSameDate(date, widget.selectedDate),
                   ),
                 );
               }),
@@ -254,13 +254,10 @@ class DayItem extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeInOut,
 
-        width: 64,
-        height: 96,
+        width: 57,
+        height: 54,
 
-        padding: const EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: 10,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
 
         decoration: BoxDecoration(
           color: isSelected
@@ -290,24 +287,14 @@ class DayItem extends StatelessWidget {
               ),
             ),
 
-            const SizedBox(height: 6),
+            const SizedBox(height: 2),
 
             Text(
               '$dateNumber',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 15,
                 color: isSelected ? Colors.white : Colors.grey,
                 fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 4),
-
-            Text(
-              month,
-              style: TextStyle(
-                fontSize: 10,
-                color: isSelected ? Colors.white : Colors.grey,
               ),
             ),
           ],

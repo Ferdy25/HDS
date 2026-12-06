@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 
@@ -107,9 +106,7 @@ class ArchivedHabitCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: Colors.grey.shade200,
-            ),
+            border: Border.all(color: Colors.grey.shade200),
           ),
           child: Row(
             children: [
@@ -149,14 +146,20 @@ class ArchivedHabitCard extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         'Scheduled: $scheduledDate',
-                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     ],
                     if (archivedDate.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         'Archived: $archivedDate',
-                        style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade500,
+                        ),
                       ),
                     ],
                   ],

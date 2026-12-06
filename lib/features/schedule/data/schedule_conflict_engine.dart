@@ -1,4 +1,3 @@
-
 class ScheduleConflict {
   final Map<String, dynamic> habit;
   final Map<String, dynamic>? conflictingHabit;
@@ -28,8 +27,7 @@ class ScheduleChangeProposal {
 
   int get duration => habit['duration'] as int;
 
-  int get proposedEndMinutes =>
-      proposedStartMinutes + duration;
+  int get proposedEndMinutes => proposedStartMinutes + duration;
 }
 
 class ConflictAnalysis {
@@ -61,7 +59,7 @@ class ScheduleConflictEngine {
       case 'High':
         return 3;
       case 'Medium':
-        return 2;
+        return 1;
       case 'Low':
         return 1;
       default:
@@ -74,13 +72,11 @@ class ScheduleConflictEngine {
   // --------------------------------------------------
 
   int getStartMinutes(Map<String, dynamic> habit) {
-    return (habit['startHour'] as int) * 60 +
-        (habit['startMinute'] as int);
+    return (habit['startHour'] as int) * 60 + (habit['startMinute'] as int);
   }
 
   int getEndMinutes(Map<String, dynamic> habit) {
-    return getStartMinutes(habit) +
-        (habit['duration'] as int);
+    return getStartMinutes(habit) + (habit['duration'] as int);
   }
 
   Map<String, dynamic> copyWithStart(
@@ -94,12 +90,7 @@ class ScheduleConflictEngine {
     };
   }
 
-  bool overlaps(
-    int startA,
-    int endA,
-    int startB,
-    int endB,
-  ) {
+  bool overlaps(int startA, int endA, int startB, int endB) {
     return startA < endB && startB < endA;
   }
 
@@ -107,10 +98,7 @@ class ScheduleConflictEngine {
   // HABIT IDENTITY
   // --------------------------------------------------
 
-  bool sameHabit(
-    Map<String, dynamic> a,
-    Map<String, dynamic> b,
-  ) {
+  bool sameHabit(Map<String, dynamic> a, Map<String, dynamic> b) {
     final idA = a['id']?.toString();
     final idB = b['id']?.toString();
 
@@ -131,14 +119,12 @@ class ScheduleConflictEngine {
     required List<Map<String, dynamic>> dailyHabits,
     Map<String, dynamic>? targetHabit,
   }) {
-    final proposedEnd =
-        proposedStartMinutes + targetDuration;
+    final proposedEnd = proposedStartMinutes + targetDuration;
 
     final conflicts = <ScheduleConflict>[];
 
     for (final habit in dailyHabits) {
-      if (targetHabit != null &&
-          sameHabit(habit, targetHabit)) {
+      if (targetHabit != null && sameHabit(habit, targetHabit)) {
         continue;
       }
 
@@ -154,15 +140,11 @@ class ScheduleConflictEngine {
         continue;
       }
 
-      final overlapStart =
-          proposedStartMinutes > existingStart
-              ? proposedStartMinutes
-              : existingStart;
+      final overlapStart = proposedStartMinutes > existingStart
+          ? proposedStartMinutes
+          : existingStart;
 
-      final overlapEnd =
-          proposedEnd < existingEnd
-              ? proposedEnd
-              : existingEnd;
+      final overlapEnd = proposedEnd < existingEnd ? proposedEnd : existingEnd;
 
       conflicts.add(
         ScheduleConflict(
@@ -174,13 +156,8 @@ class ScheduleConflictEngine {
     }
 
     conflicts.sort((a, b) {
-      return priorityRank(
-        b.habit['priority']?.toString(),
-      ).compareTo(
-        priorityRank(
-          a.habit['priority']?.toString(),
-        ),
-      );
+      return priorityRank(b.habit['priority']?.toString())
+          .compareTo(priorityRank(a.habit['priority']?.toString()));
     });
 
     return conflicts;
@@ -214,20 +191,13 @@ class ScheduleConflictEngine {
         final startB = getStartMinutes(habitB);
         final endB = getEndMinutes(habitB);
 
-        if (!overlaps(
-          startA,
-          endA,
-          startB,
-          endB,
-        )) {
+        if (!overlaps(startA, endA, startB, endB)) {
           continue;
         }
 
-        final overlapStart =
-            startA > startB ? startA : startB;
+        final overlapStart = startA > startB ? startA : startB;
 
-        final overlapEnd =
-            endA < endB ? endA : endB;
+        final overlapEnd = endA < endB ? endA : endB;
 
         conflicts.add(
           ScheduleConflict(
@@ -266,13 +236,10 @@ class ScheduleConflictEngine {
       );
 
       if (matchingProposal.isNotEmpty) {
-        startMinutes =
-            matchingProposal.first.proposedStartMinutes;
+        startMinutes = matchingProposal.first.proposedStartMinutes;
       }
 
-      simulated.add(
-        copyWithStart(habit, startMinutes),
-      );
+      simulated.add(copyWithStart(habit, startMinutes));
     }
 
     // The target is not necessarily in the original store.
@@ -285,17 +252,9 @@ class ScheduleConflictEngine {
         (habit) => sameHabit(habit, targetHabit),
       );
 
-      simulated[index] = copyWithStart(
-        simulated[index],
-        targetStartMinutes,
-      );
+      simulated[index] = copyWithStart(simulated[index], targetStartMinutes);
     } else {
-      simulated.add(
-        copyWithStart(
-          targetHabit,
-          targetStartMinutes,
-        ),
-      );
+      simulated.add(copyWithStart(targetHabit, targetStartMinutes));
     }
 
     return simulated;
@@ -321,9 +280,7 @@ class ScheduleConflictEngine {
       proposals: proposals,
     );
 
-    return detectScheduleConflicts(
-      simulatedSchedule: simulatedSchedule,
-    );
+    return detectScheduleConflicts(simulatedSchedule: simulatedSchedule);
   }
 
   // --------------------------------------------------
@@ -344,20 +301,15 @@ class ScheduleConflictEngine {
       return null;
     }
 
-    final start = startingSearchMinutes.clamp(
-      0,
-      minutesPerDay,
-    );
+    final start = startingSearchMinutes.clamp(0, minutesPerDay);
 
     bool isAvailable(int candidate) {
-      if (candidate < 0 ||
-          candidate + duration > minutesPerDay) {
+      if (candidate < 0 || candidate + duration > minutesPerDay) {
         return false;
       }
 
       for (final habit in occupiedHabits) {
-        if (excludedHabit != null &&
-            sameHabit(habit, excludedHabit)) {
+        if (excludedHabit != null && sameHabit(habit, excludedHabit)) {
           continue;
         }
 
@@ -389,11 +341,7 @@ class ScheduleConflictEngine {
     }
 
     // Then search earlier in the day.
-    for (
-      var candidate = 0;
-      candidate < start;
-      candidate += searchInterval
-    ) {
+    for (var candidate = 0; candidate < start; candidate += searchInterval) {
       if (candidate + duration > start) {
         continue;
       }
@@ -419,8 +367,7 @@ class ScheduleConflictEngine {
     required int proposedStartMinutes,
     required List<Map<String, dynamic>> dailyHabits,
   }) {
-    final targetDuration =
-        targetHabit['duration'] as int;
+    final targetDuration = targetHabit['duration'] as int;
 
     final conflicts = detectConflicts(
       proposedStartMinutes: proposedStartMinutes,
@@ -438,27 +385,17 @@ class ScheduleConflictEngine {
       );
     }
 
-    final targetPriority = priorityRank(
-      targetHabit['priority']?.toString(),
-    );
+    final targetPriority = priorityRank(targetHabit['priority']?.toString());
 
-    final lowerPriorityConflicts = conflicts.where(
-      (conflict) {
-        return priorityRank(
-              conflict.habit['priority']?.toString(),
-            ) <
-            targetPriority;
-      },
-    ).toList();
+    final lowerPriorityConflicts = conflicts.where((conflict) {
+      return priorityRank(conflict.habit['priority']?.toString()) <
+          targetPriority;
+    }).toList();
 
-    final equalOrHigherConflicts = conflicts.where(
-      (conflict) {
-        return priorityRank(
-              conflict.habit['priority']?.toString(),
-            ) >=
-            targetPriority;
-      },
-    ).toList();
+    final equalOrHigherConflicts = conflicts.where((conflict) {
+      return priorityRank(conflict.habit['priority']?.toString()) >=
+          targetPriority;
+    }).toList();
 
     final proposals = <ScheduleChangeProposal>[];
 
@@ -468,19 +405,17 @@ class ScheduleConflictEngine {
     // --------------------------------------------------
 
     if (equalOrHigherConflicts.isNotEmpty) {
-      final occupied = dailyHabits.where(
-        (habit) => !sameHabit(habit, targetHabit),
-      ).toList();
+      final occupied = dailyHabits
+          .where((habit) => !sameHabit(habit, targetHabit))
+          .toList();
 
       final suggestedStart = findAvailableSlot(
         duration: targetDuration,
         occupiedHabits: occupied,
-        startingSearchMinutes:
-            proposedStartMinutes + searchInterval,
+        startingSearchMinutes: proposedStartMinutes + searchInterval,
       );
 
-      if (suggestedStart != null &&
-          suggestedStart != proposedStartMinutes) {
+      if (suggestedStart != null && suggestedStart != proposedStartMinutes) {
         proposals.add(
           ScheduleChangeProposal(
             habit: targetHabit,
@@ -505,28 +440,16 @@ class ScheduleConflictEngine {
     // --------------------------------------------------
 
     final occupiedHabits = <Map<String, dynamic>>[
-      ...dailyHabits.where(
-        (habit) => !sameHabit(habit, targetHabit),
-      ),
+      ...dailyHabits.where((habit) => !sameHabit(habit, targetHabit)),
     ];
 
     // Reserve the new target's proposed time.
-    occupiedHabits.add(
-      copyWithStart(
-        targetHabit,
-        proposedStartMinutes,
-      ),
-    );
+    occupiedHabits.add(copyWithStart(targetHabit, proposedStartMinutes));
 
     // Lowest priority gets first consideration.
     lowerPriorityConflicts.sort((a, b) {
-      return priorityRank(
-        a.habit['priority']?.toString(),
-      ).compareTo(
-        priorityRank(
-          b.habit['priority']?.toString(),
-        ),
-      );
+      return priorityRank(a.habit['priority']?.toString())
+          .compareTo(priorityRank(b.habit['priority']?.toString()));
     });
 
     for (final conflict in lowerPriorityConflicts) {
@@ -537,8 +460,7 @@ class ScheduleConflictEngine {
       final suggestedStart = findAvailableSlot(
         duration: duration,
         occupiedHabits: occupiedHabits,
-        startingSearchMinutes:
-            originalStart + searchInterval,
+        startingSearchMinutes: originalStart + searchInterval,
         excludedHabit: habit,
       );
 
@@ -559,12 +481,7 @@ class ScheduleConflictEngine {
       );
 
       // Reserve the candidate proposal in this analysis.
-      occupiedHabits.add(
-        copyWithStart(
-          habit,
-          suggestedStart,
-        ),
-      );
+      occupiedHabits.add(copyWithStart(habit, suggestedStart));
     }
 
     return ConflictAnalysis(

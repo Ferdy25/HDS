@@ -8,29 +8,19 @@ class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
   @override
-  State<MainNavigationScreen> createState() =>
-      _MainNavigationScreenState();
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
 
-  static const Color primaryColor = Color(0xFF7256CB);
+  static const Color primaryColor = Color(0xFFF68B13);
 
   final List<Widget> _screens = const [
     HomeScreen(),
-    _PlaceholderScreen(
-      title: 'Progress',
-      icon: Icons.bar_chart_rounded,
-    ),
-    _PlaceholderScreen(
-      title: 'History',
-      icon: Icons.history_rounded,
-    ),
-    _PlaceholderScreen(
-      title: 'Profile',
-      icon: Icons.person_outline_rounded,
-    ),
+    _PlaceholderScreen(title: 'Analytics', icon: Icons.bar_chart_rounded),
+    _PlaceholderScreen(title: 'History', icon: Icons.history_rounded),
+    _PlaceholderScreen(title: 'Profile', icon: Icons.person_outline_rounded),
   ];
 
   void _openCreateHabit() {
@@ -50,9 +40,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'You cannot create a new habit for a past date.',
-          ),
+          content: Text('You cannot create a new habit for a past date.'),
         ),
       );
 
@@ -64,9 +52,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     Navigator.push(
       this.context,
       MaterialPageRoute(
-        builder: (_) => CreateHabitScreen(
-          selectedDate: selectedDate,
-        ),
+        builder: (_) => CreateHabitScreen(selectedDate: selectedDate),
       ),
     );
   }
@@ -74,11 +60,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void _openJournalPlaceholder() {
     Navigator.pop(context);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Daily Journal coming soon'),
-      ),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Daily Journal coming soon')));
   }
 
   void _showCreateMenu() {
@@ -86,9 +70,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(26),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (context) {
         return SafeArea(
@@ -100,10 +82,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               children: [
                 const Text(
                   'Create New',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 20),
                 _CreateMenuItem(
@@ -150,7 +129,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               icon,
               size: 21,
               color: selected
-                  ? const Color(0xFF38204F)
+                  ? const Color(0xFFF68B13)
                   : const Color(0xFF9E9E9E),
             ),
             const SizedBox(height: 3),
@@ -159,10 +138,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               style: TextStyle(
                 fontSize: 9,
                 color: selected
-                    ? const Color(0xFF38204F)
+                    ? const Color(0xFFF68B13)
                     : const Color(0xFF999999),
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ],
@@ -174,10 +152,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: _screens,
-      ),
+      body: IndexedStack(index: _selectedIndex, children: _screens),
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
@@ -212,7 +187,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
                       _navItem(
                         icon: Icons.bar_chart_rounded,
-                        label: 'Progress',
+                        label: 'Analytics',
                         index: 1,
                       ),
 
@@ -243,10 +218,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       decoration: BoxDecoration(
                         color: primaryColor,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: Colors.white,
-                          width: 4,
-                        ),
+                        border: Border.all(color: Colors.white, width: 4),
                         boxShadow: [
                           BoxShadow(
                             color: primaryColor.withValues(alpha: 0.22),
@@ -276,10 +248,7 @@ class _PlaceholderScreen extends StatelessWidget {
   final String title;
   final IconData icon;
 
-  const _PlaceholderScreen({
-    required this.title,
-    required this.icon,
-  });
+  const _PlaceholderScreen({required this.title, required this.icon});
 
   @override
   Widget build(BuildContext context) {
@@ -287,18 +256,11 @@ class _PlaceholderScreen extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 60,
-            color: const Color(0xFF7256CB),
-          ),
+          Icon(icon, size: 60, color: const Color(0xFFF68B13)),
           const SizedBox(height: 16),
           Text(
             title,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-            ),
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           const Text(
@@ -340,10 +302,7 @@ class _CreateMenuItem extends StatelessWidget {
                 color: const Color(0xFFF1EDFF),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(
-                icon,
-                color: const Color(0xFF7256CB),
-              ),
+              child: Icon(icon, color: const Color(0xFFF68B13)),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -360,18 +319,12 @@ class _CreateMenuItem extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 13,
-                    ),
+                    style: const TextStyle(color: Colors.grey, fontSize: 13),
                   ),
                 ],
               ),
             ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: Colors.grey,
-            ),
+            const Icon(Icons.chevron_right_rounded, color: Colors.grey),
           ],
         ),
       ),

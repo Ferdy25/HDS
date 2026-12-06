@@ -248,6 +248,9 @@ class HabitStore extends ChangeNotifier {
       currentHabits.add(occurrence);
     }
 
+    for (final h in currentHabits) {
+      if (h['priority'] != 'High') h['priority'] = 'Low';
+    }
     return currentHabits;
   }
 
@@ -262,7 +265,7 @@ class HabitStore extends ChangeNotifier {
     required int startHour,
     required int startMinute,
     required DateTime date,
-    String priority = 'Medium',
+    String priority = 'Low',
     String repeat = 'Once',
     DateTime? startDate,
     DateTime? endDate,
@@ -329,6 +332,7 @@ class HabitStore extends ChangeNotifier {
     required int targetDuration,
     required int targetStartMinutes,
     required String targetPriority,
+    Map<String, dynamic> executionSettings = const {},
     required List<ScheduleChangeProposal> proposals,
     bool allowConflicts = false,
     String repeat = 'Once',
@@ -415,7 +419,8 @@ class HabitStore extends ChangeNotifier {
       'duration': targetDuration,
       'startHour': targetStartMinutes ~/ 60,
       'startMinute': targetStartMinutes % 60,
-      'priority': targetPriority,
+      'priority': targetPriority == 'High' ? 'High' : 'Low',
+      ...executionSettings,
       'completed': false,
       'repeat': repeat,
       'startDate': (repeat == 'Custom' && startDate == null)
@@ -583,7 +588,7 @@ class HabitStore extends ChangeNotifier {
     editedTarget['duration'] = duration;
     editedTarget['startHour'] = targetStartMinutes ~/ 60;
     editedTarget['startMinute'] = targetStartMinutes % 60;
-    editedTarget['priority'] = priority ?? 'Medium';
+    editedTarget['priority'] = priority == 'High' ? 'High' : 'Low';
 
     for (final field in [
       'repeat',
@@ -593,6 +598,10 @@ class HabitStore extends ChangeNotifier {
       'scheduleMode',
       'endHour',
       'endMinute',
+      'reminderEnabled',
+      'focusEnabled',
+      'appLockEnabled',
+      'antiInterventionEnabled',
     ]) {
       if (targetHabit.containsKey(field)) {
         editedTarget[field] = targetHabit[field];
@@ -625,6 +634,13 @@ class HabitStore extends ChangeNotifier {
         'startHour': editedTarget['startHour'],
         'startMinute': editedTarget['startMinute'],
         'priority': editedTarget['priority'],
+        for (final key in [
+          'reminderEnabled',
+          'focusEnabled',
+          'appLockEnabled',
+          'antiInterventionEnabled',
+        ])
+          if (editedTarget.containsKey(key)) key: editedTarget[key],
       };
     }
 
@@ -880,6 +896,178 @@ class HabitStore extends ChangeNotifier {
     return true;
   }
 
+  bool focusEnabledFor(Map<String, dynamic> habit) {
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      for (final master in recurringHabits) {
+        if (master['id']?.toString() == masterId) {
+          return master['focusEnabled'] == true;
+        }
+      }
+
+      return false;
+    }
+
+    return habit['focusEnabled'] == true;
+  }
+
+  bool setHabitFocusEnabled(String occurrenceId, DateTime date, bool enabled) {
+    final day = habitsForDate(date);
+
+    final index = day.indexWhere((h) => h['id']?.toString() == occurrenceId);
+
+    if (index == -1) return false;
+
+    final habit = day[index];
+
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      final masterIndex = recurringHabits.indexWhere(
+        (h) => h['id']?.toString() == masterId,
+      );
+
+      if (masterIndex == -1) return false;
+
+      recurringHabits[masterIndex]['focusEnabled'] = enabled;
+
+      for (final habits in habitsByDate.values) {
+        for (final item in habits) {
+          if (item['masterId']?.toString() == masterId) {
+            item['focusEnabled'] = enabled;
+          }
+        }
+      }
+    } else {
+      habit['focusEnabled'] = enabled;
+    }
+
+    notifyListeners();
+    return true;
+  }
+
+  bool appLockEnabledFor(Map<String, dynamic> habit) {
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      for (final master in recurringHabits) {
+        if (master['id']?.toString() == masterId) {
+          return master['appLockEnabled'] == true;
+        }
+      }
+
+      return false;
+    }
+
+    return habit['appLockEnabled'] == true;
+  }
+
+  bool setHabitAppLockEnabled(
+    String occurrenceId,
+    DateTime date,
+    bool enabled,
+  ) {
+    final day = habitsForDate(date);
+
+    final index = day.indexWhere((h) => h['id']?.toString() == occurrenceId);
+
+    if (index == -1) return false;
+
+    final habit = day[index];
+
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId']?.toString();
+
+      final masterIndex = recurringHabits.indexWhere(
+        (h) => h['id']?.toString() == masterId,
+      );
+
+      if (masterIndex == -1) return false;
+
+      recurringHabits[masterIndex]['appLockEnabled'] = enabled;
+
+      for (final habits in habitsByDate.values) {
+        for (final item in habits) {
+          if (item['masterId']?.toString() == masterId) {
+            item['appLockEnabled'] = enabled;
+          }
+        }
+      }
+    } else {
+      habit['appLockEnabled'] = enabled;
+    }
+
+    notifyListeners();
+    return true;
+  }
+
+  Map<String, dynamic> executionSettingsFor(Map<String, dynamic> habit) {
+    final source = <String, dynamic>{};
+    if (habit['isOccurrence'] == true) {
+      for (final master in recurringHabits) {
+        if (master['id'] == habit['masterId']) {
+          source.addAll(master);
+          break;
+        }
+      }
+    }
+    source.addAll(habit);
+    final high = source['priority'] == 'High';
+    final focus = high || source['focusEnabled'] == true;
+    return {
+      'reminderEnabled': source['reminderEnabled'] != false,
+      'focusEnabled': focus,
+      'appLockEnabled': high || (focus && source['appLockEnabled'] == true),
+      'antiInterventionEnabled': source['antiInterventionEnabled'] == true,
+    };
+  }
+
+  bool setExecutionSettings(
+    String id,
+    DateTime date,
+    Map<String, dynamic> values,
+  ) {
+    final day = habitsForDate(date);
+    final index = day.indexWhere((h) => h['id']?.toString() == id);
+    if (index < 0) return false;
+    final habit = day[index];
+    if (habit['priority'] == 'High') return false;
+    final clean = <String, dynamic>{
+      for (final key in [
+        'reminderEnabled',
+        'focusEnabled',
+        'appLockEnabled',
+        'antiInterventionEnabled',
+      ])
+        if (values.containsKey(key)) key: values[key] == true,
+    };
+    if (habit['isOccurrence'] == true) {
+      final masterId = habit['masterId'];
+      final masterIndex = recurringHabits.indexWhere(
+        (h) => h['id'] == masterId,
+      );
+      if (masterIndex < 0) return false;
+      recurringHabits[masterIndex].addAll(clean);
+      for (final list in habitsByDate.values) {
+        for (final h in list) {
+          if (h['masterId'] == masterId) h.addAll(clean);
+        }
+      }
+      for (final e in _scheduleOverrides.entries) {
+        if (e.key.startsWith('${masterId}__')) {
+          for (final key in clean.keys) {
+            e.value.remove(key);
+          }
+        }
+      }
+    } else {
+      habit.addAll(clean);
+    }
+    notifyListeners();
+    return true;
+  }
+
   void toggleCompleted(Map<String, dynamic> habit) {
     final id = habit['id']?.toString();
 
@@ -908,7 +1096,7 @@ class HabitStore extends ChangeNotifier {
     required int duration,
     required int startHour,
     required int startMinute,
-    String priority = 'Medium',
+    String priority = 'Low',
   }) {
     habit['title'] = title;
     habit['category'] = category;
@@ -1143,12 +1331,13 @@ class HabitStore extends ChangeNotifier {
 
   bool updateRecurringHabit(
     String habitId, {
+    Map<String, dynamic> executionSettings = const {},
     required String title,
     required String category,
     required int duration,
     required int startHour,
     required int startMinute,
-    String priority = 'Medium',
+    String priority = 'Low',
     String? repeat,
     DateTime? startDate,
     DateTime? endDate,
@@ -1174,7 +1363,8 @@ class HabitStore extends ChangeNotifier {
     updated['duration'] = duration;
     updated['startHour'] = startHour;
     updated['startMinute'] = startMinute;
-    updated['priority'] = priority;
+    updated['priority'] = priority == 'High' ? 'High' : 'Low';
+    updated.addAll(executionSettings);
 
     if (repeat != null) updated['repeat'] = repeat;
 
@@ -1502,6 +1692,13 @@ class HabitStore extends ChangeNotifier {
             'startHour': edited['startHour'],
             'startMinute': edited['startMinute'],
             'priority': edited['priority'],
+            for (final key in [
+              'reminderEnabled',
+              'focusEnabled',
+              'appLockEnabled',
+              'antiInterventionEnabled',
+            ])
+              if (edited.containsKey(key)) key: edited[key],
           });
 
           if (!_isValidHabit(day[idx]) || _hasOverlaps(day)) {
@@ -1525,6 +1722,13 @@ class HabitStore extends ChangeNotifier {
             'startHour': edited['startHour'],
             'startMinute': edited['startMinute'],
             'priority': edited['priority'],
+            for (final key in [
+              'reminderEnabled',
+              'focusEnabled',
+              'appLockEnabled',
+              'antiInterventionEnabled',
+            ])
+              if (edited.containsKey(key)) key: edited[key],
           };
 
           _scheduleOverrides[id] = Map<String, dynamic>.from(changes);
