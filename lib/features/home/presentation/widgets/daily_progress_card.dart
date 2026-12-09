@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../habits/data/habit_store.dart';
 import '../../../accountability/domain/accountability.dart';
 import '../../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+import '../../../focus/data/focus_session_providers.dart';
 
 class DailyProgressCard extends ConsumerWidget {
   const DailyProgressCard({super.key, required this.selectedDate});
@@ -13,36 +14,32 @@ class DailyProgressCard extends ConsumerWidget {
     final statuses =
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};
+    final progress =
+        ref.watch(habitFocusProgressProvider).asData?.value ??
+        const <String, Map<String, dynamic>>{};
     return AnimatedBuilder(
       animation: habitStore,
       builder: (context, _) {
         final habits = habitStore.habitsForDate(selectedDate);
         final total = habits.length;
-        final completed = habits
-            .where(
-              (h) =>
-                  statusFromMap(h, statuses) == AccountabilityStatus.completed,
-            )
-            .length;
+        final completed = habits.where((h) {
+          final status = statusFromMap(h, statuses);
+          final credited = progress[h['id']]?['creditedMinutes'] as int? ?? 0;
+          return status == AccountabilityStatus.completed ||
+              (AccountabilityPolicy.isActive(status) && credited > 0);
+        }).length;
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0C332211),
-                blurRadius: 7,
-                offset: Offset(0, 2),
-              ),
-            ],
+            color: const Color(0xFFA7EAB6),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Icon(
                 Icons.track_changes,
-                color: Color(0xFFF68B13),
+                color: Color(0xFFC44F00),
                 size: 27,
               ),
               const SizedBox(width: 10),
@@ -61,7 +58,7 @@ class DailyProgressCard extends ConsumerWidget {
                         Text(
                           '$completed/$total',
                           style: const TextStyle(
-                            color: Color(0xFF22B63A),
+                            color: Color(0xFF187C3A),
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
                           ),
@@ -75,7 +72,7 @@ class DailyProgressCard extends ConsumerWidget {
                       child: LinearProgressIndicator(
                         value: total == 0 ? 0.0 : completed / total,
                         minHeight: 8,
-                        color: const Color(0xFF22B63A),
+                        color: const Color(0xFF187C3A),
                         backgroundColor: const Color(0xFFE5E5E5),
                       ),
                     ),
@@ -84,7 +81,7 @@ class DailyProgressCard extends ConsumerWidget {
                       '$completed of $total habits completed',
                       style: const TextStyle(
                         fontSize: 11,
-                        color: Colors.black54,
+                        color: Color(0xFF515151),
                       ),
                     ),
                   ],

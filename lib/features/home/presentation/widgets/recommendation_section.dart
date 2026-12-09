@@ -54,7 +54,7 @@ class _RecommendationSectionState extends State<RecommendationSection> {
               child: const Text(
                 'See All',
                 style: TextStyle(
-                  color: Color(0xFFF68B13),
+                  color: Color(0xFFC44F00),
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -74,21 +74,14 @@ class _RecommendationSectionState extends State<RecommendationSection> {
               child: Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x0C332211),
-                      blurRadius: 6,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
+                  color: const Color(0xFFD0B9FF),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   children: [
                     CircleAvatar(
-                      backgroundColor: const Color(0xFFFFE7DD),
-                      child: Icon(item.$3, color: const Color(0xFFF26848)),
+                      backgroundColor: const Color(0xFFD0B9FF),
+                      child: Icon(item.$3, color: const Color(0xFF5630A1)),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -126,7 +119,7 @@ class _RecommendationSectionState extends State<RecommendationSection> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: i == index
-                      ? const Color(0xFFF68B13)
+                      ? const Color(0xFFC44F00)
                       : Colors.grey.shade300,
                 ),
               ),

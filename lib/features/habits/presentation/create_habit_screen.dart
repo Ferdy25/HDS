@@ -1,3 +1,4 @@
+import 'widgets/habit_palette.dart';
 import 'widgets/habit_wheel_time_picker.dart';
 
 import 'package:flutter/material.dart';
@@ -18,7 +19,7 @@ class CreateHabitScreen extends StatefulWidget {
 }
 
 class _CreateHabitScreenState extends State<CreateHabitScreen> {
-  static const Color primaryColor = Color(0xFF7256CB);
+  static const Color primaryColor = HabitPalette.accent;
 
   final TextEditingController _titleController = TextEditingController();
 
@@ -130,14 +131,6 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
     return calculated;
   }
 
-  bool get _isStartDateToday {
-    final now = DateTime.now();
-
-    return _startDate.year == now.year &&
-        _startDate.month == now.month &&
-        _startDate.day == now.day;
-  }
-
   bool get _isPastDate {
     final now = DateTime.now();
 
@@ -150,28 +143,22 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
   // If today's selected time has already passed,
   // roll forward to the next applicable date.
   DateTime get _effectiveStartDate {
-    final now = DateTime.now();
-
-    final today = DateTime(now.year, now.month, now.day);
-
-    final selectedDay = DateTime(
-      _startDate.year,
-      _startDate.month,
-      _startDate.day,
-    );
-
-    if (selectedDay != today || _startMinutes >= now.hour * 60 + now.minute) {
-      return selectedDay;
+    if (_repeat == 'Once') {
+      return DateTime(_startDate.year, _startDate.month, _startDate.day);
     }
-
-    var candidate = today.add(const Duration(days: 1));
-
-    if (_repeat == 'Custom' && _selectedWeekdays.isNotEmpty) {
+    final now = DateTime.now();
+    final anchor =
+        _recurrenceStartDate ?? DateTime(now.year, now.month, now.day);
+    var candidate = DateTime(anchor.year, anchor.month, anchor.day);
+    if (_selectedWeekdays.isNotEmpty) {
       while (!_selectedWeekdays.contains(candidate.weekday)) {
-        candidate = candidate.add(const Duration(days: 1));
+        candidate = DateTime(
+          candidate.year,
+          candidate.month,
+          candidate.day + 1,
+        );
       }
     }
-
     return candidate;
   }
 
@@ -185,16 +172,184 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
     return _startMinutes + duration > 1440;
   }
 
-  int _wizardStep = 0;
+  List<Widget> _titleFields() => [
+    const Text(
+      'Habit name',
+      style: TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        color: HabitPalette.ink,
+      ),
+    ),
+    const SizedBox(height: 8),
+    _buildField(
+      child: TextField(
+        controller: _titleController,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          color: HabitPalette.ink,
+        ),
+        decoration: const InputDecoration(
+          hintText: 'e.g. Read 10 pages',
+          border: InputBorder.none,
+        ),
+      ),
+    ),
+    const SizedBox(height: 24),
+    _buildLabel('Category'),
+    _buildCategorySelector(),
+  ];
 
+  List<Widget> _scheduleFields() => [
+    _buildRepeatSection(),
+    const SizedBox(height: 16),
+    if (_repeat == 'Once') _buildStartDateSection(),
+    if (_repeat == 'Custom') ...[
+      _buildWeekdaySelector(),
+      const SizedBox(height: 16),
+      _buildOptionalRecurrenceDate(
+        'Start Date (optional)',
+        _recurrenceStartDate,
+        true,
+      ),
+      const SizedBox(height: 12),
+      _buildOptionalRecurrenceDate('End Date (optional)', _endDate, false),
+      const SizedBox(height: 12),
+      const Text(
+        'No end date means the habit repeats on your selected days.',
+        style: TextStyle(color: HabitPalette.muted, fontSize: 13),
+      ),
+    ],
+  ];
+
+  List<Widget> _timeFields() => [
+    _buildLabel('Schedule Mode'),
+    _buildScheduleModeSelector(),
+
+    const SizedBox(height: 20),
+
+    _buildLabel('Start Time'),
+    _buildTimeSelector(
+      time: _startTime,
+      onTap: _selectStartTime,
+      icon: Icons.access_time_rounded,
+    ),
+
+    const SizedBox(height: 20),
+
+    if (_scheduleMode == 'Duration') ...[
+      _buildLabel('Duration (minutes)'),
+      _buildField(
+        child: TextField(
+          controller: _durationController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            hintText: '60',
+            border: InputBorder.none,
+          ),
+          onChanged: (_) {
+            setState(() {
+              final duration = int.tryParse(_durationController.text);
+
+              if (duration != null &&
+                  duration > 0 &&
+                  _startMinutes + duration <= 1440) {
+                final total = _startMinutes + duration;
+
+                _endTime = TimeOfDay(
+                  hour: (total ~/ 60) % 24,
+                  minute: total % 60,
+                );
+              }
+            });
+          },
+        ),
+      ),
+    ] else ...[
+      _buildLabel('End Time'),
+      _buildTimeSelector(
+        time: _endTime,
+        onTap: _selectEndTime,
+        icon: Icons.flag_rounded,
+      ),
+
+      const SizedBox(height: 12),
+
+      _buildDurationPreview(),
+    ],
+    const SizedBox(height: 16),
+    _buildValidationMessages(),
+  ];
+
+  List<Widget> _priorityFields() => [
+    _buildPrioritySelector(),
+    const SizedBox(height: 20),
+    HabitExecutionSettings(
+      priority: _priority,
+      values: _executionSettings,
+      enabled: !_isSaving,
+      onChanged: (v) => setState(() => _executionSettings = v),
+    ),
+  ];
+
+  Future<void> _showSavedHabit(String action, String date) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        icon: const Icon(
+          Icons.check_circle_outline,
+          color: HabitPalette.green,
+          size: 38,
+        ),
+        title: Text(action, textAlign: TextAlign.center),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _titleController.text.trim(),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: HabitPalette.ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              date,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14, color: HabitPalette.muted),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: HabitPalette.accent,
+              elevation: 0,
+            ),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  int _wizardStep = 0;
   static const _wizardTitles = [
-    'Habit title',
+    'Habit & category',
     'Schedule',
     'Time & duration',
-    'Category',
-    'Priority',
-    'Habit settings',
-    'Review & save',
+    'Priority & settings',
+    'Review',
   ];
 
   void _nextWizardStep() {
@@ -208,10 +363,8 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
         _showMessage('Select at least one day.');
         return;
       }
-      if (_recurrenceStartDate != null &&
-          _endDate != null &&
-          _endDate!.isBefore(_recurrenceStartDate!)) {
-        _showMessage('End date must not be before start date.');
+      if (_endDate != null && _effectiveStartDate.isAfter(_endDate!)) {
+        _showMessage('No selected weekday falls inside this date range.');
         return;
       }
     }
@@ -221,9 +374,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
-    if (_wizardStep < _wizardTitles.length - 1) {
-      setState(() => _wizardStep++);
-    }
+    if (_wizardStep < 4) setState(() => _wizardStep++);
   }
 
   void _previousWizardStep() {
@@ -232,286 +383,200 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
     setState(() => _wizardStep--);
   }
 
-  List<Widget> _wizardFields() {
-    switch (_wizardStep) {
-      case 0:
-        return [
-          _buildLabel('Habit title'),
-          _buildField(
-            child: TextField(
-              controller: _titleController,
-              textInputAction: TextInputAction.next,
-              onSubmitted: (_) => _nextWizardStep(),
-              decoration: const InputDecoration(
-                hintText: 'e.g. Read 10 pages',
-                border: InputBorder.none,
-              ),
-            ),
+  String _summaryDate() => _repeat == 'Once'
+      ? _formatDate(_effectiveStartDate)
+      : '${_formatDate(_effectiveStartDate)}${_endDate == null ? '' : ' – ${_formatDate(_endDate!)}'}';
+  List<Widget> _reviewFields() {
+    final values = normalizeHabitSettings(_executionSettings, _priority);
+    return [
+      Text(
+        _titleController.text.trim(),
+        style: const TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          color: HabitPalette.ink,
+        ),
+      ),
+      const SizedBox(height: 14),
+      for (final entry in <(String, String)>[
+        ('Category', _category),
+        ('Repeat', _repeat),
+        ('Date', _summaryDate()),
+        if (_repeat == 'Custom')
+          (
+            'Days',
+            (List<int>.from(
+              _selectedWeekdays,
+            )..sort()).map((d) => _weekdayLabels[d - 1]).join(', '),
           ),
-        ];
-      case 1:
-        return [
-          _buildRepeatSection(),
-          const SizedBox(height: 20),
-          if (_repeat == 'Once') _buildStartDateSection(),
-          if (_repeat == 'Custom') ...[
-            _buildWeekdaySelector(),
-            const SizedBox(height: 16),
-            _buildOptionalRecurrenceDate(
-              'Start Date (optional)',
-              _recurrenceStartDate,
-              true,
-            ),
-            const SizedBox(height: 12),
-            _buildOptionalRecurrenceDate(
-              'End Date (optional)',
-              _endDate,
-              false,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'No end date means the habit continues on selected weekdays.',
-            ),
-          ],
-        ];
-      case 2:
-        return [
-          _buildLabel('Schedule Mode'),
-          _buildScheduleModeSelector(),
-
-          const SizedBox(height: 20),
-
-          _buildLabel('Start Time'),
-          _buildTimeSelector(
-            time: _startTime,
-            onTap: _selectStartTime,
-            icon: Icons.access_time_rounded,
-          ),
-
-          const SizedBox(height: 20),
-
-          if (_scheduleMode == 'Duration') ...[
-            _buildLabel('Duration (minutes)'),
-            _buildField(
-              child: TextField(
-                controller: _durationController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  hintText: '60',
-                  border: InputBorder.none,
+        ('Start time', _startTime.format(context)),
+        ('Duration', '${_duration ?? 0} min'),
+        if (_scheduleMode == 'End Time') ('End time', _endTime.format(context)),
+        ('Priority', _priority),
+        ('Reminder', values['reminderEnabled'] == true ? 'On' : 'Off'),
+        ('Focus session', values['focusEnabled'] == true ? 'On' : 'Off'),
+        ('App lock', values['appLockEnabled'] == true ? 'On' : 'Off'),
+        (
+          'Anti-intervention',
+          values['focusEnabled'] == true ? 'Automatic' : 'Off',
+        ),
+      ])
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  entry.$1,
+                  style: const TextStyle(
+                    color: HabitPalette.muted,
+                    fontSize: 13,
+                  ),
                 ),
-                onChanged: (_) {
-                  setState(() {
-                    final duration = int.tryParse(_durationController.text);
-
-                    if (duration != null &&
-                        duration > 0 &&
-                        _startMinutes + duration <= 1440) {
-                      final total = _startMinutes + duration;
-
-                      _endTime = TimeOfDay(
-                        hour: (total ~/ 60) % 24,
-                        minute: total % 60,
-                      );
-                    }
-                  });
-                },
               ),
-            ),
-          ] else ...[
-            _buildLabel('End Time'),
-            _buildTimeSelector(
-              time: _endTime,
-              onTap: _selectEndTime,
-              icon: Icons.flag_rounded,
-            ),
-
-            const SizedBox(height: 12),
-
-            _buildDurationPreview(),
-          ],
-          const SizedBox(height: 20),
-          _buildValidationMessages(),
-        ];
-      case 3:
-        return [_buildLabel('Category'), _buildCategorySelector()];
-      case 4:
-        return [_buildPrioritySelector()];
-      case 5:
-        return [
-          HabitExecutionSettings(
-            priority: _priority,
-            values: _executionSettings,
-            enabled: !_isSaving,
-            onChanged: (v) => setState(() => _executionSettings = v),
+              Expanded(
+                child: Text(
+                  entry.$2,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ];
-      default:
-        return [
-          _buildLabel('Habit'),
-          Text(
-            _titleController.text,
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 20),
-          _reviewRow(
-            'Schedule',
-            _repeat == 'Once' ? _formatDate(_startDate) : 'Custom',
-          ),
-          if (_repeat == 'Custom') ...[
-            _reviewRow(
-              'Days',
-              (List<int>.from(
-                _selectedWeekdays,
-              )..sort()).map((d) => _weekdayLabels[d - 1]).join(', '),
-            ),
-            _reviewRow(
-              'Start date',
-              _recurrenceStartDate == null
-                  ? 'Immediately'
-                  : _formatDate(_recurrenceStartDate!),
-            ),
-            _reviewRow(
-              'End date',
-              _endDate == null ? 'No end date' : _formatDate(_endDate!),
-            ),
-          ],
-          _reviewRow('Start time', _startTime.format(context)),
-          _reviewRow('Duration', '${_duration ?? 0} minutes'),
-          if (_scheduleMode == 'End Time')
-            _reviewRow('End time', _endTime.format(context)),
-          _reviewRow('Category', _category),
-          _reviewRow('Priority', _priority),
-          _reviewRow(
-            'Reminder',
-            _executionSettings['reminderEnabled'] != false ? 'On' : 'Off',
-          ),
-          _reviewRow(
-            'Focus session',
-            _priority == 'High' || _executionSettings['focusEnabled'] == true
-                ? 'On'
-                : 'Off',
-          ),
-          _reviewRow(
-            'App lock',
-            _priority == 'High' || _executionSettings['appLockEnabled'] == true
-                ? 'On'
-                : 'Off',
-          ),
-          _reviewRow(
-            'Anti-intervention',
-            _executionSettings['antiInterventionEnabled'] == true
-                ? 'On'
-                : 'Off',
-          ),
-          const SizedBox(height: 16),
-          _buildValidationMessages(),
-        ];
-    }
+        ),
+      const SizedBox(height: 12),
+      _buildValidationMessages(),
+    ];
   }
 
-  Widget _reviewRow(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(label, style: const TextStyle(color: Colors.grey)),
-        ),
-        Expanded(child: Text(value, textAlign: TextAlign.end)),
-      ],
-    ),
-  );
+  List<Widget> _wizardFields() => switch (_wizardStep) {
+    0 => _titleFields(),
+    1 => _scheduleFields(),
+    2 => _timeFields(),
+    3 => _priorityFields(),
+    _ => _reviewFields(),
+  };
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFFFF8F4),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFFFF8F4),
-        foregroundColor: Colors.black,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          tooltip: 'Back',
-          onPressed: _isSaving
-              ? null
-              : () {
-                  if (_wizardStep == 0) {
-                    Navigator.maybePop(context);
-                  } else {
-                    _previousWizardStep();
-                  }
-                },
-        ),
-        title: const Text('Create Habit'),
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: HabitPalette.surface,
+    appBar: AppBar(
+      backgroundColor: HabitPalette.surface,
+      surfaceTintColor: HabitPalette.surface,
+      elevation: 0,
+      foregroundColor: HabitPalette.ink,
+      title: const Text('Create Habit'),
+      leading: IconButton(
+        tooltip: 'Back',
+        icon: const Icon(Icons.arrow_back),
+        onPressed: _isSaving
+            ? null
+            : () {
+                if (_wizardStep > 0) {
+                  _previousWizardStep();
+                } else {
+                  Navigator.maybePop(context);
+                }
+              },
       ),
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Step ${_wizardStep + 1} of ${_wizardTitles.length}'),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: (_wizardStep + 1) / _wizardTitles.length,
-                    color: primaryColor,
-                    backgroundColor: const Color(0xFFFFE8CF),
-                    borderRadius: BorderRadius.circular(8),
+    ),
+    body: SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+            child: Column(
+              children: [
+                Text(
+                  'Step ${_wizardStep + 1} of ${_wizardTitles.length}',
+                  style: const TextStyle(
+                    color: HabitPalette.muted,
+                    fontSize: 13,
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    _wizardTitles[_wizardStep],
-                    style: Theme.of(context).textTheme.headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: (_wizardStep + 1) / _wizardTitles.length,
+                  minHeight: 5,
+                  color: HabitPalette.accent,
+                  backgroundColor: HabitPalette.line,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  _wizardTitles[_wizardStep],
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    color: HabitPalette.ink,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Expanded(
-              child: SingleChildScrollView(
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
                 key: ValueKey(_wizardStep),
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: _wizardFields(),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: (constraints.maxHeight - 32)
+                        .clamp(0.0, double.infinity)
+                        .toDouble(),
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: _wizardFields(),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Row(
-                children: [
-                  if (_wizardStep > 0) ...[
-                    OutlinedButton(
-                      onPressed: _isSaving ? null : _previousWizardStep,
-                      child: const Text('Back'),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: _wizardStep == _wizardTitles.length - 1
-                        ? _buildSaveButton()
-                        : FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: primaryColor,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                            ),
-                            onPressed: _isSaving ? null : _nextWizardStep,
-                            child: const Text('Next'),
-                          ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Row(
+              children: [
+                if (_wizardStep > 0) ...[
+                  OutlinedButton(
+                    onPressed: _isSaving ? null : _previousWizardStep,
+                    child: const Text('Back'),
                   ),
+                  const SizedBox(width: 12),
                 ],
-              ),
+                Expanded(
+                  child: _wizardStep == 4
+                      ? _buildSaveButton()
+                      : FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: HabitPalette.accent,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                          ),
+                          onPressed: _isSaving ? null : _nextWizardStep,
+                          child: const Text('Next'),
+                        ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
-    );
-  }
+    ),
+  );
   // =========================================================
   // START DATE
   // =========================================================
@@ -527,7 +592,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFF0ECFF),
+              color: const Color(0xFFFFDBA6),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Row(
@@ -592,7 +657,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFFF0ECFF),
+              color: const Color(0xFFFFDBA6),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
@@ -613,10 +678,11 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
                     icon: const Icon(Icons.clear),
                     tooltip: 'Clear date',
                     onPressed: () => setState(() {
-                      if (isStart)
+                      if (isStart) {
                         _recurrenceStartDate = null;
-                      else
+                      } else {
                         _endDate = null;
+                      }
                     }),
                   ),
                 const Icon(Icons.chevron_right_rounded, color: Colors.grey),
@@ -638,10 +704,11 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
     );
     if (picked == null || !mounted) return;
     setState(() {
-      if (isStart)
+      if (isStart) {
         _recurrenceStartDate = DateTime(picked.year, picked.month, picked.day);
-      else
+      } else {
         _endDate = DateTime(picked.year, picked.month, picked.day);
+      }
     });
   }
 
@@ -737,27 +804,40 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
   // CATEGORY
   // =========================================================
 
-  Widget _buildCategorySelector() {
-    return _buildField(
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _category,
-          isExpanded: true,
-          items: _categories.map((category) {
-            return DropdownMenuItem(value: category, child: Text(category));
-          }).toList(),
-          onChanged: (value) {
-            if (value != null) {
-              setState(() {
-                _category = value;
-              });
-            }
-          },
+  Widget _buildCategorySelector() => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final category in <String>{..._categories, _category})
+        ChoiceChip(
+          label: Text(
+            category,
+            style: TextStyle(
+              color: HabitPalette.foreground(category),
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
+          selected: _category == category,
+          backgroundColor: HabitPalette.fill(category),
+          selectedColor: HabitPalette.fill(category),
+          disabledColor: HabitPalette.fill(category),
+          checkmarkColor: HabitPalette.foreground(category),
+          showCheckmark: true,
+          elevation: 0,
+          pressElevation: 0,
+          side: BorderSide(
+            color: _category == category
+                ? HabitPalette.foreground(category)
+                : HabitPalette.line,
+            width: _category == category ? 2 : 1,
+          ),
+          onSelected: _isSaving
+              ? null
+              : (_) => setState(() => _category = category),
         ),
-      ),
-    );
-  }
-
+    ],
+  );
   // =========================================================
   // PRIORITY
   // =========================================================
@@ -786,7 +866,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     decoration: BoxDecoration(
                       color: isSelected
-                          ? color.withValues(alpha: 0.10)
+                          ? const Color(0xFFFFDBA6)
                           : Colors.white,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
@@ -828,11 +908,11 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
   Color _priorityColor(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFFC62828);
+        return const Color(0xFF9F2029);
       case 'Medium':
         return const Color(0xFFD97706);
       case 'Low':
-        return const Color(0xFF64748B);
+        return const Color(0xFF166837);
       default:
         return Colors.grey;
     }
@@ -891,7 +971,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 16),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFFF0ECFF) : Colors.white,
+            color: selected ? const Color(0xFFFFDBA6) : Colors.white,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: selected ? primaryColor : Colors.grey.shade200,
@@ -917,7 +997,7 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0ECFF),
+        color: const Color(0xFFFFDBA6),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -1111,6 +1191,12 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
   }
 
   bool _validate() {
+    if (_repeat == 'Custom' &&
+        _endDate != null &&
+        _effectiveStartDate.isAfter(_endDate!)) {
+      _showMessage('No selected weekday falls inside this date range.');
+      return false;
+    }
     final title = _titleController.text.trim();
 
     if (title.isEmpty) {
@@ -1279,7 +1365,8 @@ class _CreateHabitScreenState extends State<CreateHabitScreen> {
       }
 
       if (mounted) {
-        Navigator.pop(context);
+        await _showSavedHabit('Habit created', _formatDate(effectiveDate));
+        if (mounted) Navigator.pop(context);
       }
     } catch (e) {
       if (!mounted) return;

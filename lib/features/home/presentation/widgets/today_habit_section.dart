@@ -1,3 +1,6 @@
+import '../../../habits/presentation/widgets/habit_palette.dart';
+import '../../../focus/data/focus_session_providers.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../accountability/domain/accountability.dart';
@@ -36,13 +39,7 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     if (mounted) setState(() {});
   }
 
-  Color getCategoryColor(String category) => switch (category) {
-    'Health' => const Color(0xFFF26848),
-    'Work' || 'Productivity' => const Color(0xFF1598D7),
-    'Personal Growth' => const Color(0xFF159B67),
-    'Learning' => const Color(0xFF1598D7),
-    _ => const Color(0xFF9D59DC),
-  };
+  Color getCategoryColor(String category) => HabitPalette.foreground(category);
   IconData getCategoryIcon(String category) => switch (category) {
     'Health' => Icons.directions_run,
     'Work' || 'Productivity' => Icons.computer,
@@ -50,7 +47,6 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     'Learning' => Icons.school_outlined,
     _ => Icons.sports_esports_outlined,
   };
-
   TimeOfDay calculateEndTime(TimeOfDay startTime, int duration) {
     final totalMinutes = startTime.hour * 60 + startTime.minute + duration;
 
@@ -165,6 +161,15 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     } else {
       habitStore.archiveHabit(habit, widget.selectedDate);
     }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: HabitPalette.green,
+          content: Text('${habit['title'] ?? 'Habit'} archived.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> deleteHabit(Map<String, dynamic> habit) async {
@@ -191,6 +196,32 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
       habitStore.deleteRecurringHabit(masterId);
     } else {
       habitStore.deleteHabit(habit, date: widget.selectedDate);
+    }
+    if (mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          elevation: 0,
+          icon: const Icon(
+            Icons.check_circle_outline,
+            color: HabitPalette.green,
+            size: 36,
+          ),
+          title: const Text('Habit deleted', textAlign: TextAlign.center),
+          content: Text(
+            habit['title']?.toString() ?? 'Habit',
+            textAlign: TextAlign.center,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
     }
   }
 
@@ -238,70 +269,90 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};
     final status = statusFromMap(habit, statuses);
-    final completed = status == AccountabilityStatus.completed;
-    final category = habit['category']?.toString() ?? 'Other';
-    final color = getCategoryColor(category);
+    final id = habit['id']?.toString();
+    final snapshot =
+        ref.watch(habitFocusProgressProvider).asData?.value[id] ??
+        const <String, dynamic>{};
+    final planned = habit['duration'] as int? ?? 0;
+    final actual = snapshot['actualDurationMinutes'] as int? ?? 0;
+    final done =
+        status == AccountabilityStatus.completed ||
+        (AccountabilityPolicy.isActive(status) && actual > 0);
+    final completed =
+        done &&
+        (snapshot['completionType'] != 'small_step' || actual >= planned);
+    final running = ref.watch(activeFocusSessionProvider).asData?.value;
+    final live = running != null && running.id == id;
+    final now = live
+        ? (ref.watch(focusProgressClockProvider).asData?.value ??
+              DateTime.now())
+        : DateTime.now();
+    final measured = live
+        ? actual + running.progressAt(now) * running.durationMinutes
+        : actual.toDouble();
+    final fraction = completed
+        ? 1.0
+        : planned > 0
+        ? (measured / planned).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final failed = status == AccountabilityStatus.failed,
+        missed = status == AccountabilityStatus.missed;
+    final category = habit['category']?.toString() ?? 'Other',
+        color = getCategoryColor(habit['category']?.toString() ?? 'Other');
+    final fill = failed
+        ? HabitPalette.failed
+        : missed
+        ? Colors.white
+        : HabitPalette.fill(category);
+    final showSplit = !failed && !missed && fraction > 0;
     final high = habit['priority'] == 'High';
-    final priorityColor = high
-        ? const Color(0xFFE94C4C)
-        : const Color(0xFF159B4A);
     final start = TimeOfDay(
       hour: habit['startHour'] as int,
       minute: habit['startMinute'] as int,
     );
     final duration = habit['duration'] as int;
     final end = calculateEndTime(start, duration);
-    final durationText = duration < 60
-        ? '$duration min'
-        : duration % 60 == 0
-        ? '${duration ~/ 60} h'
-        : '${duration ~/ 60} h ${duration % 60} min';
-    final textColor = completed
-        ? const Color(0xFF777777)
-        : const Color(0xFF17152B);
+    final textColor = failed ? HabitPalette.failedInk : HabitPalette.ink;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 17,
-            height: 62,
+            height: 72,
             child: Stack(
               alignment: Alignment.topCenter,
               children: [
                 if (!isLast)
                   Positioned(
-                    top: 9,
+                    top: 15,
                     bottom: 0,
                     child: Container(
                       width: 2,
-                      color: color.withValues(alpha: 0.55),
+                      color: failed ? HabitPalette.failedInk : color,
                     ),
                   ),
                 Positioned(
-                  top: 11,
+                  top: 10,
                   child: Container(
                     width: 11,
                     height: 11,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: completed ? Colors.grey : Colors.white,
+                      color: completed ? HabitPalette.muted : Colors.white,
                       border: Border.all(
-                        color: completed ? Colors.grey : color,
+                        color: failed ? HabitPalette.failedInk : color,
                         width: 2,
                       ),
                     ),
-                    child: completed
-                        ? const Icon(Icons.check, size: 7, color: Colors.white)
-                        : null,
                   ),
                 ),
               ],
             ),
           ),
           SizedBox(
-            width: 50,
+            width: 49,
             child: Padding(
               padding: const EdgeInsets.only(top: 9),
               child: Column(
@@ -310,13 +361,17 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                   Text(
                     formatTime(start),
                     style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      color: HabitPalette.ink,
                     ),
                   ),
                   Text(
                     '– ${formatTime(end)}',
-                    style: const TextStyle(fontSize: 10, color: Colors.black54),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: HabitPalette.muted,
+                    ),
                   ),
                 ],
               ),
@@ -328,10 +383,10 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
               closeOnScroll: true,
               startActionPane: ActionPane(
                 motion: const DrawerMotion(),
-                extentRatio: 0.25,
+                extentRatio: .25,
                 children: [
                   buildActionButton(
-                    backgroundColor: Colors.blue,
+                    backgroundColor: const Color(0xFF175A91),
                     icon: Icons.edit,
                     label: 'Edit',
                     onPressed: () => handleEditHabit(habit),
@@ -340,128 +395,189 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
               ),
               endActionPane: ActionPane(
                 motion: const DrawerMotion(),
-                extentRatio: 0.50,
+                extentRatio: .50,
                 children: [
                   buildActionButton(
-                    backgroundColor: Colors.orange,
+                    backgroundColor: HabitPalette.accent,
                     icon: Icons.archive_outlined,
                     label: 'Archive',
                     onPressed: () => archiveHabit(habit),
                   ),
                   buildActionButton(
-                    backgroundColor: Colors.red,
+                    backgroundColor: HabitPalette.failedInk,
                     icon: Icons.delete_outline,
                     label: 'Delete',
                     onPressed: () => deleteHabit(habit),
                   ),
                 ],
               ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(13),
-                onTap: () => showHabitActionMenu(
-                  context,
-                  ref,
-                  habit,
-                  widget.selectedDate,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(13),
-                    color: completed
-                        ? const Color(0xFFE5E5E5)
-                        : color.withValues(alpha: 0.12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        getCategoryIcon(category),
-                        color: completed ? Colors.grey : color,
-                        size: 27,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              habit['title']?.toString() ?? 'Habit',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: textColor,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                decoration: completed
-                                    ? TextDecoration.lineThrough
-                                    : null,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Row(
+                        children: [
+                          if (!showSplit || fraction < 1)
+                            Expanded(
+                              flex: showSplit
+                                  ? ((1 - fraction) * 1000)
+                                        .round()
+                                        .clamp(1, 1000)
+                                        .toInt()
+                                  : 1000,
+                              child: ColoredBox(color: fill),
+                            ),
+                          if (showSplit)
+                            Expanded(
+                              flex: (fraction * 1000)
+                                  .round()
+                                  .clamp(1, 1000)
+                                  .toInt(),
+                              child: const ColoredBox(
+                                color: HabitPalette.completed,
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Wrap(
-                              spacing: 5,
-                              runSpacing: 3,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  '$category · $durationText',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: textColor,
-                                    decoration: completed
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: priorityColor.withValues(
-                                      alpha: 0.10,
-                                    ),
-                                    borderRadius: BorderRadius.circular(7),
-                                  ),
-                                  child: Text(
-                                    high ? '↑ High' : '↓ Low',
-                                    style: TextStyle(
-                                      color: priorityColor,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                if (status != AccountabilityStatus.scheduled &&
-                                    status != AccountabilityStatus.completed)
-                                  Text(
-                                    accountabilityLabel(status),
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: textColor,
-                                    ),
-                                  ),
-                              ],
+                        ],
+                      ),
+                    ),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () => showHabitActionMenu(
+                          context,
+                          ref,
+                          habit,
+                          widget.selectedDate,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: missed
+                                  ? HabitPalette.line
+                                  : failed
+                                  ? HabitPalette.failedInk
+                                  : color,
+                              width: 1,
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                getCategoryIcon(category),
+                                color: failed
+                                    ? HabitPalette.failedInk
+                                    : completed
+                                    ? HabitPalette.muted
+                                    : color,
+                                size: 25,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      habit['title']?.toString() ?? 'Habit',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: textColor,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        decoration: completed
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        Text(
+                                          '$category · $duration min',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: textColor,
+                                          ),
+                                        ),
+                                        Text(
+                                          high ? 'High' : 'Low',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: failed
+                                                ? HabitPalette.failedInk
+                                                : high
+                                                ? const Color(0xFF9F2029)
+                                                : const Color(0xFF166837),
+                                          ),
+                                        ),
+                                        if (failed ||
+                                            missed ||
+                                            status ==
+                                                AccountabilityStatus.skipped)
+                                          Text(
+                                            accountabilityLabel(status),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: textColor,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    if (!completed && fraction > 0) ...[
+                                      const SizedBox(height: 7),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(3),
+                                        child: LinearProgressIndicator(
+                                          value: fraction,
+                                          minHeight: 9,
+                                          color: failed
+                                              ? HabitPalette.failedInk
+                                              : color,
+                                          backgroundColor: const Color(
+                                            0xFFFFFFFF,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '${(fraction * 100).round()}% · ${measured.floor().clamp(0, planned)}/$planned min',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: textColor,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                failed
+                                    ? Icons.cancel_outlined
+                                    : done
+                                    ? Icons.check_box_rounded
+                                    : Icons.check_box_outline_blank_rounded,
+                                color: failed
+                                    ? HabitPalette.failedInk
+                                    : done
+                                    ? HabitPalette.green
+                                    : HabitPalette.muted,
+                                size: 24,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 5),
-                      Icon(
-                        completed
-                            ? Icons.check_box_rounded
-                            : Icons.check_box_outline_blank_rounded,
-                        color: completed
-                            ? const Color(0xFF22B63A)
-                            : Colors.grey,
-                        size: 24,
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

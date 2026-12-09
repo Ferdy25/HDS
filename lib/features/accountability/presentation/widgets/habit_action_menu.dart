@@ -4,9 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/accountability.dart';
 import '../viewmodels/accountability_viewmodel.dart';
 import '../../../focus/data/focus_lock_platform.dart';
-import '../../../focus/presentation/focus_lock_settings.dart';
-import '../../../habits/presentation/widgets/habit_execution_settings.dart';
-import '../../../reminder/data/habit_reminder_service.dart';
+import '../../../focus/data/focus_session_providers.dart';
 
 Future<void> showHabitActionMenu(
   BuildContext context,
@@ -15,24 +13,54 @@ Future<void> showHabitActionMenu(
   DateTime date,
 ) async {
   final vm = ref.read(accountabilityViewModelProvider);
-  final reminder = ref.read(habitReminderServiceProvider);
   final target = AccountabilityTarget.fromHabit(habit, date);
   var status = await vm.repository.readStatus(target);
   if (!context.mounted) return;
   final now = DateTime.now();
   if (AccountabilityPolicy.isPending(status) &&
-      AccountabilityPolicy.isDue(target, now))
+      AccountabilityPolicy.isDue(target, now)) {
     status = AccountabilityStatus.missed;
+  }
   final pending = AccountabilityPolicy.isPending(status);
   final canRecover =
       status == AccountabilityStatus.missed &&
       AccountabilityPolicy.canRecover(target, now);
   final high = target.highPriority;
-  var settings = vm.persistence.store.executionSettingsFor(habit);
+  final settings = vm.persistence.store.executionSettingsFor(habit);
+  final focus = high || settings['focusEnabled'] == true;
+  final raw = await ref
+      .read(focusSessionViewModelProvider)
+      .readProgress(target.occurrenceId);
+  if (!context.mounted) return;
+  final actual = raw['actualDurationMinutes'] as int? ?? 0;
+  final original = habit['duration'] as int? ?? 0;
+  final remaining = original - actual;
+  final partial =
+      !high &&
+      status == AccountabilityStatus.completed &&
+      raw['completionType'] == 'small_step' &&
+      remaining > 0 &&
+      actual > 0 &&
+      AccountabilityPolicy.sameDay(target.date, now);
+  if (!focus) {
+    if (pending || canRecover) {
+      final message = await vm.perform(
+        target,
+        AccountabilityAction.completeDirect,
+      );
+      if (context.mounted && message != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+    return;
+  }
+  if (status == AccountabilityStatus.completed && !partial) return;
   var busy = false;
   String? error;
   await showModalBottomSheet<void>(
     context: context,
+    backgroundColor: const Color(0xFFFFFFFF),
     isScrollControlled: true,
     isDismissible: false,
     enableDrag: false,
@@ -46,14 +74,16 @@ Future<void> showHabitActionMenu(
                 AccountabilityAction.reschedule,
                 AccountabilityAction.skip,
                 AccountabilityAction.completeDirect,
-              ].contains(action))
+              ].contains(action)) {
             return;
+          }
           setState(() {
             busy = true;
             error = null;
           });
           try {
-            if (settings['appLockEnabled'] == true &&
+            if (FocusLockPlatform.supported &&
+                (high || settings['appLockEnabled'] == true) &&
                 (action == AccountabilityAction.start ||
                     action == AccountabilityAction.recover)) {
               final problem = await FocusLockPlatform().readinessProblem();
@@ -107,172 +137,195 @@ Future<void> showHabitActionMenu(
             }
             setState(() => error = result);
           } catch (e) {
-            if (context.mounted)
+            if (context.mounted) {
               setState(
                 () => error = 'Unable to update habit. Check its schedule or permissions.',
               );
+            }
           } finally {
             if (context.mounted) setState(() => busy = false);
           }
         }
 
-        Future<void> saveSettings(Map<String, dynamic> value) async {
+        Future<void> smallStep(
+          int minutes, {
+          bool fullRemaining = false,
+        }) async {
           if (busy || high) return;
           setState(() {
             busy = true;
             error = null;
           });
           try {
-            if (!vm.persistence.store.setExecutionSettings(
-              target.occurrenceId,
-              target.date,
-              value,
-            ))
-              throw StateError('Habit unavailable');
-            await vm.persistence.flush();
-            if (context.mounted) setState(() => settings = value);
-            await reminder.sync();
+            final focusVm = ref.read(focusSessionViewModelProvider);
+            final result = fullRemaining
+                ? await focusVm.continueRemaining(target)
+                : await focusVm.startSmallStep(target, minutes);
+            if (!context.mounted) return;
+            if (result == null) {
+              Navigator.pop(sheetContext);
+              return;
+            }
+            setState(() => error = result);
           } catch (e) {
-            if (context.mounted)
-              setState(() => error = 'Unable to synchronize settings.');
+            if (context.mounted) {
+              setState(() => error = 'Unable to start Small Step.');
+            }
           } finally {
             if (context.mounted) setState(() => busy = false);
           }
         }
 
+        Widget action(
+          IconData icon,
+          String label,
+          VoidCallback? onPressed, {
+          bool main = false,
+        }) => Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Tooltip(
+                message: label,
+                child: Material(
+                  color: main
+                      ? const Color(0xFFC44F00)
+                      : const Color(0xFFFFE8D2),
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    icon: Icon(icon),
+                    color: main ? Colors.white : const Color(0xFF814400),
+                    iconSize: main ? 38 : 24,
+                    padding: EdgeInsets.all(main ? 21 : 13),
+                    onPressed: onPressed,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(label, style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        );
         return PopScope(
           canPop: !busy,
           child: SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.80,
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      habit['title']?.toString() ?? 'Habit',
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      '${habit['duration']} min · ${high ? 'High' : 'Low'} · ${accountabilityLabel(status)}',
-                    ),
-                    const SizedBox(height: 16),
-                    if (high && (pending || canRecover)) ...[
-                      const Text(
-                        'High priority: Focus Session and App Lock are required. No break, skip or reschedule.',
-                      ),
-                      if (FocusLockPlatform.supported)
-                        OutlinedButton.icon(
-                          onPressed: busy
-                              ? null
-                              : () => showFocusLockSettings(context),
-                          icon: const Icon(Icons.apps),
-                          label: const Text('Choose apps & permissions'),
-                        ),
-                    ],
-                    if (!high && (pending || canRecover))
-                      HabitExecutionSettings(
-                        priority: 'Low',
-                        values: settings,
-                        enabled: !busy,
-                        onChanged: saveSettings,
-                      ),
-                    if (pending || canRecover) ...[
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed:
-                            busy ||
-                                (!canRecover &&
-                                    !AccountabilityPolicy.sameDay(
-                                      target.date,
-                                      DateTime.now(),
-                                    ))
-                            ? null
-                            : () => execute(
-                                settings['focusEnabled'] == true
-                                    ? (canRecover
-                                          ? AccountabilityAction.recover
-                                          : AccountabilityAction.start)
-                                    : AccountabilityAction.completeDirect,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              habit['title']?.toString() ?? 'Habit',
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
                               ),
-                        icon: Icon(
-                          settings['focusEnabled'] == true
-                              ? Icons.play_arrow
-                              : Icons.check_circle_outline,
-                        ),
-                        label: Text(
-                          settings['focusEnabled'] == true
-                              ? (canRecover ? 'Start Recovery' : 'Start Habit')
-                              : 'Complete Habit',
+                            ),
+                            Text(
+                              partial
+                                  ? '$actual / $original min · Done (Small Step)'
+                                  : '$original min · ${high ? "High" : "Low"} · ${accountabilityLabel(status)}',
+                            ),
+                          ],
                         ),
                       ),
-                      if (pending && !high) ...[
-                        OutlinedButton.icon(
-                          onPressed: busy
-                              ? null
-                              : () => execute(AccountabilityAction.reschedule),
-                          icon: const Icon(Icons.edit_calendar),
-                          label: const Text('Reschedule'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: busy
-                              ? null
-                              : () => execute(AccountabilityAction.skip),
-                          icon: const Icon(Icons.skip_next),
-                          label: const Text('Skip Habit'),
-                        ),
-                      ],
-                    ],
-                    if (AccountabilityPolicy.isActive(status))
-                      const Text(
-                        'Focus is running. The timer completes this habit automatically.',
-                      ),
-                    if (status == AccountabilityStatus.completed)
-                      const Text('Habit completed.'),
-                    if (status == AccountabilityStatus.skipped)
-                      const Text('This occurrence was skipped.'),
-                    if (status == AccountabilityStatus.failed)
-                      const Text('This habit failed.'),
-                    if (status == AccountabilityStatus.missed && !canRecover)
-                      const Text('The recovery period has ended.'),
-                    if (!high && (pending || canRecover))
-                      TextButton.icon(
+                      IconButton(
+                        tooltip: 'Close',
                         onPressed: busy
                             ? null
-                            : () async {
-                                try {
-                                  final message = await reminder
-                                      .requestPermissions(exact: true);
-                                  if (context.mounted)
-                                    setState(() => error = message);
-                                } catch (e) {
-                                  if (context.mounted)
-                                    setState(
-                                      () => error = 'Unable to request notification permissions.',
-                                    );
-                                }
-                              },
-                        icon: const Icon(Icons.notifications_outlined),
-                        label: const Text('Notification permissions'),
+                            : () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
                       ),
-                    if (error != null)
-                      Text(error!, style: const TextStyle(color: Colors.red)),
-                    if (busy) const LinearProgressIndicator(),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => Navigator.pop(sheetContext),
-                      child: const Text('Cancel'),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  if (pending || canRecover || partial)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        if (!high && !partial)
+                          action(
+                            Icons.skip_next_rounded,
+                            'Skip',
+                            busy || !pending
+                                ? null
+                                : () => execute(AccountabilityAction.skip),
+                          ),
+                        action(
+                          Icons.play_arrow_rounded,
+                          partial ? 'Continue' : 'Play',
+                          busy ||
+                                  !AccountabilityPolicy.sameDay(
+                                    target.date,
+                                    DateTime.now(),
+                                  )
+                              ? null
+                              : () {
+                                  if (partial) {
+                                    smallStep(0, fullRemaining: true);
+                                  } else {
+                                    execute(
+                                      canRecover
+                                          ? AccountabilityAction.recover
+                                          : AccountabilityAction.start,
+                                    );
+                                  }
+                                },
+                          main: true,
+                        ),
+                        if (!high && !partial)
+                          action(
+                            Icons.event_repeat,
+                            'Reschedule',
+                            busy || !pending
+                                ? null
+                                : () =>
+                                      execute(AccountabilityAction.reschedule),
+                          ),
+                      ],
+                    ),
+                  if (!high &&
+                      AccountabilityPolicy.sameDay(target.date, now) &&
+                      target.startAt != null &&
+                      !now.isBefore(target.startAt!) &&
+                      (partial ||
+                          pending ||
+                          status == AccountabilityStatus.missed ||
+                          status == AccountabilityStatus.skipped) &&
+                      (partial ? remaining >= 5 : original > 5)) ...[
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Start with something small.',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => smallStep(5),
+                      icon: const Icon(Icons.spa_outlined),
+                      label: const Text('Start 5 minutes'),
                     ),
                   ],
-                ),
+                  if (AccountabilityPolicy.isActive(status))
+                    const Text(
+                      'Focus session is running. Return to the timer to manage it.',
+                    ),
+                  if (status == AccountabilityStatus.failed)
+                    const Text('This habit failed.'),
+                  if (status == AccountabilityStatus.missed && !canRecover)
+                    Text(
+                      high ? 'The recovery period has ended.' : 'Full recovery has ended. Small Step may still be available.',
+                    ),
+                  if (error != null)
+                    Text(error!, style: const TextStyle(color: Colors.red)),
+                  if (busy) const LinearProgressIndicator(),
+                ],
               ),
             ),
           ),

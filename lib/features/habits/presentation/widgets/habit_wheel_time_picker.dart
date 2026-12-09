@@ -130,7 +130,7 @@ class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
             const SizedBox(height: 16),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFF68B13),
+                backgroundColor: const Color(0xFFC44F00),
               ),
               onPressed: () => Navigator.pop(
                 context,

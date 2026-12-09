@@ -1,3 +1,5 @@
+import 'habit_outcome_screens.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../home/presentation/home_screen.dart';
@@ -14,12 +16,12 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
 
-  static const Color primaryColor = Color(0xFFF68B13);
+  static const Color primaryColor = Color(0xFFC44F00);
 
   final List<Widget> _screens = const [
     HomeScreen(),
-    _PlaceholderScreen(title: 'Analytics', icon: Icons.bar_chart_rounded),
-    _PlaceholderScreen(title: 'History', icon: Icons.history_rounded),
+    HabitOutcomeAnalytics(),
+    HabitOutcomeHistory(),
     _PlaceholderScreen(title: 'Profile', icon: Icons.person_outline_rounded),
   ];
 
@@ -50,7 +52,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     Navigator.pop(context);
 
     Navigator.push(
-      this.context,
+      context,
       MaterialPageRoute(
         builder: (_) => CreateHabitScreen(selectedDate: selectedDate),
       ),
@@ -129,8 +131,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               icon,
               size: 21,
               color: selected
-                  ? const Color(0xFFF68B13)
-                  : const Color(0xFF9E9E9E),
+                  ? const Color(0xFFC44F00)
+                  : const Color(0xFF515151),
             ),
             const SizedBox(height: 3),
             Text(
@@ -138,8 +140,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               style: TextStyle(
                 fontSize: 9,
                 color: selected
-                    ? const Color(0xFFF68B13)
-                    : const Color(0xFF999999),
+                    ? const Color(0xFFC44F00)
+                    : const Color(0xFF515151),
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
@@ -169,13 +171,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(40),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.05),
-                        blurRadius: 14,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
                   ),
                   child: Row(
                     children: [
@@ -219,13 +214,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         color: primaryColor,
                         shape: BoxShape.circle,
                         border: Border.all(color: Colors.white, width: 4),
-                        boxShadow: [
-                          BoxShadow(
-                            color: primaryColor.withValues(alpha: 0.22),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
                       ),
                       child: const Icon(
                         Icons.add_rounded,
@@ -256,7 +244,7 @@ class _PlaceholderScreen extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 60, color: const Color(0xFFF68B13)),
+          Icon(icon, size: 60, color: const Color(0xFFC44F00)),
           const SizedBox(height: 16),
           Text(
             title,
@@ -299,10 +287,10 @@ class _CreateMenuItem extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: const Color(0xFFF1EDFF),
+                color: const Color(0xFFD0B9FF),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, color: const Color(0xFFF68B13)),
+              child: Icon(icon, color: const Color(0xFFC44F00)),
             ),
             const SizedBox(width: 16),
             Expanded(

@@ -14,6 +14,11 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal object FocusLockPrefs {
     const val NAME = "hds_focus_lock_v2"
@@ -25,6 +30,10 @@ internal object FocusLockPrefs {
     const val ALLOW_BREAK = "allow_break"
     const val BREAK_REQUEST_ID = "break_request_id"
     const val BREAK_REQUEST_AT = "break_request_at"
+    const val BANNER_TITLE = "banner_title"
+    const val BANNER_DEADLINE = "banner_deadline"
+    const val BANNER_BREAK = "banner_break"
+    const val BANNER_OPEN = "banner_open"
     fun get(context: Context) = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 }
 
@@ -48,12 +57,28 @@ internal fun protectedPackages(context: Context): Set<String> {
 }
 
 class MainActivity : FlutterActivity() {
+    private var audio: MediaPlayer? = null
+    private val audioHandler = Handler(Looper.getMainLooper())
+    private fun stopAudio() {
+        audioHandler.removeCallbacksAndMessages(null)
+        audio?.release(); audio=null
+    }
+    private fun startAudio(mode:String,deadline:Long) {
+        stopAudio()
+        if(deadline<=System.currentTimeMillis())return
+        val resource=when(mode){"Rain"->R.raw.hds_rain;"Brown Noise"->R.raw.hds_brown;"Focus Ambient"->R.raw.hds_ambient;else->return}
+        audio=MediaPlayer.create(this,resource)?.apply{isLooping=true;setVolume(.35f,.35f);start()}
+        audioHandler.postDelayed({stopAudio()},(deadline-System.currentTimeMillis()).coerceAtLeast(1L))
+    }
+    override fun onDestroy(){stopAudio();super.onDestroy()}
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        android.util.Log.i("HDSFocus", "HDS native channel version 6 registered")
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.hds.app.hds/focus_lock").setMethodCallHandler { call, result ->
             try {
                 val prefs = FocusLockPrefs.get(this)
                 when (call.method) {
+                    "nativeVersion" -> result.success(6)
                     "hasConsent" -> result.success(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                     "acceptConsent" -> {
                         check(prefs.edit().putBoolean(FocusLockPrefs.CONSENT,true).commit())
@@ -84,6 +109,62 @@ class MainActivity : FlutterActivity() {
                         val at = prefs.getLong(FocusLockPrefs.BREAK_REQUEST_AT, 0L)
                         prefs.edit().remove(FocusLockPrefs.BREAK_REQUEST_ID).remove(FocusLockPrefs.BREAK_REQUEST_AT).commit()
                         result.success(if (id.isEmpty()) null else mapOf("sessionId" to id, "at" to at))
+                    }
+                    "focusAudio" -> {
+                        startAudio(call.argument<String>("mode")?:"None",call.argument<Number>("deadline")?.toLong()?:0L)
+                        result.success(null)
+                    }
+                    "setInterventionWindows" -> {
+                        val items=call.argument<List<Map<String,Any>>>("windows")?:emptyList()
+                        val rows=JSONArray()
+                        for(item in items) rows.put(JSONObject(item))
+                        val value=rows.toString()
+                        val active=call.argument<Number>("activeUntil")?.toLong()?:0L
+                        if(prefs.getString(InterventionPrefs.WINDOWS,"[]")!=value||prefs.getLong(InterventionPrefs.ACTIVE,0L)!=active)
+                            check(prefs.edit().putString(InterventionPrefs.WINDOWS,value).putLong(InterventionPrefs.ACTIVE,active).commit())
+                        result.success(null)
+                    }
+                    "getQuietHours" -> result.success(mapOf("enabled" to prefs.getBoolean(InterventionPrefs.QUIET,false),
+                        "start" to prefs.getInt(InterventionPrefs.QUIET_START,1320),"end" to prefs.getInt(InterventionPrefs.QUIET_END,420)))
+                    "setQuietHours" -> {
+                        val a=call.argument<Number>("start")?.toInt()?:1320
+                        val b=call.argument<Number>("end")?.toInt()?:420
+                        check(a in 0..1439 && b in 0..1439)
+                        check(prefs.edit().putBoolean(InterventionPrefs.QUIET,call.argument<Boolean>("enabled")==true)
+                            .putInt(InterventionPrefs.QUIET_START,a).putInt(InterventionPrefs.QUIET_END,b).commit())
+                        result.success(null)
+                    }
+                    "getInterventionEvents" -> {
+                        val rows=InterventionPrefs.events(prefs)
+                        result.success((0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.map{e->
+                            mapOf("id" to e.optString("id"),"habitId" to e.optString("habitId"),"occurrenceId" to e.optString("occurrenceId"),
+                                "type" to e.optString("type"),"at" to e.optLong("at"),"packageName" to e.optString("packageName"))
+                        })
+                    }
+                    "ackInterventionEvents" -> {
+                        val ids=(call.argument<List<String>>("ids")?:emptyList()).toSet()
+                        val rows=InterventionPrefs.events(prefs);val remaining=JSONArray()
+                        for(i in 0 until rows.length()){val e=rows.optJSONObject(i)?:continue;if(e.optString("id") !in ids)remaining.put(e)}
+                        check(prefs.edit().putString(InterventionPrefs.EVENTS,remaining.toString()).commit())
+                        result.success(null)
+                    }
+                    "setFocusBanner" -> {
+                        val end = call.argument<Number>("deadline")?.toLong() ?: 0L
+                        val allowed = prefs.getBoolean(FocusLockPrefs.CONSENT,false) && end > System.currentTimeMillis()
+                        val title = if (allowed) call.argument<String>("title") ?: "Focus Session" else ""
+                        val breakUntil = if (allowed) call.argument<Number>("breakUntil")?.toLong() ?: 0L else 0L
+                        val effectiveEnd = if (allowed) end else 0L
+                        if (prefs.getLong(FocusLockPrefs.BANNER_DEADLINE,0L) != effectiveEnd ||
+                            prefs.getString(FocusLockPrefs.BANNER_TITLE,"") != title ||
+                            prefs.getLong(FocusLockPrefs.BANNER_BREAK,0L) != breakUntil)
+                            check(prefs.edit().putLong(FocusLockPrefs.BANNER_DEADLINE,effectiveEnd)
+                                .putString(FocusLockPrefs.BANNER_TITLE,title).putLong(FocusLockPrefs.BANNER_BREAK,breakUntil).commit())
+                        result.success(null)
+                    }
+                    "takeBannerOpen" -> {
+                        val open = prefs.getBoolean(FocusLockPrefs.BANNER_OPEN,false)
+                        if (open) prefs.edit().remove(FocusLockPrefs.BANNER_OPEN).commit()
+                        result.success(open)
                     }
                     "setSession" -> {
                         val deadline = call.argument<Number>("deadline")?.toLong() ?: 0L

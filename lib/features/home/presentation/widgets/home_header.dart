@@ -35,12 +35,12 @@ class HomeHeader extends ConsumerWidget {
                   children: [
                     TextSpan(
                       text: 'User! 👋',
-                      style: TextStyle(color: Color(0xFFF68B13)),
+                      style: TextStyle(color: Color(0xFFC44F00)),
                     ),
                   ],
                 ),
                 style: TextStyle(
-                  color: Color(0xFF17152B),
+                  color: Color(0xFF1F1F1F),
                   fontSize: 23,
                   fontWeight: FontWeight.w800,
                 ),
@@ -63,7 +63,7 @@ class HomeHeader extends ConsumerWidget {
               final message = await ref
                   .read(habitReminderServiceProvider)
                   .requestPermissions(exact: true);
-              if (context.mounted)
+              if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
@@ -71,8 +71,9 @@ class HomeHeader extends ConsumerWidget {
                     ),
                   ),
                 );
+              }
             } catch (e) {
-              if (context.mounted)
+              if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
@@ -80,6 +81,7 @@ class HomeHeader extends ConsumerWidget {
                     ),
                   ),
                 );
+              }
             }
           },
         ),

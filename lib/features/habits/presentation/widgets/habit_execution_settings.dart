@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../reminder/data/habit_reminder_service.dart';
 import '../../../focus/data/focus_lock_platform.dart';
 import '../../../focus/presentation/focus_lock_settings.dart';
 
@@ -13,11 +15,11 @@ Map<String, dynamic> normalizeHabitSettings(
     'reminderEnabled': values['reminderEnabled'] != false,
     'focusEnabled': focus,
     'appLockEnabled': high || (focus && values['appLockEnabled'] == true),
-    'antiInterventionEnabled': values['antiInterventionEnabled'] == true,
+    'antiInterventionEnabled': focus,
   };
 }
 
-class HabitExecutionSettings extends StatelessWidget {
+class HabitExecutionSettings extends ConsumerWidget {
   final String priority;
   final Map<String, dynamic> values;
   final ValueChanged<Map<String, dynamic>> onChanged;
@@ -30,7 +32,7 @@ class HabitExecutionSettings extends StatelessWidget {
     this.enabled = true,
   });
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final high = priority == 'High';
     final v = normalizeHabitSettings(values, priority);
     void change(String key, bool value) =>
@@ -43,7 +45,7 @@ class HabitExecutionSettings extends StatelessWidget {
       bool editable = true,
     }) => SwitchListTile(
       contentPadding: EdgeInsets.zero,
-      secondary: Icon(icon, color: const Color(0xFFEF8A0C)),
+      secondary: Icon(icon, color: const Color(0xFFC44F00)),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(subtitle),
       value: v[key] == true,
@@ -80,18 +82,48 @@ class HabitExecutionSettings extends StatelessWidget {
           Icons.lock_outline,
           editable: !high && v['focusEnabled'] == true,
         ),
-        if (v['appLockEnabled'] == true && FocusLockPlatform.supported)
+        if ((v['appLockEnabled'] == true ||
+                v['antiInterventionEnabled'] == true) &&
+            FocusLockPlatform.supported)
           OutlinedButton.icon(
             onPressed: enabled ? () => showFocusLockSettings(context) : null,
             icon: const Icon(Icons.apps),
             label: const Text('Choose apps & permissions'),
           ),
-        toggle(
-          'antiInterventionEnabled',
-          'Anti-Intervention',
-          'Preference saved; intervention engine not yet active',
-          Icons.shield_outlined,
-        ),
+        if (v['focusEnabled'] == true)
+          const Text(
+            'Anti-Intervention is automatically enabled with Focus Session.',
+          ),
+        if (v['reminderEnabled'] == true)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.alarm_on),
+            label: const Text('Enable exact reminder permissions'),
+            onPressed: enabled
+                ? () async {
+                    try {
+                      final reminder = ref.read(habitReminderServiceProvider);
+                      final message = await reminder.requestPermissions(
+                        exact: true,
+                      );
+                      await reminder.sync();
+                      if (context.mounted && message != null) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text(message)));
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Check Alarms & reminders permission in Android Settings.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  }
+                : null,
+          ),
       ],
     );
   }
