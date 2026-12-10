@@ -1,3 +1,4 @@
+import '../../journal/presentation/creative_library.dart';
 import 'habit_outcome_screens.dart';
 
 import 'package:flutter/material.dart';
@@ -59,12 +60,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  void _openJournalPlaceholder() {
+  Future<void> _openJournal() async {
     Navigator.pop(context);
-
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Daily Journal coming soon')));
+    await openNewNotebook(context, date: dateContext.selectedDate);
   }
 
   void _showCreateMenu() {
@@ -98,7 +96,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   icon: Icons.edit_note_rounded,
                   title: 'Daily Journal',
                   subtitle: 'Write about your day',
-                  onTap: _openJournalPlaceholder,
+                  onTap: _openJournal,
                 ),
               ],
             ),

@@ -189,16 +189,6 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
         .toList();
   }
 
-  int? _selectedStartForHabit(Map<String, dynamic> habit) {
-    final item = _proposalForHabit(habit);
-
-    if (item != null && item.selected) {
-      return item.startMinutes;
-    }
-
-    return null;
-  }
-
   int get _effectiveTargetStart {
     final targetProposal = _proposalForHabit(widget.targetHabit);
 

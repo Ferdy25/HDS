@@ -1,3 +1,5 @@
+import '../../journal/presentation/creative_library.dart';
+
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -1390,96 +1392,8 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
 
   Widget _journalBody(AsyncValue<List<Journal>> journals) => journals.when(
     loading: () => const Center(child: CircularProgressIndicator()),
-    error: (e, s) => const Center(child: Text('Unable to load journals.')),
-    data: (data) {
-      final entries = data.where((j) => _inRange(j.journalDate, _days)).toList()
-        ..sort((a, b) => b.journalDate.compareTo(a.journalDate));
-      if (entries.isEmpty) {
-        return const Center(child: Text('No journal entries in this period.'));
-      }
-      const colors = [
-        Color(0xFFFFD28A),
-        Color(0xFFA7EAB6),
-        Color(0xFFA9E9E3),
-        Color(0xFFA9DFFF),
-        Color(0xFFFFB5D5),
-        Color(0xFFFFD28A),
-      ];
-      Widget entry(Journal j, int i) => InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: Text('Journal · ${_date(j.journalDate)}'),
-            content: const Text(
-              'Journal reader is not connected to the approved encryption layer yet.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(c),
-                child: const Text('Close'),
-              ),
-            ],
-          ),
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: colors[i % colors.length],
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white, width: 2),
-          ),
-          child: Stack(
-            children: [
-              const Align(
-                alignment: Alignment.topRight,
-                child: Icon(Icons.bookmark, color: _orange, size: 20),
-              ),
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'Journal',
-                      style: TextStyle(color: HabitPalette.muted),
-                    ),
-                    Text(
-                      _date(j.journalDate),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 12),
-                    const Icon(
-                      Icons.menu_book_outlined,
-                      color: HabitPalette.muted,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      return _grid
-          ? GridView.builder(
-              padding: const EdgeInsets.all(12),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 9,
-                mainAxisSpacing: 12,
-                childAspectRatio: .76,
-              ),
-              itemCount: entries.length,
-              itemBuilder: (c, i) => entry(entries[i], i),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: entries.length,
-              itemBuilder: (c, i) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(height: 105, child: entry(entries[i], i)),
-              ),
-            );
-    },
+    error: (error, stack) =>
+        const Center(child: Text('Unable to load journals.')),
+    data: (data) => JournalHistoryPanel(days: _days, grid: _grid, legacy: data),
   );
 }

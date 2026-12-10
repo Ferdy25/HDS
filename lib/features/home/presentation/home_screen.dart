@@ -1,3 +1,5 @@
+import '../../journal/presentation/creative_library.dart';
+
 import 'package:flutter/material.dart';
 
 import 'widgets/home_header.dart';
@@ -33,12 +35,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _refresh() {
     if (mounted) setState(() {});
-  }
-
-  void _quickNote() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Quick Note is not implemented yet.')),
-    );
   }
 
   Widget _tile({
@@ -105,13 +101,9 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 10),
             DailyProgressCard(selectedDate: selectedDate),
             const SizedBox(height: 8),
-            _tile(
-              icon: Icons.edit_note,
-              title: 'Quick Note',
-              subtitle: 'Quick access to write daily notes.',
-              color: const Color(0xFFC44F00),
-              onTap: _quickNote,
-            ),
+            const HomeQuickNotesBoard(),
+            const SizedBox(height: 6),
+
             const SizedBox(height: 6),
             const RecommendationSection(),
             const SizedBox(height: 6),
@@ -144,15 +136,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
-    ),
-    floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
-    floatingActionButton: FloatingActionButton.extended(
-      heroTag: 'quickNote',
-      backgroundColor: const Color(0xFFFF9F1C),
-      foregroundColor: Colors.white,
-      onPressed: _quickNote,
-      icon: const Icon(Icons.edit_note),
-      label: const Text('Quick Note'),
     ),
   );
 }
