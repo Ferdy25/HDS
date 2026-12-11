@@ -1,3 +1,4 @@
+import '../../profile/presentation/profile_screen.dart';
 import '../../journal/presentation/creative_library.dart';
 import 'habit_outcome_screens.dart';
 
@@ -23,7 +24,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     HomeScreen(),
     HabitOutcomeAnalytics(),
     HabitOutcomeHistory(),
-    _PlaceholderScreen(title: 'Profile', icon: Icons.person_outline_rounded),
+    ProfileScreen(),
   ];
 
   void _openCreateHabit() {
@@ -225,35 +226,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _PlaceholderScreen extends StatelessWidget {
-  final String title;
-  final IconData icon;
-
-  const _PlaceholderScreen({required this.title, required this.icon});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 60, color: const Color(0xFFC44F00)),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'This feature is under development',
-            style: TextStyle(color: Colors.grey),
-          ),
-        ],
       ),
     );
   }

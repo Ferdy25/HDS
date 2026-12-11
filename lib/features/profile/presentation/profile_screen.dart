@@ -1,0 +1,480 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../focus/data/focus_lock_platform.dart';
+import '../../focus/presentation/focus_lock_settings.dart';
+import '../../reminder/data/habit_reminder_service.dart';
+import '../domain/local_profile.dart';
+import 'profile_view_model.dart';
+
+class ProfileScreen extends ConsumerStatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _busy = false;
+  static const _ink = Color(0xFF1F1F1F);
+  static const _purple = Color(0xFFD0B9FF);
+  static const _orange = Color(0xFFFFD28A);
+  static const _green = Color(0xFFA7EAB6);
+  static const _blue = Color(0xFFA9DFFF);
+  static const _pink = Color(0xFFFFB5D5);
+
+  void _message(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _perform(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (_) {
+      _message('Unable to complete the action. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _edit(LocalProfile profile) async {
+    final updated = await showDialog<LocalProfile>(
+      context: context,
+      builder: (_) => _EditProfileDialog(profile: profile),
+    );
+    if (updated == null || !mounted) return;
+    await ref.read(profileViewModelProvider.notifier).save(updated);
+    _message('Profile saved on this device.');
+  }
+
+  Future<void> _notifications() async {
+    final Object? message = await ref
+        .read(habitReminderServiceProvider)
+        .requestPermissions(exact: true);
+    _message(
+      message?.toString() ?? 'Notification permission request finished.',
+    );
+  }
+
+  Future<void> _quietHours() async {
+    final platform = FocusLockPlatform();
+    final value = await platform.quietHours();
+    if (!mounted) return;
+    final settings = await showDialog<_QuietHours>(
+      context: context,
+      builder: (_) => _QuietHoursDialog(
+        initial: _QuietHours(
+          value['enabled'] == true,
+          (value['start'] as int? ?? 1320).clamp(0, 1439).toInt(),
+          (value['end'] as int? ?? 420).clamp(0, 1439).toInt(),
+        ),
+      ),
+    );
+    if (settings == null || !mounted) return;
+    await platform.saveQuietHours(
+      settings.enabled,
+      settings.start,
+      settings.end,
+    );
+    _message('Quiet hours saved.');
+  }
+
+  Future<void> _information(String title, String description) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(description),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.only(top: 24, bottom: 8),
+    child: Text(
+      title,
+      style: const TextStyle(
+        fontSize: 17,
+        fontWeight: FontWeight.w700,
+        color: _ink,
+      ),
+    ),
+  );
+
+  Widget _tile({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required Future<void> Function() onTap,
+    bool enabled = true,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: ListTile(
+      enabled: enabled && !_busy,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE4E4E4)),
+      ),
+      leading: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: _ink),
+      ),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: enabled && !_busy ? () => _perform(onTap) : null,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = ref.watch(profileViewModelProvider);
+    final android = FocusLockPlatform.supported;
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
+          children: [
+            const Text(
+              'Profile',
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                color: _ink,
+              ),
+            ),
+            const SizedBox(height: 16),
+            profile.when(
+              loading: () => const LinearProgressIndicator(),
+              error: (error, stack) => ListTile(
+                title: const Text('Could not load local profile'),
+                subtitle: const Text('Existing data has not been reset.'),
+                trailing: TextButton(
+                  onPressed: () => ref.invalidate(profileViewModelProvider),
+                  child: const Text('Retry'),
+                ),
+              ),
+              data: (value) => Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: _purple,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 26,
+                          backgroundColor: Colors.white,
+                          child: Icon(
+                            Icons.person_outline,
+                            size: 30,
+                            color: _ink,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                value.name,
+                                style: const TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w700,
+                                  color: _ink,
+                                ),
+                              ),
+                              const Text(
+                                'Local profile • Offline',
+                                style: TextStyle(color: _ink),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (value.bio.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(value.bio),
+                    ],
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _perform(() => _edit(value)),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit profile'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            _section('Discipline controls'),
+            _tile(
+              icon: Icons.lock_outline,
+              color: _orange,
+              title: 'App Lock',
+              subtitle: 'Distracting apps and Accessibility permissions',
+              enabled: android,
+              onTap: () => showFocusLockSettings(context),
+            ),
+            _tile(
+              icon: Icons.bedtime_outlined,
+              color: _purple,
+              title: 'Quiet Hours',
+              subtitle: 'Pause intervention prompts during selected hours',
+              enabled: android,
+              onTap: _quietHours,
+            ),
+            _tile(
+              icon: Icons.notifications_outlined,
+              color: _blue,
+              title: 'Notifications & Reminder',
+              subtitle: 'Request notification and exact alarm permissions',
+              enabled: android,
+              onTap: _notifications,
+            ),
+            _tile(
+              icon: Icons.shield_outlined,
+              color: _green,
+              title: 'Anti-Procrastination & Focus',
+              subtitle: 'How habit-level controls work',
+              onTap: () => _information(
+                'Discipline controls',
+                'Focus, App Lock and Anti-Procrastination are configured per habit. '
+                    'High-priority habits require Focus and App Lock. '
+                    'Choose distracting apps in App Lock. Quiet Hours suppress intervention prompts, not active Focus locks. '
+                    'Focus audio is controlled in the active Focus session.',
+              ),
+            ),
+            _section('Account & data'),
+            _tile(
+              icon: Icons.person_outline,
+              color: _blue,
+              title: 'Account',
+              subtitle: 'Local profile only • Not signed in',
+              onTap: () => _information(
+                'Account',
+                'This version stores your profile on this device. '
+                    'Server registration and login are not connected yet.',
+              ),
+            ),
+            _tile(
+              icon: Icons.sync_outlined,
+              color: _green,
+              title: 'Data & Synchronization',
+              subtitle: 'Local-first • Online sync not connected',
+              onTap: () => _information(
+                'Synchronization',
+                'Habits and journals continue to work offline. '
+                    'Cloud synchronization is not available in this build. '
+                    'No data has been uploaded by this screen.',
+              ),
+            ),
+            _tile(
+              icon: Icons.security_outlined,
+              color: _pink,
+              title: 'Journal Security',
+              subtitle: 'Local encryption and device key',
+              onTap: () => _information(
+                'Journal Security',
+                'Creative Journal and Quick Notes use local AES-GCM encryption. '
+                    'Do not clear app data or uninstall if you need your local notes. '
+                    'Cross-device encrypted key recovery is not connected yet. '
+                    'Journal content is not intended for analytics.',
+              ),
+            ),
+            _section('About'),
+            _tile(
+              icon: Icons.info_outline,
+              color: _orange,
+              title: 'About HDS',
+              subtitle: 'Hybrid Discipline System',
+              onTap: () => _information(
+                'About HDS',
+                'Build consistent habits using reminders, focus sessions, '
+                    'behavioral controls, progress tracking and optional creative notes.',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EditProfileDialog extends StatefulWidget {
+  const _EditProfileDialog({required this.profile});
+  final LocalProfile profile;
+
+  @override
+  State<_EditProfileDialog> createState() => _EditProfileDialogState();
+}
+
+class _EditProfileDialogState extends State<_EditProfileDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.profile.name);
+  late final _bio = TextEditingController(text: widget.profile.bio);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _bio.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Edit profile'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _name,
+              maxLength: 60,
+              decoration: const InputDecoration(labelText: 'Display name'),
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? 'Enter a name' : null,
+            ),
+            TextFormField(
+              controller: _bio,
+              maxLength: 160,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Bio (optional)'),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) {
+            try {
+              Navigator.pop(
+                context,
+                LocalProfile(name: _name.text, bio: _bio.text),
+              );
+            } on FormatException catch (error) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(error.message)));
+            }
+          }
+        },
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+class _QuietHours {
+  const _QuietHours(this.enabled, this.start, this.end);
+  final bool enabled;
+  final int start;
+  final int end;
+}
+
+class _QuietHoursDialog extends StatefulWidget {
+  const _QuietHoursDialog({required this.initial});
+  final _QuietHours initial;
+
+  @override
+  State<_QuietHoursDialog> createState() => _QuietHoursDialogState();
+}
+
+class _QuietHoursDialogState extends State<_QuietHoursDialog> {
+  late bool _enabled = widget.initial.enabled;
+  late int _start = widget.initial.start;
+  late int _end = widget.initial.end;
+
+  TimeOfDay _time(int minutes) =>
+      TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
+
+  Future<void> _pick(bool first) async {
+    final result = await showTimePicker(
+      context: context,
+      initialTime: _time(first ? _start : _end),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      final minutes = result.hour * 60 + result.minute;
+      if (first) {
+        _start = minutes;
+      } else {
+        _end = minutes;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Quiet Hours'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SwitchListTile(
+            title: const Text('Enable'),
+            value: _enabled,
+            onChanged: (value) => setState(() => _enabled = value),
+          ),
+          ListTile(
+            title: const Text('Start'),
+            trailing: Text(_time(_start).format(context)),
+            onTap: _enabled ? () => _pick(true) : null,
+          ),
+          ListTile(
+            title: const Text('End'),
+            trailing: Text(_time(_end).format(context)),
+            onTap: _enabled ? () => _pick(false) : null,
+          ),
+          const Text(
+            'Overnight intervals are supported. Active focus locks are not disabled.',
+          ),
+          if (_enabled && _start == _end)
+            const Text('Choose different start and end times.'),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _enabled && _start == _end
+            ? null
+            : () => Navigator.pop(context, _QuietHours(_enabled, _start, _end)),
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
