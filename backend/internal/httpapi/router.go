@@ -30,7 +30,7 @@ func New(pinger Pinger, logger *slog.Logger) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"service":     "hds-api",
 			"api_version": "v1",
-			"release":     "V8",
+			"release":     "V9.1",
 		})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

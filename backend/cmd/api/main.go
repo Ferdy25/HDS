@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"hds.local/backend/internal/auth"
 	"hds.local/backend/internal/config"
 	"hds.local/backend/internal/database"
 	"hds.local/backend/internal/httpapi"
@@ -60,8 +61,20 @@ func run(logger *slog.Logger) error {
 
 	startupCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if err := db.PingContext(startupCtx); err != nil {
-		return errors.New("database connection failed; check credentials and database logs")
+	// Docker services can start concurrently; wait for PostgreSQL with a bounded deadline.
+	for {
+		attemptCtx, attemptCancel := context.WithTimeout(startupCtx, 3*time.Second)
+		pingErr := db.PingContext(attemptCtx)
+		attemptCancel()
+		if pingErr == nil {
+			break
+		}
+		logger.Warn("database_not_ready", "retry", "1s")
+		select {
+		case <-startupCtx.Done():
+			return errors.New("database connection failed; check credentials and database logs")
+		case <-time.After(time.Second):
+		}
 	}
 	if err := database.Migrate(startupCtx, db); err != nil {
 		return fmt.Errorf("database migration failed: %w", err)
@@ -69,9 +82,13 @@ func run(logger *slog.Logger) error {
 	cancel()
 	logger.Info("database_ready", "migrations", "applied")
 
+	handler, err := auth.Mount(httpapi.New(db, logger), db, os.Getenv("HDS_AUTH_SIGNING_KEY"), logger)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(db, logger),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -80,7 +97,7 @@ func run(logger *slog.Logger) error {
 	}
 	failed := make(chan error, 1)
 	go func() {
-		logger.Info("api_started", "address", cfg.HTTPAddr, "release", "V8")
+		logger.Info("api_started", "address", cfg.HTTPAddr, "release", "V9.1")
 		failed <- server.ListenAndServe()
 	}()
 	select {

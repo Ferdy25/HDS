@@ -25,7 +25,7 @@ func TestEndpoints(t *testing.T) {
 		{"live", "GET", "/healthz", "status", "ok", errors.New("offline"), 200},
 		{"ready", "GET", "/readyz", "status", "ready", nil, 200},
 		{"not ready", "GET", "/readyz", "status", "not_ready", errors.New("offline"), 503},
-		{"info", "GET", "/api/v1/info", "release", "V8", nil, 200},
+		{"info", "GET", "/api/v1/info", "release", "V9.1", nil, 200},
 		{"wrong method", "POST", "/readyz", "", "", nil, 405},
 		{"not found", "GET", "/missing", "", "", nil, 404},
 	}
