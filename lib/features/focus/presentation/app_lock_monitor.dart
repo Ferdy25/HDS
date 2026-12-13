@@ -20,7 +20,7 @@ class AppLockMonitor extends ConsumerStatefulWidget {
 
 class _AppLockMonitorState extends ConsumerState<AppLockMonitor>
     with WidgetsBindingObserver {
-  final _platform = FocusLockPlatform();
+  late final FocusLockPlatform _platform;
   Future<void> _queue = Future<void>.value();
   Timer? _retry;
   String? _sent;
@@ -28,6 +28,7 @@ class _AppLockMonitorState extends ConsumerState<AppLockMonitor>
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refresh();

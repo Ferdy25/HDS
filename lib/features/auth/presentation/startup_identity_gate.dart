@@ -8,8 +8,7 @@ import 'guest_entry_view_model.dart';
 import 'server_identity_screen.dart';
 import 'server_identity_view_model.dart';
 
-/// Entry routing only. Until workspace isolation ships, all local data
-/// stays in the original guest workspace, even with a server session.
+/// Entry routing. WorkspaceHost owns database and native lifecycle.
 class StartupIdentityGate extends ConsumerStatefulWidget {
   const StartupIdentityGate({super.key, required this.child});
   final Widget child;

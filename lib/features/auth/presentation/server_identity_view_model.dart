@@ -160,7 +160,7 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     if (session != null && !localOnly) {
       await _repo.logout(session.refreshToken);
     }
-    await ref.read(guestEntryProvider.notifier).setGuest(false);
+    await ref.read(guestEntryProvider.notifier).setGuest(true);
     await _repo.clear();
     _session = null;
     return _current(
@@ -178,7 +178,7 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     }
     _running = true;
     try {
-      await ref.read(guestEntryProvider.notifier).setGuest(false);
+      await ref.read(guestEntryProvider.notifier).setGuest(true);
       await _repo.clear();
       _session = null;
       _loaded = true;

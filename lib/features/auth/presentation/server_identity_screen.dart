@@ -85,7 +85,7 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
         content: const Text(
           'This removes only the server session from this device. '
           'Server revocation is not confirmed and the session may remain '
-          'valid until expiry. Guest habits and notes are not removed.',
+          'valid until expiry. Account and Guest data are not removed.',
         ),
         actions: [
           TextButton(
@@ -428,7 +428,7 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
                     const SizedBox(height: 12),
                     const Text(
                       'This server account is not linked to your local data yet. '
-                      'Habits and journals stay in the guest workspace.',
+                      'Habits and journals stay in their own workspace.',
                     ),
                   ],
                 ],

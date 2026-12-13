@@ -23,7 +23,7 @@ class InterventionMonitor extends ConsumerStatefulWidget {
 
 class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
     with WidgetsBindingObserver {
-  final _platform = FocusLockPlatform();
+  late final FocusLockPlatform _platform;
   Timer? _timer;
   bool _busy = false;
   bool _nativeMissing = false;
@@ -31,6 +31,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(
       const Duration(seconds: 5),

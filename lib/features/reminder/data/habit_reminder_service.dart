@@ -12,12 +12,18 @@ import '../../accountability/domain/accountability.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../domain/habit_reminder_planner.dart';
 
-final habitReminderServiceProvider = Provider<HabitReminderService>((ref) {
-  return HabitReminderService(
-    persistence: ref.watch(habitStorePersistenceProvider),
-    repository: ref.watch(accountabilityRepositoryProvider),
-  );
-});
+final habitReminderServiceProvider = Provider<HabitReminderService>(
+  (ref) {
+    return HabitReminderService(
+      persistence: ref.watch(habitStorePersistenceProvider),
+      repository: ref.watch(accountabilityRepositoryProvider),
+    );
+  },
+  dependencies: [
+    habitStorePersistenceProvider,
+    accountabilityRepositoryProvider,
+  ],
+);
 
 class HabitReminderService {
   static const String channelId = 'hds_habit_reminders';
@@ -33,6 +39,7 @@ class HabitReminderService {
 
   Future<void>? _initialization;
   Future<void> _queue = Future<void>.value();
+  bool _closed = false;
 
   HabitReminderService({required this.persistence, required this.repository});
 
@@ -125,6 +132,7 @@ class HabitReminderService {
   }
 
   Future<void> sync() {
+    if (_closed) return Future<void>.value();
     _queue = _queue
         .catchError((Object error, StackTrace stack) {
           debugPrint('Previous reminder sync failed: $error');
@@ -134,8 +142,28 @@ class HabitReminderService {
     return _queue;
   }
 
+  Future<void> shutdown() async {
+    _closed = true;
+    try {
+      await _queue;
+    } finally {
+      await cancelDeviceNotifications();
+    }
+  }
+
+  static Future<void> cancelDeviceNotifications() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('ic_habit_reminder'),
+      ),
+    );
+    await plugin.cancelAll();
+  }
+
   Future<void> _sync() async {
-    if (!_isAndroid) return;
+    if (!_isAndroid || _closed) return;
 
     await initialize();
 

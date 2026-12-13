@@ -13,6 +13,7 @@ import '../../accountability/data/drift_accountability_repository.dart';
 
 final focusSessionRepositoryProvider = Provider<FocusSessionRepository>(
   (ref) => FocusSessionRepository(ref.watch(hdsDatabaseProvider)),
+  dependencies: [hdsDatabaseProvider],
 );
 final focusProgressClockProvider = StreamProvider.autoDispose<DateTime>(
   (ref) => Stream.periodic(const Duration(seconds: 1), (_) => DateTime.now()),
@@ -28,7 +29,7 @@ final habitFocusProgressProvider =
               for (final row in rows) row.id: _decodeProgress(row.snapshotJson),
             },
           );
-    });
+    }, dependencies: [hdsDatabaseProvider]);
 Map<String, dynamic> _decodeProgress(String? raw) {
   try {
     final value = jsonDecode(raw ?? '{}');
@@ -40,12 +41,19 @@ Map<String, dynamic> _decodeProgress(String? raw) {
 
 final activeFocusSessionProvider = StreamProvider<FocusSession?>(
   (ref) => ref.watch(focusSessionRepositoryProvider).watchActive(),
+  dependencies: [focusSessionRepositoryProvider],
 );
 final focusSessionViewModelProvider = Provider<FocusSessionViewModel>(
   (ref) => FocusSessionViewModel(
     ref.watch(accountabilityViewModelProvider),
     ref.watch(accountabilityRepositoryProvider),
+    platform: ref.watch(focusLockPlatformProvider),
   ),
+  dependencies: [
+    accountabilityViewModelProvider,
+    accountabilityRepositoryProvider,
+    focusLockPlatformProvider,
+  ],
 );
 
 class FocusSessionRepository {
@@ -88,7 +96,12 @@ class FocusSessionRepository {
 class FocusSessionViewModel {
   final AccountabilityViewModel accountability;
   final AccountabilityRepository repository;
-  FocusSessionViewModel(this.accountability, this.repository);
+  final FocusLockPlatform platform;
+  FocusSessionViewModel(
+    this.accountability,
+    this.repository, {
+    this.platform = const FocusLockPlatform(),
+  });
   Future<Map<String, dynamic>> readProgress(String id) async {
     final repo = repository;
     if (repo is! DriftAccountabilityRepository) return {};
@@ -165,7 +178,7 @@ class FocusSessionViewModel {
       return 'This session overlaps another habit.';
     }
     if (FocusLockPlatform.supported && settings['appLockEnabled'] == true) {
-      final problem = await FocusLockPlatform().readinessProblem();
+      final problem = await platform.readinessProblem();
       if (problem != null) return problem;
     }
     final smallTarget = AccountabilityTarget(

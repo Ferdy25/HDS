@@ -153,8 +153,7 @@ void main() {
       'Updated',
     );
     await vm.logout();
-    // V9.2A routing is intentionally unchanged until data isolation ships.
-    expect(container.read(activeWorkspaceIdentityProvider), isNull);
+    expect(container.read(activeWorkspaceIdentityProvider)?.isGuest, isTrue);
   });
 
   test(
@@ -381,15 +380,15 @@ void main() {
     expect(await restarted.read(guestEntryProvider.future), isTrue);
   });
 
-  test('successful logout clears both session and saved guest entry', () async {
+  test('successful logout clears session and opens Guest', () async {
     final guestStore = _GuestStore(true);
     final repo = _FakeRepository()..saved = _session;
     final container = _container(repo, guestStore);
     await container.read(serverIdentityProvider.future);
     await container.read(serverIdentityProvider.notifier).logout();
     expect(repo.saved, isNull);
-    expect(guestStore.saved, isFalse);
-    expect(container.read(guestEntryProvider).asData?.value, isFalse);
+    expect(guestStore.saved, isTrue);
+    expect(container.read(guestEntryProvider).asData?.value, isTrue);
   });
 
   testWidgets('fresh install starts on credentials rather than Home', (
@@ -428,7 +427,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('saved account restores Home; sign out returns to credentials', (
+  testWidgets('saved account restores Home; sign out returns to Guest', (
     tester,
   ) async {
     final repo = _FakeRepository()..saved = _session;
@@ -445,8 +444,8 @@ void main() {
     expect(find.text('Workspace ready'), findsOneWidget);
     await container.read(serverIdentityProvider.notifier).logout();
     await tester.pumpAndSettle();
-    expect(find.text('Workspace ready'), findsNothing);
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Workspace ready'), findsOneWidget);
+    expect(find.text('Welcome back'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

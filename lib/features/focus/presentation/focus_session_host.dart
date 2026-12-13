@@ -18,6 +18,7 @@ class FocusSessionHost extends ConsumerStatefulWidget {
 
 class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     with WidgetsBindingObserver {
+  late final FocusLockPlatform _platform;
   static const primary = Color(0xFFC44F00);
   String _audioMode = 'None';
   String? _audioKey;
@@ -40,6 +41,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(
       const Duration(seconds: 1),
@@ -75,7 +77,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     try {
       final session = ref.read(activeFocusSessionProvider).asData?.value;
       if (session == null) return;
-      final request = await FocusLockPlatform().takeBreakRequest();
+      final request = await _platform.takeBreakRequest();
       if (!mounted ||
           request == null ||
           session.highPriority ||
@@ -129,7 +131,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
 
   Future<void> _readBannerOpen() async {
     try {
-      if (await FocusLockPlatform().takeBannerOpen() && mounted) {
+      if (await _platform.takeBannerOpen() && mounted) {
         setState(() => _expanded = true);
       }
     } catch (_) {}
@@ -146,11 +148,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     if (_bannerKey == key) return;
     _bannerKey = key;
     try {
-      await FocusLockPlatform().syncBanner(
-        active?.title ?? '',
-        deadline,
-        breakUntil,
-      );
+      await _platform.syncBanner(active?.title ?? '', deadline, breakUntil);
     } on MissingPluginException catch (e) {
       _nativeBannerMissing = true;
       debugPrint(
@@ -345,7 +343,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     if (_audioKey == key) return;
     _audioKey = key;
     try {
-      await FocusLockPlatform().audio(mode, deadline: deadline);
+      await _platform.audio(mode, deadline: deadline);
     } on MissingPluginException catch (e) {
       _nativeAudioMissing = true;
       debugPrint('Native audio unavailable; full Android rebuild required: $e');
@@ -362,7 +360,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
 
   Future<void> _showLockedApps(FocusSession session) async {
     try {
-      final platform = FocusLockPlatform();
+      final platform = _platform;
       final selected = await platform.selected();
       final apps = await platform.apps();
       if (!mounted || _sessionId != session.id) return;

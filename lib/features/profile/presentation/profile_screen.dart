@@ -69,7 +69,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _quietHours() async {
-    final platform = FocusLockPlatform();
+    final platform = ref.read(focusLockPlatformProvider);
     final value = await platform.quietHours();
     if (!mounted) {
       return;
@@ -145,8 +145,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Sign out?'),
         content: const Text(
-          'Your server session will end. Existing local habits and journals '
-          'stay on this device in the guest workspace.',
+          'Your server session will end. Your account habits and journals '
+          'stay in your account workspace. Guest Mode will open.',
         ),
         actions: [
           TextButton(
@@ -228,8 +228,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
           const SizedBox(height: 12),
           const Text(
-            'Local workspace: Guest. '
-            'No habits or journals have been linked or uploaded.',
+            'Local workspace: this account. '
+            'Data is stored on this device. Cloud sync is not active yet.',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 8),

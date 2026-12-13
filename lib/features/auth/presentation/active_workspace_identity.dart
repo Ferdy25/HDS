@@ -4,7 +4,7 @@ import '../domain/server_identity.dart';
 import 'guest_entry_view_model.dart';
 import 'server_identity_view_model.dart';
 
-/// Identity selection only. This provider does not open, move, or isolate data.
+/// Canonical identity selection. WorkspaceHost owns storage lifecycle.
 /// The account ID is the canonical server identifier, not a display name.
 class WorkspaceIdentity {
   const WorkspaceIdentity.guest() : accountId = null, displayName = null;
@@ -20,7 +20,7 @@ class WorkspaceIdentity {
 
 /// The existing server session remains the single source of account identity.
 /// Null means no workspace may be selected (loading, error, or sign-in needed).
-/// Storage consumers are deliberately not wired in Stage 1.
+/// A missing identity never authorizes access to a workspace.
 final activeWorkspaceIdentityProvider = Provider<WorkspaceIdentity?>((ref) {
   final identity = ref.watch(serverIdentityProvider).asData?.value;
   if (identity == null) {
