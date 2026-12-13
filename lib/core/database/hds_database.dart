@@ -1,3 +1,5 @@
+import 'workspace_key.dart';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -19,9 +21,21 @@ part 'hds_database.g.dart';
   ],
 )
 class HdsDatabase extends _$HdsDatabase {
-  HdsDatabase() : super(driftDatabase(name: 'hds_local_database'));
+  HdsDatabase({this.workspaceKey = guestWorkspaceKey})
+    : super(
+        driftDatabase(
+          name: workspaceKey == guestWorkspaceKey
+              ? 'hds_local_database'
+              : 'hds_$workspaceKey',
+        ),
+      );
 
-  HdsDatabase.forTesting(super.executor);
+  final String workspaceKey;
+
+  HdsDatabase.forTesting(
+    super.executor, {
+    this.workspaceKey = guestWorkspaceKey,
+  });
 
   @override
   int get schemaVersion => 2;

@@ -1,3 +1,7 @@
+import '../../../core/providers/database_providers.dart';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../profile/presentation/profile_screen.dart';
 import '../../journal/presentation/creative_library.dart';
 import 'habit_outcome_screens.dart';
@@ -8,14 +12,17 @@ import '../../home/presentation/home_screen.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/presentation/create_habit_screen.dart';
 
-class MainNavigationScreen extends StatefulWidget {
+class MainNavigationScreen extends ConsumerStatefulWidget {
   const MainNavigationScreen({super.key});
 
   @override
-  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
+  ConsumerState<MainNavigationScreen> createState() =>
+      _MainNavigationScreenState();
 }
 
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
+class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
+  late final DateContextStore dateContext = ref.read(workspaceDateProvider);
+
   int _selectedIndex = 0;
 
   static const Color primaryColor = Color(0xFFC44F00);

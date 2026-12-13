@@ -42,13 +42,23 @@ class FocusLockService : AccessibilityService() {
             else if (prefs.getString(InterventionPrefs.WINDOWS,"[]") != "[]") handler.postDelayed(this,2000L)
         }
     }
+    private var observedLease: String? = null
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        val lease = prefs.getString(FocusLockPrefs.LEASE, null)
+        if (lease != observedLease) {
+            observedLease = lease
+            hideOverlay()
+            hideBanner()
+            intervention?.hide()
+            intervention = InterventionController(this,prefs,wm,protectedSet)
+        }
         handler.post { restartTicker() }
     }
     override fun onServiceConnected() {
         super.onServiceConnected()
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)
         prefs = FocusLockPrefs.get(this)
+        observedLease = prefs.getString(FocusLockPrefs.LEASE, null)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         protectedSet = protectedPackages(this)
         homes = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),0)

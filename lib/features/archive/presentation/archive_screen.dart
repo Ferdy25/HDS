@@ -1,16 +1,23 @@
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 
 import '../../habits/data/habit_store.dart';
 import 'widgets/archived_habit_card.dart';
 
-class ArchiveScreen extends StatefulWidget {
+class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
   @override
-  State<ArchiveScreen> createState() => _ArchiveScreenState();
+  ConsumerState<ArchiveScreen> createState() => _ArchiveScreenState();
 }
 
-class _ArchiveScreenState extends State<ArchiveScreen> {
+class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
+  late final HabitStore habitStore = ref
+      .read(habitStorePersistenceProvider)
+      .store;
+
   @override
   void initState() {
     super.initState();

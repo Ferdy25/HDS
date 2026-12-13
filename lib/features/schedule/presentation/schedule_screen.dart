@@ -1,3 +1,5 @@
+import '../../../core/providers/database_providers.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../accountability/domain/accountability.dart';
@@ -17,6 +19,11 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 }
 
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
+  late final HabitStore habitStore = ref
+      .read(habitStorePersistenceProvider)
+      .store;
+  late final DateContextStore dateContext = ref.read(workspaceDateProvider);
+
   static const Color primary = Color(0xFF7855D6);
   static const Color background = Color(0xFFFFF8FF);
 

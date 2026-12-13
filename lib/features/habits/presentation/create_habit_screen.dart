@@ -1,3 +1,7 @@
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'widgets/habit_palette.dart';
 import 'widgets/habit_wheel_time_picker.dart';
 
@@ -9,16 +13,20 @@ import '../data/habit_store.dart';
 import '../../schedule/data/schedule_conflict_engine.dart';
 import '../../schedule/presentation/widgets/conflict_resolution_dialog.dart';
 
-class CreateHabitScreen extends StatefulWidget {
+class CreateHabitScreen extends ConsumerStatefulWidget {
   final DateTime selectedDate;
 
   const CreateHabitScreen({super.key, required this.selectedDate});
 
   @override
-  State<CreateHabitScreen> createState() => _CreateHabitScreenState();
+  ConsumerState<CreateHabitScreen> createState() => _CreateHabitScreenState();
 }
 
-class _CreateHabitScreenState extends State<CreateHabitScreen> {
+class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
+  late final HabitStore habitStore = ref
+      .read(habitStorePersistenceProvider)
+      .store;
+
   static const Color primaryColor = HabitPalette.accent;
 
   final TextEditingController _titleController = TextEditingController();

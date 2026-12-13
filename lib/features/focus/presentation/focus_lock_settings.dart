@@ -1,9 +1,13 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 
 import '../data/focus_lock_platform.dart';
 
 Future<void> showFocusLockSettings(BuildContext context) async {
-  final platform = FocusLockPlatform();
+  final platform = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(focusLockPlatformProvider);
   try {
     if (!await platform.consented()) {
       if (!context.mounted) return;
@@ -42,16 +46,17 @@ Future<void> showFocusLockSettings(BuildContext context) async {
   }
 }
 
-class FocusLockSettingsScreen extends StatefulWidget {
+class FocusLockSettingsScreen extends ConsumerStatefulWidget {
   const FocusLockSettingsScreen({super.key});
   @override
-  State<FocusLockSettingsScreen> createState() =>
+  ConsumerState<FocusLockSettingsScreen> createState() =>
       _FocusLockSettingsScreenState();
 }
 
-class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
+class _FocusLockSettingsScreenState
+    extends ConsumerState<FocusLockSettingsScreen>
     with WidgetsBindingObserver {
-  final _platform = FocusLockPlatform();
+  late final FocusLockPlatform _platform;
   List<LockableApp> _apps = [];
   Set<String> _selected = {};
   bool _loading = true;
@@ -61,6 +66,7 @@ class _FocusLockSettingsScreenState extends State<FocusLockSettingsScreen>
   @override
   void initState() {
     super.initState();
+    _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
     _load();
   }

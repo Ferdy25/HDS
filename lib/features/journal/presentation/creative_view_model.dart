@@ -9,6 +9,7 @@ import '../domain/creative_document.dart';
 final creativeEditorProvider = NotifierProvider.autoDispose
     .family<CreativeEditorViewModel, CreativeEditorState, CreativeDocument>(
       CreativeEditorViewModel.new,
+      dependencies: [creativeRepositoryProvider],
     );
 
 class CreativeEditorState {
@@ -33,19 +34,28 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   Timer? _timer;
   int _generation = 0;
   bool _disposed = false;
+  late CreativeRepository _repository;
+  CreativeDocument? _dirtyDocument;
 
   @override
   CreativeEditorState build() {
+    _repository = ref.watch(creativeRepositoryProvider);
     ref.onDispose(() {
       _disposed = true;
       _timer?.cancel();
+      final pending = _dirtyDocument;
+      if (pending != null) {
+        unawaited(_repository.save(pending).catchError((Object _) {}));
+      }
     });
     return CreativeEditorState(initial, 'Saved', false, false);
   }
 
   void _publish(JournalMap data, String status) {
+    final next = state.document.withData(data);
+    _dirtyDocument = next;
     state = CreativeEditorState(
-      state.document.withData(data),
+      next,
       status,
       _undo.isNotEmpty,
       _redo.isNotEmpty,
@@ -163,10 +173,11 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     _timer?.cancel();
     final generation = ++_generation;
     final doc = state.document;
-    final repository = ref.read(creativeRepositoryProvider);
+    final repository = _repository;
     try {
       await repository.save(doc);
       if (!_disposed && generation == _generation) {
+        _dirtyDocument = null;
         state = CreativeEditorState(
           state.document,
           'Saved',

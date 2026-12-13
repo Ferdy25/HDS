@@ -1,3 +1,8 @@
+import '../../../core/providers/database_providers.dart';
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../journal/presentation/creative_library.dart';
 
 import 'package:flutter/material.dart';
@@ -11,13 +16,18 @@ import '../../archive/presentation/archive_screen.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/data/habit_store.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  late final HabitStore habitStore = ref
+      .read(habitStorePersistenceProvider)
+      .store;
+  late final DateContextStore dateContext = ref.read(workspaceDateProvider);
+
   DateTime get selectedDate => dateContext.selectedDate;
   @override
   void initState() {

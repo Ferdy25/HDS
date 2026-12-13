@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hds/core/database/hds_database.dart';
 import 'package:hds/features/accountability/data/drift_accountability_repository.dart';
 import 'package:hds/features/accountability/domain/accountability.dart';
+import 'package:hds/features/focus/data/focus_lock_platform.dart';
 import 'package:hds/features/focus/data/focus_session_providers.dart';
 import 'package:hds/features/focus/domain/focus_session.dart';
 import 'package:hds/features/focus/presentation/focus_session_host.dart';
@@ -164,6 +165,10 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            // Production obtains this dependency from the active workspace.
+            focusLockPlatformProvider.overrideWithValue(
+              const FocusLockPlatform(lease: 'test-workspace'),
+            ),
             activeFocusSessionProvider.overrideWith(
               (ref) => Stream.value(session),
             ),

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../auth/domain/server_identity.dart';
+import '../../auth/presentation/server_identity_screen.dart';
+import '../../auth/presentation/server_identity_view_model.dart';
 import '../../focus/data/focus_lock_platform.dart';
 import '../../focus/presentation/focus_lock_settings.dart';
 import '../../reminder/data/habit_reminder_service.dart';
@@ -24,12 +27,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   static const _pink = Color(0xFFFFB5D5);
 
   void _message(String text) {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _perform(Future<void> Function() action) async {
-    if (_busy) return;
+    if (_busy) {
+      return;
+    }
     setState(() => _busy = true);
     try {
       await action();
@@ -45,7 +52,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       context: context,
       builder: (_) => _EditProfileDialog(profile: profile),
     );
-    if (updated == null || !mounted) return;
+    if (updated == null || !mounted) {
+      return;
+    }
     await ref.read(profileViewModelProvider.notifier).save(updated);
     _message('Profile saved on this device.');
   }
@@ -60,9 +69,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _quietHours() async {
-    final platform = FocusLockPlatform();
+    final platform = ref.read(focusLockPlatformProvider);
     final value = await platform.quietHours();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     final settings = await showDialog<_QuietHours>(
       context: context,
       builder: (_) => _QuietHoursDialog(
@@ -73,7 +84,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
-    if (settings == null || !mounted) return;
+    if (settings == null || !mounted) {
+      return;
+    }
     await platform.saveQuietHours(
       settings.enabled,
       settings.start,
@@ -97,6 +110,175 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
     );
   }
+
+  Future<void> _openAccount({bool register = false}) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ServerIdentityScreen(initialRegister: register),
+      ),
+    );
+  }
+
+  Future<void> _editAccount(ServerAccount account) async {
+    final updated = await showDialog<LocalProfile>(
+      context: context,
+      builder: (_) => _EditProfileDialog(
+        profile: LocalProfile(name: account.displayName, bio: account.bio),
+      ),
+    );
+    if (!mounted || updated == null) {
+      return;
+    }
+    await ref
+        .read(serverIdentityProvider.notifier)
+        .updateProfile(updated.name, updated.bio);
+    if (!mounted) {
+      return;
+    }
+    final identity = ref.read(serverIdentityProvider).asData?.value;
+    _message(identity?.message ?? 'Could not save account profile.');
+  }
+
+  Future<void> _signOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'Your server session will end. Your account habits and journals '
+          'stay in your account workspace. Guest Mode will open.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) {
+      return;
+    }
+    await ref.read(serverIdentityProvider.notifier).logout();
+    if (!mounted) {
+      return;
+    }
+    final current = ref.read(serverIdentityProvider).asData?.value;
+    if (current?.account != null) {
+      _message(
+        current?.message ?? 'Sign out failed. Use Account settings to remove the local session.',
+      );
+    }
+  }
+
+  Widget _serverCard(IdentityState identity) {
+    final account = identity.account!;
+    final status = switch (identity.status) {
+      IdentityStatus.verified => 'Signed in',
+      IdentityStatus.offline => 'Offline • Saved account',
+      IdentityStatus.reauthenticationRequired => 'Sign-in required',
+      IdentityStatus.guest => 'Guest',
+    };
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _purple,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const CircleAvatar(
+                radius: 26,
+                backgroundColor: Colors.white,
+                child: Icon(Icons.person_outline, size: 30, color: _ink),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      account.displayName,
+                      style: const TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: _ink,
+                      ),
+                    ),
+                    Text(account.email),
+                    Text(
+                      status,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (account.bio.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(account.bio),
+          ],
+          const SizedBox(height: 12),
+          const Text(
+            'Local workspace: this account. '
+            'Data is stored on this device. Cloud sync is not active yet.',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed:
+                _busy ||
+                    identity.busy ||
+                    identity.status != IdentityStatus.verified
+                ? null
+                : () => _perform(() => _editAccount(account)),
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Edit profile'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _guestSuggestion() => Container(
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      border: Border.all(color: const Color(0xFFE4E4E4)),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Create your HDS account',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Keep using HDS as a guest, or connect a server account. '
+          'Data transfer and cloud sync will be available in a later stage.',
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: _busy ? null : () => _openAccount(register: true),
+          child: const Text('Create account'),
+        ),
+        OutlinedButton(
+          onPressed: _busy ? null : () => _openAccount(),
+          child: const Text('Sign in'),
+        ),
+      ],
+    ),
+  );
 
   Widget _section(String title) => Padding(
     padding: const EdgeInsets.only(top: 24, bottom: 8),
@@ -145,6 +327,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(profileViewModelProvider);
+    final identity = ref.watch(serverIdentityProvider).asData?.value;
     final android = FocusLockPlatform.supported;
     return Scaffold(
       backgroundColor: Colors.white,
@@ -161,75 +344,80 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            profile.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (error, stack) => ListTile(
-                title: const Text('Could not load local profile'),
-                subtitle: const Text('Existing data has not been reset.'),
-                trailing: TextButton(
-                  onPressed: () => ref.invalidate(profileViewModelProvider),
-                  child: const Text('Retry'),
+            if (identity != null && identity.account != null)
+              _serverCard(identity)
+            else
+              profile.when(
+                loading: () => const LinearProgressIndicator(),
+                error: (error, stack) => ListTile(
+                  title: const Text('Could not load local profile'),
+                  subtitle: const Text('Existing data has not been reset.'),
+                  trailing: TextButton(
+                    onPressed: () => ref.invalidate(profileViewModelProvider),
+                    child: const Text('Retry'),
+                  ),
                 ),
-              ),
-              data: (value) => Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _purple,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const CircleAvatar(
-                          radius: 26,
-                          backgroundColor: Colors.white,
-                          child: Icon(
-                            Icons.person_outline,
-                            size: 30,
-                            color: _ink,
+                data: (value) => Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: _purple,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const CircleAvatar(
+                            radius: 26,
+                            backgroundColor: Colors.white,
+                            child: Icon(
+                              Icons.person_outline,
+                              size: 30,
+                              color: _ink,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                value.name,
-                                style: const TextStyle(
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w700,
-                                  color: _ink,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  value.name,
+                                  style: const TextStyle(
+                                    fontSize: 21,
+                                    fontWeight: FontWeight.w700,
+                                    color: _ink,
+                                  ),
                                 ),
-                              ),
-                              const Text(
-                                'Local profile • Offline',
-                                style: TextStyle(color: _ink),
-                              ),
-                            ],
+                                const Text(
+                                  'Local profile • Offline',
+                                  style: TextStyle(color: _ink),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
+                      ),
+                      if (value.bio.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(value.bio),
                       ],
-                    ),
-                    if (value.bio.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(value.bio),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => _perform(() => _edit(value)),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Edit profile'),
+                      ),
                     ],
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : () => _perform(() => _edit(value)),
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Edit profile'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            if (_busy) const LinearProgressIndicator(),
+            if (identity?.account == null) _guestSuggestion(),
+            if (_busy || identity?.busy == true)
+              const LinearProgressIndicator(),
             _section('Discipline controls'),
             _tile(
               icon: Icons.lock_outline,
@@ -269,17 +457,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ),
             _section('Account & data'),
-            _tile(
-              icon: Icons.person_outline,
-              color: _blue,
-              title: 'Account',
-              subtitle: 'Local profile only • Not signed in',
-              onTap: () => _information(
-                'Account',
-                'This version stores your profile on this device. '
-                    'Server registration and login are not connected yet.',
+            if (identity?.account != null)
+              _tile(
+                icon: Icons.person_outline,
+                color: _blue,
+                title: 'Account settings',
+                subtitle: 'Connection and session recovery',
+                onTap: _openAccount,
               ),
-            ),
+            if (identity?.account != null)
+              OutlinedButton.icon(
+                onPressed: _busy || identity?.busy == true
+                    ? null
+                    : () => _perform(_signOut),
+                icon: const Icon(Icons.logout),
+                label: const Text('Sign out'),
+              ),
             _tile(
               icon: Icons.sync_outlined,
               color: _green,
@@ -423,7 +616,9 @@ class _QuietHoursDialogState extends State<_QuietHoursDialog> {
       context: context,
       initialTime: _time(first ? _start : _end),
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted) {
+      return;
+    }
     setState(() {
       final minutes = result.hour * 60 + result.minute;
       if (first) {

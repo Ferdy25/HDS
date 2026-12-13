@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../habits/data/habit_store.dart';
 import '../../../accountability/domain/accountability.dart';
 import '../../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../../focus/data/focus_session_providers.dart';
@@ -11,6 +10,7 @@ class DailyProgressCard extends ConsumerWidget {
   final DateTime selectedDate;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final habitStore = ref.watch(habitStorePersistenceProvider).store;
     final statuses =
         ref.watch(accountabilityStatusesProvider).asData?.value ??
         const <String, AccountabilityStatus>{};

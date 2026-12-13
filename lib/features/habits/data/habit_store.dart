@@ -3,63 +3,65 @@ import 'package:flutter/material.dart';
 import '../../schedule/data/schedule_conflict_engine.dart';
 
 class HabitStore extends ChangeNotifier {
-  HabitStore() {
-    habitsByDate = {
-      '2026-11-21': [
-        {
-          'id': 'seed-20261121-1',
-          'title': 'Read 10 Pages',
-          'category': 'Personal Growth',
-          'duration': 20,
-          'startHour': 7,
-          'startMinute': 10,
-          'priority': 'Medium',
-          'completed': false,
-        },
-        {
-          'id': 'seed-20261121-2',
-          'title': 'Workout',
-          'category': 'Health',
-          'duration': 30,
-          'startHour': 7,
-          'startMinute': 30,
-          'priority': 'High',
-          'completed': false,
-        },
-        {
-          'id': 'seed-20261121-3',
-          'title': 'Learn Flutter',
-          'category': 'Learning',
-          'duration': 45,
-          'startHour': 8,
-          'startMinute': 0,
-          'priority': 'Medium',
-          'completed': false,
-        },
-      ],
-      '2026-11-22': [
-        {
-          'id': 'seed-20261122-1',
-          'title': 'Morning Walk',
-          'category': 'Health',
-          'duration': 30,
-          'startHour': 6,
-          'startMinute': 30,
-          'priority': 'High',
-          'completed': false,
-        },
-        {
-          'id': 'seed-20261122-2',
-          'title': 'Read a Book',
-          'category': 'Personal Growth',
-          'duration': 25,
-          'startHour': 7,
-          'startMinute': 0,
-          'priority': 'Low',
-          'completed': false,
-        },
-      ],
-    };
+  HabitStore({bool seed = true}) {
+    habitsByDate = seed
+        ? {
+            '2026-11-21': [
+              {
+                'id': 'seed-20261121-1',
+                'title': 'Read 10 Pages',
+                'category': 'Personal Growth',
+                'duration': 20,
+                'startHour': 7,
+                'startMinute': 10,
+                'priority': 'Medium',
+                'completed': false,
+              },
+              {
+                'id': 'seed-20261121-2',
+                'title': 'Workout',
+                'category': 'Health',
+                'duration': 30,
+                'startHour': 7,
+                'startMinute': 30,
+                'priority': 'High',
+                'completed': false,
+              },
+              {
+                'id': 'seed-20261121-3',
+                'title': 'Learn Flutter',
+                'category': 'Learning',
+                'duration': 45,
+                'startHour': 8,
+                'startMinute': 0,
+                'priority': 'Medium',
+                'completed': false,
+              },
+            ],
+            '2026-11-22': [
+              {
+                'id': 'seed-20261122-1',
+                'title': 'Morning Walk',
+                'category': 'Health',
+                'duration': 30,
+                'startHour': 6,
+                'startMinute': 30,
+                'priority': 'High',
+                'completed': false,
+              },
+              {
+                'id': 'seed-20261122-2',
+                'title': 'Read a Book',
+                'category': 'Personal Growth',
+                'duration': 25,
+                'startHour': 7,
+                'startMinute': 0,
+                'priority': 'Low',
+                'completed': false,
+              },
+            ],
+          }
+        : {};
   }
 
   // =========================================================
@@ -2058,5 +2060,3 @@ class HabitStore extends ChangeNotifier {
     notifyListeners();
   }
 }
-
-final habitStore = HabitStore();
