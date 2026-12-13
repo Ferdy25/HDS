@@ -1,3 +1,4 @@
+import 'package:hds/features/auth/presentation/identity_greeting.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,7 +30,7 @@ class HomeHeader extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text.rich(
+              const HdsIdentityRichGreeting(
                 TextSpan(
                   text: 'Hello, ',
                   children: [

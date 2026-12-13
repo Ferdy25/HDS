@@ -1,3 +1,5 @@
+import 'package:hds/features/auth/presentation/identity_greeting.dart';
+import 'package:hds/features/auth/presentation/active_workspace_identity.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hds/features/auth/presentation/guest_entry_view_model.dart';
@@ -125,6 +127,145 @@ ProviderContainer _container(_FakeRepository repo, [_GuestStore? guestStore]) {
 }
 
 void main() {
+  test('workspace identity follows entry and canonical account id', () async {
+    final repo = _FakeRepository();
+    final container = _container(repo, _GuestStore());
+    await container.read(serverIdentityProvider.future);
+    await container.read(guestEntryProvider.future);
+    expect(container.read(activeWorkspaceIdentityProvider), isNull);
+    await container.read(guestEntryProvider.notifier).setGuest(true);
+    final guest = container.read(activeWorkspaceIdentityProvider)!;
+    expect(guest.isGuest, isTrue);
+    expect(guest.accountId, isNull);
+    final vm = container.read(serverIdentityProvider.notifier);
+    await vm.authenticate(email: _account.email, password: 'test-password-123');
+    final account = container.read(activeWorkspaceIdentityProvider)!;
+    expect(account.isGuest, isFalse);
+    expect(account.accountId, _account.id);
+    expect(account.displayName, _account.displayName);
+    await vm.updateProfile('Updated', 'Bio');
+    expect(
+      container.read(activeWorkspaceIdentityProvider)?.accountId,
+      _account.id,
+    );
+    expect(
+      container.read(activeWorkspaceIdentityProvider)?.displayName,
+      'Updated',
+    );
+    await vm.logout();
+    // V9.2A routing is intentionally unchanged until data isolation ships.
+    expect(container.read(activeWorkspaceIdentityProvider), isNull);
+  });
+
+  test(
+    'saved offline account keeps its canonical workspace identity',
+    () async {
+      final repo = _FakeRepository()
+        ..saved = _session
+        ..offline = true;
+      final container = _container(repo);
+      await container.read(serverIdentityProvider.future);
+      final identity = container.read(activeWorkspaceIdentityProvider)!;
+      expect(identity.accountId, _account.id);
+      expect(identity.displayName, _account.displayName);
+    },
+  );
+
+  test(
+    'reauthentication does not resolve to guest or account workspace',
+    () async {
+      final repo = _FakeRepository()..saved = _session.markRefreshPending();
+      final container = _container(repo, _GuestStore(true));
+      await container.read(guestEntryProvider.future);
+      await container.read(serverIdentityProvider.future);
+      expect(container.read(activeWorkspaceIdentityProvider), isNull);
+    },
+  );
+
+  testWidgets('Home greeting follows authenticated name and profile updates', (
+    tester,
+  ) async {
+    final container = _container(_FakeRepository(), _GuestStore(true));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: HdsIdentityGreeting('Hello, User!')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, User!'), findsOneWidget);
+    final vm = container.read(serverIdentityProvider.notifier);
+    await vm.authenticate(email: _account.email, password: 'test-password-123');
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Test!'), findsOneWidget);
+    await vm.updateProfile('Updated', 'Bio');
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Updated!'), findsOneWidget);
+    await vm.logout();
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, User!'), findsOneWidget);
+    expect(find.text('Hello, Updated!'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('rich Home greeting preserves styling and follows account', (
+    tester,
+  ) async {
+    final container = _container(_FakeRepository(), _GuestStore(true));
+    const nameStyle = TextStyle(
+      fontWeight: FontWeight.bold,
+      color: Colors.orange,
+    );
+    const span = TextSpan(
+      text: 'Hello, ',
+      children: [
+        TextSpan(text: 'User!', style: nameStyle),
+        TextSpan(text: ' 👋'),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                HdsIdentityRichGreeting(span),
+                HdsIdentityRichText(text: span),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, User! 👋', findRichText: true), findsNWidgets(2));
+    final vm = container.read(serverIdentityProvider.notifier);
+    await vm.authenticate(email: _account.email, password: 'test-password-123');
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Test! 👋', findRichText: true), findsNWidgets(2));
+    final text = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(HdsIdentityRichGreeting),
+        matching: find.byType(Text),
+      ),
+    );
+    final child = (text.textSpan as TextSpan).children!.first as TextSpan;
+    expect(child.style, nameStyle);
+    await vm.updateProfile('Updated', 'Bio');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Hello, Updated! 👋', findRichText: true),
+      findsNWidgets(2),
+    );
+    await vm.logout();
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, User! 👋', findRichText: true), findsNWidgets(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('release refuses cleartext; emulator debug permits local API', () {
     expect(
       () => identityApiBase('http://10.0.2.2:8080', debug: false),
