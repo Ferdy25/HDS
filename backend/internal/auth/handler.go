@@ -192,7 +192,7 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	email, ok := normalizeEmail(in.Email)
+	email, ok := registrationEmail(in.Email)
 	name := strings.TrimSpace(in.DisplayName)
 	if !ok || !validPassword(in.Password) || utf8.RuneCountInString(name) > 60 {
 		fail(w, 400, "invalid_registration")
@@ -213,6 +213,28 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	// Serialize registrations targeting the same Gmail mailbox. This checks
+	// legacy aliases too; it does not merge accounts or authenticate by email.
+	if key := gmailRegistrationKey(email); key != "" {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, key); err != nil {
+			s.internal(w, "register_gmail_lock")
+			return
+		}
+		var exists bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+            SELECT 1 FROM accounts
+            WHERE lower(split_part(email,'@',2)) IN ('gmail.com','googlemail.com')
+            AND replace(split_part(lower(split_part(email,'@',1)),'+',1),'.','') || '@gmail.com' = $1
+        )`, key).Scan(&exists)
+		if err != nil {
+			s.internal(w, "register_gmail_lookup")
+			return
+		}
+		if exists {
+			fail(w, 409, "registration_unavailable")
+			return
+		}
+	}
 	a, err := scanAccount(tx.QueryRowContext(ctx, `INSERT INTO accounts(id,email,password_hash,display_name)
         VALUES(gen_random_uuid(),$1,$2,$3) RETURNING id::text,email,display_name,bio`, email, hash, name))
 	if err != nil {

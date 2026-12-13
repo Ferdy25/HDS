@@ -4,6 +4,7 @@ import 'features/focus/presentation/focus_session_host.dart';
 import 'package:flutter/material.dart';
 
 import 'features/navigation/presentation/main_navigation_screen.dart';
+import 'features/auth/presentation/startup_identity_gate.dart';
 
 class HDSApp extends StatelessWidget {
   const HDSApp({super.key});
@@ -58,8 +59,10 @@ class HDSApp extends StatelessWidget {
         dividerColor: const Color(0xFFE2E2E2),
       ),
       debugShowCheckedModeBanner: false,
-      home: const AppLockMonitor(
-        child: FocusSessionHost(child: MainNavigationScreen()),
+      home: const StartupIdentityGate(
+        child: AppLockMonitor(
+          child: FocusSessionHost(child: MainNavigationScreen()),
+        ),
       ),
     );
   }
