@@ -1,12 +1,8 @@
-import 'features/focus/presentation/app_lock_monitor.dart';
-import 'features/focus/presentation/focus_session_host.dart';
-
 import 'package:flutter/material.dart';
 
-import 'features/navigation/presentation/main_navigation_screen.dart';
-
 class HDSApp extends StatelessWidget {
-  const HDSApp({super.key});
+  const HDSApp({super.key, required this.home});
+  final Widget home;
 
   @override
   Widget build(BuildContext context) {
@@ -58,9 +54,7 @@ class HDSApp extends StatelessWidget {
         dividerColor: const Color(0xFFE2E2E2),
       ),
       debugShowCheckedModeBanner: false,
-      home: const AppLockMonitor(
-        child: FocusSessionHost(child: MainNavigationScreen()),
-      ),
+      home: home,
     );
   }
 }

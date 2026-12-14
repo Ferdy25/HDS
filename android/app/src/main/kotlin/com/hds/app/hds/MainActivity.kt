@@ -34,7 +34,61 @@ internal object FocusLockPrefs {
     const val BANNER_DEADLINE = "banner_deadline"
     const val BANNER_BREAK = "banner_break"
     const val BANNER_OPEN = "banner_open"
+    const val OWNER = "workspace_owner"
+    const val LEASE = "workspace_lease"
+    private const val IMPORTED = "workspace_guest_imported"
+    private const val NONE = "none"
     fun get(context: Context) = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+    private fun valid(owner: String) = owner == "guest" || owner == NONE ||
+        owner.matches(Regex("account_[0-9a-f]{2,192}"))
+    private fun archive(context: Context, owner: String) =
+        context.getSharedPreferences("hds_focus_workspace_$owner", Context.MODE_PRIVATE)
+    private fun write(editor: android.content.SharedPreferences.Editor, values: Map<String, *>) {
+        for ((key, value) in values) when (value) {
+            is String -> editor.putString(key, value)
+            is Boolean -> editor.putBoolean(key, value)
+            is Int -> editor.putInt(key, value)
+            is Long -> editor.putLong(key, value)
+            is Float -> editor.putFloat(key, value)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
+    }
+    private val transient = setOf(OWNER, LEASE, SESSION, DEADLINE, BREAK, ALLOW_BREAK,
+        BREAK_REQUEST_ID, BREAK_REQUEST_AT, BANNER_TITLE, BANNER_DEADLINE,
+        BANNER_BREAK, BANNER_OPEN, InterventionPrefs.WINDOWS, InterventionPrefs.ACTIVE)
+    fun select(context: Context, requested: String?, lease: String) {
+        val next = requested ?: NONE
+        check(valid(next) && lease.isNotEmpty())
+        val active = get(context)
+        // Pre-V9.2B local data was the Guest workspace.
+        val previous = active.getString(OWNER, "guest") ?: "guest"
+        check(valid(previous))
+        if (previous != NONE) {
+            val saved = archive(context, previous).edit().clear()
+            write(saved, active.all.filterKeys { it !in transient })
+            check(saved.commit())
+        }
+        val values = if (next == NONE) emptyMap<String, Any?>() else
+            archive(context, next).all.filterKeys { it !in transient }
+        val editor = active.edit().clear()
+        write(editor, values)
+        editor.putString(OWNER, next).putString(LEASE, lease)
+        check(editor.commit())
+    }
+    fun importGuest(context: Context) {
+        val active = get(context)
+        check(active.getString(OWNER, NONE)?.startsWith("account_") == true)
+        if (active.getBoolean(IMPORTED, false)) return
+        val allowed = setOf(CONSENT, SELECTED, InterventionPrefs.QUIET,
+            InterventionPrefs.QUIET_START, InterventionPrefs.QUIET_END,
+            InterventionPrefs.EVENTS, InterventionPrefs.STATE, InterventionPrefs.DAY,
+            InterventionPrefs.COUNT, InterventionPrefs.GLOBAL)
+        check(active.all.keys.none { it in allowed })
+        val editor = active.edit()
+        write(editor, archive(context, "guest").all.filterKeys { it in allowed })
+        editor.putBoolean(IMPORTED, true)
+        check(editor.commit())
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -73,12 +127,31 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy(){stopAudio();super.onDestroy()}
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        android.util.Log.i("HDSFocus", "HDS native channel version 6 registered")
+        android.util.Log.i("HDSFocus", "HDS native channel version 7 registered")
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.hds.app.hds/focus_lock").setMethodCallHandler { call, result ->
             try {
                 val prefs = FocusLockPrefs.get(this)
+                if (call.method == "selectWorkspace") {
+                    stopAudio()
+                    (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+                    FocusLockPrefs.select(this, call.argument<String>("owner"),
+                        call.argument<String>("lease") ?: error("Missing workspace lease"))
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                if (call.method != "nativeVersion") {
+                    val lease = call.argument<String>("workspaceLease")
+                    check(lease != null && lease == prefs.getString(FocusLockPrefs.LEASE, null)
+                        && prefs.getString(FocusLockPrefs.OWNER, "none") != "none") {
+                        "Inactive workspace"
+                    }
+                }
                 when (call.method) {
-                    "nativeVersion" -> result.success(6)
+                    "nativeVersion" -> result.success(7)
+                    "importGuestSettings" -> {
+                        FocusLockPrefs.importGuest(this)
+                        result.success(null)
+                    }
                     "hasConsent" -> result.success(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                     "acceptConsent" -> {
                         check(prefs.edit().putBoolean(FocusLockPrefs.CONSENT,true).commit())

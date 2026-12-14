@@ -1,3 +1,5 @@
+import '../../../core/database/workspace_key.dart';
+
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -10,11 +12,11 @@ import '../domain/creative_document.dart';
 
 final creativeRepositoryProvider = Provider<CreativeRepository>((ref) {
   return CreativeRepository(ref.watch(hdsDatabaseProvider));
-});
+}, dependencies: [hdsDatabaseProvider]);
 
 final creativeLibraryProvider = StreamProvider<List<CreativeDocument>>((ref) {
   return ref.watch(creativeRepositoryProvider).watch();
-});
+}, dependencies: [creativeRepositoryProvider]);
 
 bool isCreativeId(String id) =>
     id.startsWith('hds-book-') || id.startsWith('hds-note-');
@@ -63,7 +65,9 @@ class CreativeRepository {
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false),
   );
-  static const _keyName = 'hds.creative.journal.key.v1';
+  String get _keyName => db.workspaceKey == guestWorkspaceKey
+      ? 'hds.creative.journal.key.v1'
+      : 'hds.creative.journal.key.v1.${db.workspaceKey}';
   Future<JournalCipher>? _cipher;
   Future<void> _queue = Future<void>.value();
 
@@ -92,6 +96,9 @@ class CreativeRepository {
     );
     return JournalCipher(key);
   }
+
+  Future<void> flush() => _queue;
+  Future<JournalCipher> cipherForTransfer() => _getCipher();
 
   Future<JournalCipher> _getCipher() async {
     final pending = _cipher ??= _loadCipher();

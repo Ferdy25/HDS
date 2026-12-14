@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app.dart';
+import '../../../core/database/account_workspace.dart';
+import '../../../core/database/workspace_import.dart';
+import '../../../core/database/workspace_key.dart';
+import '../../../core/providers/database_providers.dart';
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
+import '../../accountability/presentation/widgets/accountability_monitor.dart';
+import '../../focus/data/focus_lock_platform.dart';
+import '../../focus/presentation/app_lock_monitor.dart';
+import '../../focus/presentation/focus_session_host.dart';
+import '../../journal/data/creative_repository.dart';
+import '../../navigation/presentation/main_navigation_screen.dart';
+import '../../reminder/data/habit_reminder_service.dart';
+import '../../reminder/presentation/reminder_monitor.dart';
+import '../domain/server_identity.dart';
+import 'active_workspace_identity.dart';
+import 'server_identity_view_model.dart';
+import 'startup_identity_gate.dart';
+
+/// The authentication provider lives above every workspace. The whole navigator
+/// and all account feature providers are replaced on an identity transition.
+class WorkspaceHost extends ConsumerStatefulWidget {
+  const WorkspaceHost({super.key});
+  @override
+  ConsumerState<WorkspaceHost> createState() => _WorkspaceHostState();
+}
+
+class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
+    with WidgetsBindingObserver {
+  AccountWorkspace? _active;
+  AccountWorkspace? _candidate;
+  String? _requested;
+  bool _requestedOnce = false;
+  bool _loading = true;
+  bool _choice = false;
+  bool _canImport = false;
+  bool _resumeImport = false;
+  String? _error;
+  int _generation = 0;
+  Future<void> _queue = Future<void>.value();
+  Timer? _timer;
+
+  String _lease() {
+    final random = Random.secure();
+    return List.generate(
+      24,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
+  }
+
+  void _verify() {
+    if (!mounted || _active == null) return;
+    final current = ref.read(serverIdentityProvider).asData?.value;
+    if (current?.account != null &&
+        current?.status != IdentityStatus.reauthenticationRequired &&
+        current?.busy == false) {
+      unawaited(ref.read(serverIdentityProvider.notifier).verify());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _verify();
+  }
+
+  bool _current(int generation) => mounted && generation == _generation;
+
+  void _schedule(String? key) {
+    _requestedOnce = true;
+    _requested = key;
+    final generation = ++_generation;
+    // build immediately hides the old Navigator; close after it is unmounted.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_current(generation)) return;
+      setState(() {
+        _loading = true;
+        _choice = false;
+        _error = null;
+      });
+      _queue = _queue.then((_) => _switch(key, generation));
+    });
+  }
+
+  Future<void> _switch(String? key, int generation) async {
+    if (!_current(generation)) return;
+    try {
+      await _closeOld();
+      if (!_current(generation)) return;
+      if (key == null) {
+        setState(() => _loading = false);
+        return;
+      }
+      final candidate = await AccountWorkspace.open(key, _lease());
+      if (!_current(generation)) {
+        await candidate.close();
+        return;
+      }
+      _candidate = candidate;
+      if (key != guestWorkspaceKey) {
+        final decision = await WorkspaceImport.decision(candidate.db);
+        if (!_current(generation)) return;
+        if (decision == WorkspaceImport.imported) {
+          _resumeImport = true;
+          await _finishChoice(true, generation);
+          return;
+        }
+        if (decision == null) {
+          final hasData = await WorkspaceImport.hasData(candidate.db);
+          if (!_current(generation)) return;
+          setState(() {
+            _canImport = !hasData;
+            _resumeImport = false;
+            _choice = true;
+            _loading = false;
+          });
+          return;
+        }
+        if (decision != WorkspaceImport.fresh &&
+            decision != WorkspaceImport.complete) {
+          throw StateError('Unknown workspace entry decision');
+        }
+      }
+      await _activate(candidate, generation);
+    } catch (_) {
+      await _fail(generation);
+    }
+  }
+
+  Future<void> _closeOld() async {
+    final active = _active;
+    final candidate = _candidate;
+    _active = null;
+    _candidate = null;
+    try {
+      // Invalidate native lease before letting the old database finish writes.
+      await FocusLockPlatform.selectWorkspace(null, _lease());
+    } finally {
+      try {
+        if (active != null) {
+          await active.close(wasActive: true);
+        } else {
+          await HabitReminderService.cancelDeviceNotifications();
+        }
+      } finally {
+        if (candidate != null && !identical(active, candidate)) {
+          await candidate.close();
+        }
+      }
+    }
+  }
+
+  Future<void> _activate(AccountWorkspace candidate, int generation) async {
+    if (!_current(generation)) return;
+    await FocusLockPlatform.selectWorkspace(
+      candidate.key,
+      candidate.platform.lease!,
+    );
+    if (!_current(generation)) return;
+    setState(() {
+      _active = candidate;
+      _candidate = null;
+      _choice = false;
+      _loading = false;
+      _error = null;
+    });
+  }
+
+  Future<void> _fail(int generation) async {
+    try {
+      await _closeOld();
+    } catch (_) {
+      /* Still keep UI locked. */
+    }
+    if (_current(generation)) {
+      setState(() {
+        _loading = false;
+        _choice = false;
+        _error =
+            'Could not safely open this workspace. No Guest data was deleted.';
+      });
+    }
+  }
+
+  void _choose(bool keep) {
+    if (_loading || !_choice || (keep && !_canImport)) return;
+    final generation = _generation;
+    setState(() => _loading = true);
+    _queue = _queue.then((_) => _finishChoice(keep, generation));
+  }
+
+  Future<void> _finishChoice(bool keep, int generation) async {
+    if (!_current(generation)) return;
+    final candidate = _candidate;
+    if (candidate == null) return;
+    try {
+      if (keep) {
+        if (!_resumeImport) {
+          final guest = await AccountWorkspace.open(
+            guestWorkspaceKey,
+            _lease(),
+          );
+          try {
+            await WorkspaceImport.copyGuest(
+              guest: guest.db,
+              target: candidate.db,
+              guestJournal: guest.journal,
+              accountJournal: candidate.journal,
+              guestStore: guest.store,
+            );
+          } finally {
+            await guest.close();
+          }
+        }
+        if (!_current(generation)) return;
+        await FocusLockPlatform.selectWorkspace(
+          candidate.key,
+          candidate.platform.lease!,
+        );
+        await candidate.platform.importGuestSettings();
+        await WorkspaceImport.mark(candidate.db, WorkspaceImport.complete);
+      } else {
+        await WorkspaceImport.mark(candidate.db, WorkspaceImport.fresh);
+      }
+      if (!_current(generation)) return;
+      await _activate(candidate, generation);
+    } catch (_) {
+      await _fail(generation);
+    }
+  }
+
+  Widget _loadingScreen() =>
+      const Scaffold(body: Center(child: CircularProgressIndicator()));
+
+  Widget _choiceScreen() => Scaffold(
+    appBar: AppBar(title: const Text('Your account workspace')),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Keep your Guest progress?',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _canImport
+                  ? 'Keep My Progress copies your Guest habits, history, notes and settings into this account. Your Guest data stays on this device.'
+                  : 'This account already has data. To avoid overwriting it, Guest import is unavailable. Start Fresh opens the existing account data.',
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _canImport ? () => _choose(true) : null,
+              child: const Text('Keep My Progress'),
+            ),
+            TextButton(
+              onPressed: () => _choose(false),
+              child: const Text('Start Fresh'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = ref.watch(activeWorkspaceIdentityProvider);
+    final key = identity == null
+        ? null
+        : identity.isGuest
+        ? guestWorkspaceKey
+        : accountWorkspaceKey(identity.accountId!);
+    final changed = !_requestedOnce || key != _requested;
+    if (changed) _schedule(key);
+    final active = _active;
+    if (!changed &&
+        !_loading &&
+        _error == null &&
+        active != null &&
+        active.key == key) {
+      return ProviderScope(
+        key: ValueKey(active.platform.lease),
+        overrides: [
+          hdsDatabaseProvider.overrideWithValue(active.db),
+          workspaceDateProvider.overrideWithValue(active.dateContext),
+          habitStorePersistenceProvider.overrideWithValue(active.persistence),
+          focusLockPlatformProvider.overrideWithValue(active.platform),
+          creativeRepositoryProvider.overrideWithValue(active.journal),
+          habitReminderServiceProvider.overrideWithValue(active.reminders),
+        ],
+        child: const HDSApp(
+          home: ReminderMonitor(
+            child: AccountabilityMonitor(
+              child: AppLockMonitor(
+                child: FocusSessionHost(child: MainNavigationScreen()),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget home;
+    if (changed || _loading) {
+      home = _loadingScreen();
+    } else if (_error != null) {
+      home = Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_error!),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _requestedOnce = false;
+                    _loading = true;
+                  }),
+                  child: const Text('Retry'),
+                ),
+                TextButton(
+                  onPressed: () => ref
+                      .read(serverIdentityProvider.notifier)
+                      .logout(localOnly: true),
+                  child: const Text('Sign out locally'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } else if (_choice) {
+      home = _choiceScreen();
+    } else {
+      home = StartupIdentityGate(child: _loadingScreen());
+    }
+    return HDSApp(key: const ValueKey('workspace-gate'), home: home);
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}

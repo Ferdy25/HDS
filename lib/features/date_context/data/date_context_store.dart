@@ -51,5 +51,3 @@ class DateContextStore extends ChangeNotifier {
     selectDate(DateTime.now());
   }
 }
-
-final dateContext = DateContextStore();

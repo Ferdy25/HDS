@@ -6,33 +6,37 @@ import '../../data/drift_accountability_repository.dart';
 import '../../domain/accountability.dart';
 
 final habitStorePersistenceProvider = Provider<HabitStorePersistence>((ref) {
-  throw StateError('Persistence must be initialized in main.dart');
-});
+  throw StateError('No active workspace persistence');
+}, dependencies: []);
 
 final accountabilityRepositoryProvider = Provider<AccountabilityRepository>((
   ref,
 ) {
   return DriftAccountabilityRepository(ref.watch(hdsDatabaseProvider));
-});
+}, dependencies: [hdsDatabaseProvider]);
 
 final accountabilityStatusProvider =
     StreamProvider.family<AccountabilityStatus?, String>((ref, id) {
       return ref.watch(accountabilityRepositoryProvider).watchStatus(id);
-    });
+    }, dependencies: [accountabilityRepositoryProvider]);
 
 final accountabilityStatusesProvider =
     StreamProvider<Map<String, AccountabilityStatus>>((ref) {
       return ref.watch(accountabilityRepositoryProvider).watchStatuses();
-    });
+    }, dependencies: [accountabilityRepositoryProvider]);
 
-final accountabilityViewModelProvider = Provider<AccountabilityViewModel>((
-  ref,
-) {
-  return AccountabilityViewModel(
-    ref.watch(accountabilityRepositoryProvider),
-    ref.watch(habitStorePersistenceProvider),
-  );
-});
+final accountabilityViewModelProvider = Provider<AccountabilityViewModel>(
+  (ref) {
+    return AccountabilityViewModel(
+      ref.watch(accountabilityRepositoryProvider),
+      ref.watch(habitStorePersistenceProvider),
+    );
+  },
+  dependencies: [
+    accountabilityRepositoryProvider,
+    habitStorePersistenceProvider,
+  ],
+);
 
 AccountabilityStatus statusFromMap(
   Map<String, dynamic> habit,

@@ -1,3 +1,4 @@
+import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../journal/presentation/creative_library.dart';
 
 import 'dart:convert';
@@ -17,15 +18,15 @@ final recordedHabitOutcomesProvider = StreamProvider<List<HabitOccurrence>>((
 ) {
   final db = ref.watch(hdsDatabaseProvider);
   return db.select(db.habitOccurrences).watch();
-});
+}, dependencies: [hdsDatabaseProvider]);
 final _eventsProvider = StreamProvider<List<HabitEvent>>((ref) {
   final db = ref.watch(hdsDatabaseProvider);
   return db.select(db.habitEvents).watch();
-});
+}, dependencies: [hdsDatabaseProvider]);
 final _journalsProvider = StreamProvider<List<Journal>>((ref) {
   final db = ref.watch(hdsDatabaseProvider);
   return db.select(db.journals).watch();
-});
+}, dependencies: [hdsDatabaseProvider]);
 const _orange = HabitPalette.accent;
 const _background = HabitPalette.surface;
 const _green = HabitPalette.green;
@@ -81,7 +82,7 @@ class _Lifecycle {
   final Set<String> deleted;
   final Set<String> archived;
   _Lifecycle(this.ids, this.deleted, this.archived);
-  factory _Lifecycle.read() {
+  factory _Lifecycle.read(HabitStore habitStore) {
     final s = habitStore.exportPersistenceSnapshot();
     final ids = <String>{}, deleted = <String>{}, archived = <String>{};
     void scan(dynamic value, {bool isArchived = false}) {
@@ -291,6 +292,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
   int _year = DateTime.now().year;
   @override
   Widget build(BuildContext context) {
+    final habitStore = ref.watch(habitStorePersistenceProvider).store;
     final outcomes = ref.watch(recordedHabitOutcomesProvider);
     return Scaffold(
       backgroundColor: _background,
@@ -302,7 +304,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
             error: (e, s) =>
                 const Center(child: Text('Unable to load analytics.')),
             data: (all) {
-              final lifecycle = _Lifecycle.read();
+              final lifecycle = _Lifecycle.read(habitStore);
               final terminal = all
                   .where((r) => _outcome(r) && !lifecycle.isDeleted(r))
                   .toList();
@@ -994,13 +996,14 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
   String _status = 'All';
   @override
   Widget build(BuildContext context) {
+    final habitStore = ref.watch(habitStorePersistenceProvider).store;
     final outcomes = ref.watch(recordedHabitOutcomesProvider);
     final events = ref.watch(_eventsProvider).asData?.value ?? [];
     final journals = ref.watch(_journalsProvider);
     return AnimatedBuilder(
       animation: habitStore,
       builder: (context, _) {
-        final lifecycle = _Lifecycle.read();
+        final lifecycle = _Lifecycle.read(habitStore);
         return Scaffold(
           backgroundColor: _background,
           body: SafeArea(

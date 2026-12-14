@@ -14,6 +14,8 @@ class HabitStorePersistence {
 
   bool _hydrating = false;
   bool _coordinating = false;
+  bool _closing = false;
+  Completer<void>? _projection;
 
   Future<void> _writeQueue = Future<void>.value();
 
@@ -62,7 +64,7 @@ class HabitStorePersistence {
   }
 
   void _onStoreChanged() {
-    if (_hydrating) return;
+    if (_hydrating || _closing) return;
 
     final payload = jsonEncode(store.exportPersistenceSnapshot());
 
@@ -83,9 +85,10 @@ class HabitStorePersistence {
     required Future<bool> Function(Future<void> Function()) write,
     required bool Function() apply,
   }) async {
-    if (_coordinating) return false;
+    if (_coordinating || _closing) return false;
 
     _coordinating = true;
+    _projection = Completer<void>();
 
     try {
       try {
@@ -116,10 +119,19 @@ class HabitStorePersistence {
       }
     } finally {
       _coordinating = false;
+      _projection?.complete();
+      _projection = null;
     }
   }
 
   Future<void> flush() => _writeQueue;
+
+  Future<void> shutdown() async {
+    _closing = true;
+    store.removeListener(_onStoreChanged);
+    await _projection?.future;
+    await flush();
+  }
 
   void dispose() {
     store.removeListener(_onStoreChanged);

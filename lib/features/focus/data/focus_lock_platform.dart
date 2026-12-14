@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -14,29 +15,62 @@ class LockableApp {
   });
 }
 
+final focusLockPlatformProvider = Provider<FocusLockPlatform>((ref) {
+  throw StateError('No active native workspace');
+}, dependencies: []);
+
 class FocusLockPlatform {
+  const FocusLockPlatform({this.lease});
+  final String? lease;
+
+  Map<String, Object?> _args([Map<String, Object?> args = const {}]) => {
+    ...args,
+    'workspaceLease': lease,
+  };
+
+  Future<T?> _invoke<T>(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) => _channel.invokeMethod<T>(method, _args(args));
+  Future<List<T>?> _list<T>(String method) =>
+      _channel.invokeListMethod<T>(method, _args());
+  Future<Map<K, V>?> _map<K, V>(String method) =>
+      _channel.invokeMapMethod<K, V>(method, _args());
+
+  static Future<void> selectWorkspace(String? owner, String lease) async {
+    if (supported) {
+      await _channel.invokeMethod<void>('selectWorkspace', {
+        'owner': owner,
+        'lease': lease,
+      });
+    }
+  }
+
+  Future<void> importGuestSettings() async {
+    if (supported) await _invoke<void>('importGuestSettings');
+  }
+
   static const _channel = MethodChannel('com.hds.app.hds/focus_lock');
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<bool> consented() async =>
-      supported && (await _channel.invokeMethod<bool>('hasConsent') ?? false);
+      supported && (await _invoke<bool>('hasConsent') ?? false);
   Future<void> consent() async {
-    await _channel.invokeMethod<void>('acceptConsent');
+    await _invoke<void>('acceptConsent');
   }
 
   Future<bool> enabled() async =>
-      supported &&
-      (await _channel.invokeMethod<bool>('isServiceEnabled') ?? false);
+      supported && (await _invoke<bool>('isServiceEnabled') ?? false);
   Future<void> openSettings() async {
-    await _channel.invokeMethod<void>('openAccessibilitySettings');
+    await _invoke<void>('openAccessibilitySettings');
   }
 
   Future<Set<String>> selected() async =>
-      (await _channel.invokeListMethod<String>('getSelected') ?? []).toSet();
+      (await _list<String>('getSelected') ?? []).toSet();
 
   Future<List<LockableApp>> apps() async {
-    final rows = await _channel.invokeListMethod<dynamic>('getApps') ?? [];
+    final rows = await _list<dynamic>('getApps') ?? [];
     return rows
         .whereType<Map>()
         .map(
@@ -50,9 +84,7 @@ class FocusLockPlatform {
   }
 
   Future<void> saveSelected(Set<String> packages) async {
-    if (await _channel.invokeMethod<bool>('setSelected', {
-          'packages': packages.toList(),
-        }) !=
+    if (await _invoke<bool>('setSelected', {'packages': packages.toList()}) !=
         true) {
       throw StateError('Unable to save apps');
     }
@@ -72,7 +104,7 @@ class FocusLockPlatform {
 
   Future<Map<dynamic, dynamic>?> takeBreakRequest() async {
     if (!supported) return null;
-    return _channel.invokeMapMethod<dynamic, dynamic>('takeBreakRequest');
+    return _map<dynamic, dynamic>('takeBreakRequest');
   }
 
   Future<void> syncIntervention(
@@ -80,16 +112,16 @@ class FocusLockPlatform {
     int activeUntil,
   ) async {
     if (!supported) return;
-    await _channel.invokeMethod<void>('setInterventionWindows', {
+    await _invoke<void>('setInterventionWindows', {
       'windows': windows,
       'activeUntil': activeUntil,
     });
   }
 
   Future<Map<dynamic, dynamic>> quietHours() async =>
-      await _channel.invokeMapMethod<dynamic, dynamic>('getQuietHours') ?? {};
+      await _map<dynamic, dynamic>('getQuietHours') ?? {};
   Future<void> saveQuietHours(bool enabled, int start, int end) async {
-    await _channel.invokeMethod<void>('setQuietHours', {
+    await _invoke<void>('setQuietHours', {
       'enabled': enabled,
       'start': start,
       'end': end,
@@ -97,26 +129,22 @@ class FocusLockPlatform {
   }
 
   Future<List<dynamic>> interventionEvents() async =>
-      await _channel.invokeListMethod<dynamic>('getInterventionEvents') ?? [];
+      await _list<dynamic>('getInterventionEvents') ?? [];
   Future<void> acknowledgeEvents(List<String> ids) async {
-    await _channel.invokeMethod<void>('ackInterventionEvents', {'ids': ids});
+    await _invoke<void>('ackInterventionEvents', {'ids': ids});
   }
 
   Future<void> audio(String mode, {int deadline = 0}) async {
     if (supported) {
-      await _channel.invokeMethod<void>('focusAudio', {
-        'mode': mode,
-        'deadline': deadline,
-      });
+      await _invoke<void>('focusAudio', {'mode': mode, 'deadline': deadline});
     }
   }
 
   Future<bool> takeBannerOpen() async =>
-      supported &&
-      (await _channel.invokeMethod<bool>('takeBannerOpen') ?? false);
+      supported && (await _invoke<bool>('takeBannerOpen') ?? false);
   Future<void> syncBanner(String title, int deadline, int breakUntil) async {
     if (supported) {
-      await _channel.invokeMethod<void>('setFocusBanner', {
+      await _invoke<void>('setFocusBanner', {
         'title': title,
         'deadline': deadline,
         'breakUntil': breakUntil,
@@ -129,7 +157,7 @@ class FocusLockPlatform {
     final args =
         window?.toArguments() ??
         {'sessionId': '', 'deadline': 0, 'breakUntil': 0};
-    if (await _channel.invokeMethod<bool>('setSession', args) != true) {
+    if (await _invoke<bool>('setSession', args) != true) {
       throw StateError('App Lock sync failed');
     }
   }

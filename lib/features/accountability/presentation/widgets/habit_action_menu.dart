@@ -12,6 +12,7 @@ Future<void> showHabitActionMenu(
   Map<String, dynamic> habit,
   DateTime date,
 ) async {
+  final platform = ref.read(focusLockPlatformProvider);
   final vm = ref.read(accountabilityViewModelProvider);
   final target = AccountabilityTarget.fromHabit(habit, date);
   var status = await vm.repository.readStatus(target);
@@ -86,7 +87,7 @@ Future<void> showHabitActionMenu(
                 (high || settings['appLockEnabled'] == true) &&
                 (action == AccountabilityAction.start ||
                     action == AccountabilityAction.recover)) {
-              final problem = await FocusLockPlatform().readinessProblem();
+              final problem = await platform.readinessProblem();
               if (problem != null) {
                 if (context.mounted) setState(() => error = problem);
                 return;

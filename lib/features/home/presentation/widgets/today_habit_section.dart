@@ -23,6 +23,10 @@ class TodayHabitSection extends ConsumerStatefulWidget {
 }
 
 class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
+  late final HabitStore habitStore = ref
+      .read(habitStorePersistenceProvider)
+      .store;
+
   @override
   void initState() {
     super.initState();
