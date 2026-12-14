@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../reminder/data/habit_reminder_service.dart';
 import '../../../focus/data/focus_lock_platform.dart';
 import '../../../focus/presentation/focus_lock_settings.dart';
+import '../../../auth/presentation/feature_permissions.dart';
 
 Map<String, dynamic> normalizeHabitSettings(
   Map<String, dynamic> values,
@@ -19,24 +20,57 @@ Map<String, dynamic> normalizeHabitSettings(
   };
 }
 
-class HabitExecutionSettings extends ConsumerWidget {
+class HabitExecutionSettings extends ConsumerStatefulWidget {
   final String priority;
   final Map<String, dynamic> values;
   final ValueChanged<Map<String, dynamic>> onChanged;
+  final ValueChanged<String>? onPermissionRequested;
   final bool enabled;
   const HabitExecutionSettings({
     super.key,
     required this.priority,
     required this.values,
     required this.onChanged,
+    this.onPermissionRequested,
     this.enabled = true,
   });
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HabitExecutionSettings> createState() =>
+      _HabitExecutionSettingsState();
+}
+
+class _HabitExecutionSettingsState
+    extends ConsumerState<HabitExecutionSettings> {
+  bool _requesting = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final priority = widget.priority;
+    final enabled = widget.enabled && !_requesting;
     final high = priority == 'High';
-    final v = normalizeHabitSettings(values, priority);
-    void change(String key, bool value) =>
-        onChanged(normalizeHabitSettings({...v, key: value}, priority));
+    final v = normalizeHabitSettings(widget.values, priority);
+    Future<void> change(String key, bool value) async {
+      if (_requesting) return;
+      widget.onChanged(normalizeHabitSettings({...v, key: value}, priority));
+      if (!value || !FocusLockPlatform.supported) return;
+      widget.onPermissionRequested?.call(key);
+      setState(() => _requesting = true);
+      try {
+        final platform = ref.read(focusLockPlatformProvider);
+        if (key == 'reminderEnabled') {
+          await requestReminderAccess(
+            context,
+            ref.read(habitReminderServiceProvider),
+            platform,
+          );
+        } else if (key == 'appLockEnabled' || key == 'focusEnabled') {
+          await requestAppLockAccess(context, platform);
+        }
+      } finally {
+        if (mounted) setState(() => _requesting = false);
+      }
+    }
+
     Widget toggle(
       String key,
       String title,
@@ -100,26 +134,16 @@ class HabitExecutionSettings extends ConsumerWidget {
             label: const Text('Enable exact reminder permissions'),
             onPressed: enabled
                 ? () async {
+                    setState(() => _requesting = true);
                     try {
-                      final reminder = ref.read(habitReminderServiceProvider);
-                      final message = await reminder.requestPermissions(
+                      await requestReminderAccess(
+                        context,
+                        ref.read(habitReminderServiceProvider),
+                        ref.read(focusLockPlatformProvider),
                         exact: true,
                       );
-                      await reminder.sync();
-                      if (context.mounted && message != null) {
-                        ScaffoldMessenger.of(context)
-                            .showSnackBar(SnackBar(content: Text(message)));
-                      }
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Check Alarms & reminders permission in Android Settings.',
-                            ),
-                          ),
-                        );
-                      }
+                    } finally {
+                      if (mounted) setState(() => _requesting = false);
                     }
                   }
                 : null,

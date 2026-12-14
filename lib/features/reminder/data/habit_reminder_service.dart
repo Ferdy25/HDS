@@ -76,6 +76,18 @@ class HabitReminderService {
     );
   }
 
+  Future<({bool notifications, bool exact})> readPermissionStatus() async {
+    if (!_isAndroid) {
+      return (notifications: false, exact: false);
+    }
+    await initialize();
+    final android = _android;
+    return (
+      notifications: await android?.areNotificationsEnabled() == true,
+      exact: await android?.canScheduleExactNotifications() == true,
+    );
+  }
+
   Future<String?> requestPermissions({bool exact = false}) async {
     if (!_isAndroid) return 'Reminders require Android.';
 

@@ -177,6 +177,11 @@ class MainActivity : FlutterActivity() {
                         result.success(prefs.edit().putStringSet(FocusLockPrefs.SELECTED,requested.toSet().intersect(eligible)).commit())
                     }
                     "isServiceEnabled" -> result.success(serviceEnabled())
+                    "openNotificationSettings" -> {
+                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                        result.success(null)
+                    }
                     "openAccessibilitySettings" -> {
                         check(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

@@ -58,7 +58,6 @@ class _ReminderMonitorState extends ConsumerState<ReminderMonitor>
   Future<void> _start() async {
     try {
       await _service.initialize();
-      await _service.requestPermissions();
       await _service.sync();
     } catch (error) {
       debugPrint('Reminder initialization failed: $error');

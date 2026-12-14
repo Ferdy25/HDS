@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/accountability.dart';
 import '../viewmodels/accountability_viewmodel.dart';
 import '../../../focus/data/focus_lock_platform.dart';
+import '../../../auth/presentation/feature_permissions.dart';
 import '../../../focus/data/focus_session_providers.dart';
 
 Future<void> showHabitActionMenu(
@@ -87,6 +88,8 @@ Future<void> showHabitActionMenu(
                 (high || settings['appLockEnabled'] == true) &&
                 (action == AccountabilityAction.start ||
                     action == AccountabilityAction.recover)) {
+              await requestAppLockAccess(context, platform);
+              if (!context.mounted) return;
               final problem = await platform.readinessProblem();
               if (problem != null) {
                 if (context.mounted) setState(() => error = problem);
@@ -158,6 +161,11 @@ Future<void> showHabitActionMenu(
             error = null;
           });
           try {
+            if (FocusLockPlatform.supported &&
+                settings['appLockEnabled'] == true) {
+              await requestAppLockAccess(context, platform);
+              if (!context.mounted) return;
+            }
             final focusVm = ref.read(focusSessionViewModelProvider);
             final result = fullRemaining
                 ? await focusVm.continueRemaining(target)

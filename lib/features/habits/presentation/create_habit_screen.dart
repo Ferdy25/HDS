@@ -8,6 +8,7 @@ import 'widgets/habit_wheel_time_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'widgets/habit_execution_settings.dart';
+import '../../auth/presentation/feature_permissions.dart';
 
 import '../data/habit_store.dart';
 import '../../schedule/data/schedule_conflict_engine.dart';
@@ -63,6 +64,8 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   ];
 
   final List<String> _priorities = ['High', 'Low'];
+  final Set<String> _permissionRequested = {};
+  bool _priorityPermissionBusy = false;
   Map<String, dynamic> _executionSettings = const {
     'reminderEnabled': true,
     'focusEnabled': false,
@@ -299,6 +302,16 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
       values: _executionSettings,
       enabled: !_isSaving,
       onChanged: (v) => setState(() => _executionSettings = v),
+      onPermissionRequested: (key) {
+        if (key == 'focusEnabled' || key == 'appLockEnabled') {
+          _permissionRequested.addAll([
+            'appLockEnabled',
+            'antiInterventionEnabled',
+          ]);
+        } else {
+          _permissionRequested.add(key);
+        }
+      },
     ),
   ];
 
@@ -864,10 +877,23 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
               child: Padding(
                 padding: EdgeInsets.only(right: priority == 'Low' ? 0 : 8),
                 child: InkWell(
-                  onTap: () {
-                    setState(() {
-                      _priority = priority;
-                    });
+                  onTap: () async {
+                    if (_priorityPermissionBusy || _isSaving) return;
+                    final newlyHigh = priority == 'High' && _priority != 'High';
+                    setState(() => _priority = priority);
+                    if (!newlyHigh) return;
+                    _priorityPermissionBusy = true;
+                    _permissionRequested.addAll([
+                      'appLockEnabled',
+                      'antiInterventionEnabled',
+                    ]);
+                    try {
+                      await requestHabitFeaturePermissions(context, {
+                        'appLockEnabled': true,
+                      });
+                    } finally {
+                      _priorityPermissionBusy = false;
+                    }
                   },
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
@@ -1274,7 +1300,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   // =========================================================
 
   Future<void> _saveHabit() async {
-    if (_isSaving) return;
+    if (_isSaving || _priorityPermissionBusy) return;
 
     if (!_validate()) return;
 
@@ -1285,6 +1311,16 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
     });
 
     try {
+      final requested = normalizeHabitSettings(_executionSettings, _priority);
+      await requestHabitFeaturePermissions(context, {
+        for (final key in [
+          'reminderEnabled',
+          'appLockEnabled',
+          'antiInterventionEnabled',
+        ])
+          key: requested[key] == true && !_permissionRequested.contains(key),
+      });
+      if (!mounted) return;
       final title = _titleController.text.trim();
 
       final effectiveDate = _effectiveStartDate;

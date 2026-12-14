@@ -22,6 +22,7 @@ import '../domain/server_identity.dart';
 import 'active_workspace_identity.dart';
 import 'server_identity_view_model.dart';
 import 'startup_identity_gate.dart';
+import 'permission_onboarding.dart';
 
 /// The authentication provider lives above every workspace. The whole navigator
 /// and all account feature providers are replaced on an identity transition.
@@ -307,11 +308,16 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           creativeRepositoryProvider.overrideWithValue(active.journal),
           habitReminderServiceProvider.overrideWithValue(active.reminders),
         ],
-        child: const HDSApp(
-          home: ReminderMonitor(
-            child: AccountabilityMonitor(
-              child: AppLockMonitor(
-                child: FocusSessionHost(child: MainNavigationScreen()),
+        child: HDSApp(
+          home: PermissionOnboarding(
+            workspaceKey: active.key,
+            reminders: active.reminders,
+            platform: active.platform,
+            child: const ReminderMonitor(
+              child: AccountabilityMonitor(
+                child: AppLockMonitor(
+                  child: FocusSessionHost(child: MainNavigationScreen()),
+                ),
               ),
             ),
           ),
