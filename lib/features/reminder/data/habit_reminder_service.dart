@@ -159,7 +159,12 @@ class HabitReminderService {
         android: AndroidInitializationSettings('ic_habit_reminder'),
       ),
     );
-    await plugin.cancelAll();
+    final pending = await plugin.pendingNotificationRequests();
+    for (final item in pending) {
+      if (item.payload?.startsWith(payloadPrefix) == true) {
+        await plugin.cancel(id: item.id);
+      }
+    }
   }
 
   Future<void> _sync() async {

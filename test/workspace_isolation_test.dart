@@ -35,6 +35,62 @@ Future<void> _habit(HdsDatabase db, String id, String title) async {
 }
 
 void main() {
+  test(
+    'import reloads an already attached account HabitStore before activation',
+    () async {
+      final guest = _memory(guestWorkspaceKey);
+      final account = _memory(accountWorkspaceKey('a'));
+      addTearDown(guest.close);
+      addTearDown(account.close);
+      final source = HabitStore(seed: false);
+      final destination = HabitStore(seed: false);
+      final sourcePersistence = await HabitStorePersistence.attach(
+        db: guest,
+        store: source,
+      );
+      addTearDown(() async {
+        await sourcePersistence.shutdown();
+        source.dispose();
+      });
+      final destinationPersistence = await HabitStorePersistence.attach(
+        db: account,
+        store: destination,
+      );
+      addTearDown(() async {
+        await destinationPersistence.shutdown();
+        destination.dispose();
+      });
+      final key = await AesGcm.with256bits().newSecretKey();
+      source.restorePersistenceSnapshot({
+        'habitsByDate': {
+          '2026-12-14': [
+            {'id': 'guest-test', 'title': 'Imported habit'},
+          ],
+        },
+      });
+      await sourcePersistence.flush();
+      expect(destination.habitsByDate, isEmpty);
+      await WorkspaceImport.copyGuest(
+        guest: guest,
+        target: account,
+        guestJournal: CreativeRepository(guest, keyLoader: () async => key),
+        accountJournal: CreativeRepository(account, keyLoader: () async => key),
+        guestStore: source,
+      );
+      expect(destination.habitsByDate, isEmpty);
+      await destinationPersistence.reloadAfterImport();
+      expect(
+        destination.habitsByDate['2026-12-14']?.single['title'],
+        'Imported habit',
+      );
+      expect(
+        source.habitsByDate['2026-12-14']?.single['title'],
+        'Imported habit',
+      );
+      expect(await WorkspaceImport.decision(account), WorkspaceImport.imported);
+    },
+  );
+
   test('canonical account IDs map to distinct safe workspace names', () {
     expect(
       accountWorkspaceKey('account-a'),

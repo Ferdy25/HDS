@@ -225,6 +225,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           }
         }
         if (!_current(generation)) return;
+        // Import wrote the snapshot directly to Drift, not the live HabitStore.
+        // Refresh the candidate before exposing any feature provider or native state.
+        await candidate.persistence.reloadAfterImport();
+        if (!_current(generation)) return;
         await FocusLockPlatform.selectWorkspace(
           candidate.key,
           candidate.platform.lease!,

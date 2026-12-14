@@ -124,6 +124,15 @@ class HabitStorePersistence {
     }
   }
 
+  // Only called before the account workspace is mounted, after local import.
+  Future<void> reloadAfterImport() async {
+    if (_closing || _coordinating) {
+      throw StateError('Cannot reload a busy or closed workspace');
+    }
+    await flush();
+    await _hydrate();
+  }
+
   Future<void> flush() => _writeQueue;
 
   Future<void> shutdown() async {
