@@ -71,7 +71,7 @@ Riverpod provides reactive state updates and dependency injection. Drift and SQL
 6. Build and run the application:
 
    ```bash
-   flutter run
+   flutter run --dart-define=HDS_API_BASE_URL=http://10.0.2.2:8080
    ```
 
    If multiple devices are connected, select the intended device or use `flutter run -d <device-id>`.
@@ -97,7 +97,7 @@ If native code or plugins change, stop the running application and perform a ful
 ```bash
 flutter clean
 flutter pub get
-flutter run
+flutter run --dart-define=HDS_API_BASE_URL=http://10.0.2.2:8080
 ```
 
 Avoid uninstalling the app unnecessarily, as this can remove local data and journal encryption keys.
