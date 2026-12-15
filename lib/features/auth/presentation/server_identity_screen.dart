@@ -28,6 +28,11 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   final _name = TextEditingController();
+  final _code = TextEditingController();
+  final _linkPassword = TextEditingController();
+  bool _reset = false;
+  bool get _googleEnabled =>
+      const String.fromEnvironment('HDS_GOOGLE_CLIENT_ID').isNotEmpty;
   late bool _register = widget.initialRegister;
   bool _choosingGuest = false;
   bool _obscure = true;
@@ -41,6 +46,8 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
     _password.dispose();
     _confirm.dispose();
     _name.dispose();
+    _code.dispose();
+    _linkPassword.dispose();
     super.dispose();
   }
 
@@ -52,9 +59,26 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
     final email = _email.text;
     final password = _password.text;
     final name = _register ? _name.text : null;
+    final code = _code.text.trim();
     _password.clear();
     _confirm.clear();
-    await _vm.authenticate(email: email, password: password, name: name);
+    if (_reset) {
+      await _vm.resetPassword(email, code, password);
+      if (mounted &&
+          ref.read(serverIdentityProvider).asData?.value.message ==
+              'Password reset. Sign in with your new password.') {
+        _code.clear();
+        setState(() => _reset = false);
+      }
+      return;
+    }
+    _code.clear();
+    await _vm.authenticate(
+      email: email,
+      password: password,
+      name: name,
+      code: _register ? code : null,
+    );
     if (!mounted || widget.startup) {
       return;
     }
@@ -64,6 +88,62 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
         ModalRoute.of(context)?.isCurrent == true) {
       Navigator.of(context).pop();
     }
+  }
+
+  Future<void> _sendCode(String purpose, {String? email}) async {
+    final address = email ?? _email.text;
+    final issue = validateIdentityEmail(
+      address,
+      registration: purpose == 'register',
+    );
+    if (issue != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(issue)));
+      return;
+    }
+    await _vm.requestEmailCode(purpose, address);
+  }
+
+  String? _validateCode(String? code) =>
+      RegExp(r'^[0-9]{6}$').hasMatch((code ?? '').trim())
+      ? null
+      : 'Enter the six-digit code.';
+
+  Future<void> _googleLogin() async {
+    await _vm.authenticate(email: '', password: '', google: true);
+    if (!mounted || widget.startup) {
+      return;
+    }
+    final value = ref.read(serverIdentityProvider).asData?.value;
+    if (value?.status == IdentityStatus.verified &&
+        value?.account != null &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _verifyCode() async {
+    final issue = _validateCode(_code.text);
+    if (issue != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(issue)));
+      return;
+    }
+    final code = _code.text.trim();
+    _code.clear();
+    await _vm.verifyEmailCode(code);
+  }
+
+  Future<void> _linkGoogle() async {
+    final password = _linkPassword.text;
+    _linkPassword.clear();
+    if (password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter your current HDS password.')),
+      );
+      return;
+    }
+    await _vm.linkGoogle(password);
   }
 
   Future<void> _edit(ServerAccount account) async {
@@ -195,13 +275,19 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          _register ? 'Create your account' : 'Welcome back',
+          _reset
+              ? 'Reset password'
+              : _register
+              ? 'Create your account'
+              : 'Welcome back',
           style: Theme.of(context).textTheme.headlineMedium
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
         Text(
-          _register
+          _reset
+              ? 'Request a code using your verified email address.'
+              : _register
               ? 'Start building a more consistent routine.'
               : 'Continue building your discipline.',
         ),
@@ -232,6 +318,23 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
           ),
           validator: (v) => validateIdentityEmail(v, registration: _register),
         ),
+        if (_register || _reset) ...[
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: value.busy
+                ? null
+                : () => _sendCode(_reset ? 'reset' : 'register'),
+            child: const Text('Send email code'),
+          ),
+          TextFormField(
+            controller: _code,
+            enabled: !value.busy,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: _field('Verification code', Icons.numbers),
+            validator: _validateCode,
+          ),
+        ],
         const SizedBox(height: 14),
         TextFormField(
           controller: _password,
@@ -239,11 +342,11 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
           autocorrect: false,
           enableSuggestions: false,
           obscureText: _obscure,
-          textInputAction: _register
+          textInputAction: _register || _reset
               ? TextInputAction.next
               : TextInputAction.done,
           decoration: _field(
-            'Password',
+            _reset ? 'New password' : 'Password',
             Icons.lock_outline,
             suffix: IconButton(
               tooltip: _obscure ? 'Show password' : 'Hide password',
@@ -252,9 +355,9 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
             ),
           ),
           validator: (v) =>
-              validateIdentityPassword(v, registration: _register),
+              validateIdentityPassword(v, registration: _register || _reset),
         ),
-        if (_register) ...[
+        if (_register || _reset) ...[
           const SizedBox(height: 8),
           Text(
             'Use at least 12 characters. A long, unique passphrase works well.',
@@ -295,7 +398,13 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
             ),
           ),
           onPressed: value.busy || _choosingGuest ? null : _submit,
-          child: Text(_register ? 'Create test account' : 'Sign in'),
+          child: Text(
+            _reset
+                ? 'Reset password'
+                : _register
+                ? 'Create account'
+                : 'Sign in',
+          ),
         ),
         TextButton(
           onPressed: value.busy
@@ -304,23 +413,44 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
                   _form.currentState?.reset();
                   _password.clear();
                   _confirm.clear();
+                  _code.clear();
                   setState(() {
-                    _register = !_register;
+                    if (_reset) {
+                      _reset = false;
+                    } else {
+                      _register = !_register;
+                    }
                     _obscure = true;
                     _obscureConfirm = true;
                   });
                 },
           child: Text(
-            _register
+            _reset
+                ? 'Back to sign in'
+                : _register
                 ? 'Already have an account? Sign in'
                 : 'Create an account',
           ),
         ),
-        if (_register)
-          const Text(
-            'Development registration only. Email ownership is not verified yet.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12),
+        if (!_register && !_reset) ...[
+          TextButton(
+            onPressed: value.busy
+                ? null
+                : () {
+                    _password.clear();
+                    _confirm.clear();
+                    _code.clear();
+                    setState(() => _reset = true);
+                  },
+            child: const Text('Forgot password?'),
+          ),
+        ],
+        if (_googleEnabled && !_reset)
+          OutlinedButton(
+            onPressed: value.busy || _choosingGuest ? null : _googleLogin,
+            child: Text(
+              _register ? 'Sign up with Google' : 'Continue with Google',
+            ),
           ),
       ],
     ),
@@ -372,6 +502,45 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
           icon: const Icon(Icons.edit_outlined),
           label: const Text('Edit account profile'),
         ),
+        if (value.status == IdentityStatus.verified) ...[
+          const SizedBox(height: 12),
+          const Text('Verify email for password recovery and account linking.'),
+          OutlinedButton(
+            onPressed: value.busy
+                ? null
+                : () => _sendCode('verify', email: account.email),
+            child: const Text('Send verification code'),
+          ),
+          TextField(
+            controller: _code,
+            enabled: !value.busy,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: _field('Verification code', Icons.numbers),
+          ),
+          OutlinedButton(
+            onPressed: value.busy ? null : _verifyCode,
+            child: const Text('Verify email'),
+          ),
+          if (_googleEnabled) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Link Google using your current HDS password and matching Google account. An additional email code may be required for non-Gmail addresses.',
+            ),
+            TextField(
+              controller: _linkPassword,
+              enabled: !value.busy,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: _field('Current HDS password', Icons.lock_outline),
+            ),
+            OutlinedButton(
+              onPressed: value.busy ? null : _linkGoogle,
+              child: const Text('Link Google account'),
+            ),
+          ],
+        ],
         FilledButton.icon(
           onPressed: value.busy ? null : _signOut,
           icon: const Icon(Icons.logout),
@@ -427,8 +596,7 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
                     _account(value),
                     const SizedBox(height: 12),
                     const Text(
-                      'This server account is not linked to your local data yet. '
-                      'Habits and journals stay in their own workspace.',
+                      'Habits and journals stay in their own account workspace.',
                     ),
                   ],
                 ],
@@ -453,8 +621,8 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
               ),
             const SizedBox(height: 8),
             const Text(
-              'Local data stays on this device. Account data transfer and '
-              'cloud synchronization are not enabled in this build.',
+              'Local data stays on this device. Cloud synchronization '
+              'is not enabled in this build.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12),
             ),

@@ -133,7 +133,12 @@ class MainActivity : FlutterActivity() {
                 val prefs = FocusLockPrefs.get(this)
                 if (call.method == "selectWorkspace") {
                     stopAudio()
-                    (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
+                    // Remove only visible habit reminders from the previous workspace.
+                    // Dart drains its reminder queue and cancels pending habit reminders.
+                    val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    notifications.activeNotifications
+                        .filter { it.notification.channelId == "hds_habit_reminders" }
+                        .forEach { notifications.cancel(it.tag, it.id) }
                     FocusLockPrefs.select(this, call.argument<String>("owner"),
                         call.argument<String>("lease") ?: error("Missing workspace lease"))
                     result.success(null)
@@ -172,6 +177,11 @@ class MainActivity : FlutterActivity() {
                         result.success(prefs.edit().putStringSet(FocusLockPrefs.SELECTED,requested.toSet().intersect(eligible)).commit())
                     }
                     "isServiceEnabled" -> result.success(serviceEnabled())
+                    "openNotificationSettings" -> {
+                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                        result.success(null)
+                    }
                     "openAccessibilitySettings" -> {
                         check(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

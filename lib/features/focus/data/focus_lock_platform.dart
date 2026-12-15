@@ -62,6 +62,10 @@ class FocusLockPlatform {
 
   Future<bool> enabled() async =>
       supported && (await _invoke<bool>('isServiceEnabled') ?? false);
+  Future<void> openNotificationSettings() async {
+    await _invoke<void>('openNotificationSettings');
+  }
+
   Future<void> openSettings() async {
     await _invoke<void>('openAccessibilitySettings');
   }

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 
 import '../data/focus_lock_platform.dart';
+import '../../auth/presentation/feature_permissions.dart';
 
 Future<void> showFocusLockSettings(BuildContext context) async {
   final platform = ProviderScope.containerOf(
@@ -9,30 +10,10 @@ Future<void> showFocusLockSettings(BuildContext context) async {
     listen: false,
   ).read(focusLockPlatformProvider);
   try {
-    if (!await platform.consented()) {
-      if (!context.mounted) return;
-      final agreed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('App Lock permission'),
-          content: const Text(
-            'HDS uses Android Accessibility to detect the foreground app package and show a blocking screen over apps you choose during focus or prompt you about pending habits when you enable Anti-Intervention. It does not read screen contents, messages, or passwords. App selection and the focus deadline are stored locally; no app activity is uploaded. You can disable the service anytime in Android Settings.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Not now'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Agree & continue'),
-            ),
-          ],
-        ),
-      );
-      if (agreed != true) return;
-      await platform.consent();
-    }
+    if (!FocusLockPlatform.supported) return;
+    await requestAppLockAccess(context, platform);
+    if (!context.mounted) return;
+    if (!await platform.consented()) return;
     if (!context.mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const FocusLockSettingsScreen()),
@@ -58,6 +39,7 @@ class _FocusLockSettingsScreenState
     with WidgetsBindingObserver {
   late final FocusLockPlatform _platform;
   List<LockableApp> _apps = [];
+  String _query = '';
   Set<String> _selected = {};
   bool _loading = true;
   bool _enabled = false;
@@ -78,7 +60,10 @@ class _FocusLockSettingsScreenState
       final enabled = await _platform.enabled();
       if (mounted) {
         setState(() {
-          _apps = apps;
+          _apps = [...apps]
+            ..sort(
+              (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+            );
           _selected = selected.intersection(
             apps.map((a) => a.packageName).toSet(),
           );
@@ -208,173 +193,214 @@ class _FocusLockSettingsScreenState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.white,
-    appBar: AppBar(
-      title: const Text('App Lock'),
+  Widget build(BuildContext context) {
+    final visible = filterLockableApps(_apps, _query);
+    return Scaffold(
       backgroundColor: Colors.white,
-    ),
-    body: SafeArea(
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        _enabled
-                            ? 'Accessibility service enabled'
-                            : 'Accessibility service is off',
-                        style: TextStyle(
-                          color: _enabled
-                              ? Colors.green
-                              : Colors.orange.shade900,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          try {
-                            await _platform.openSettings();
-                          } catch (_) {
-                            if (mounted) {
-                              setState(
-                                () =>
-                                    _error = 'Unable to open Android Settings.',
-                              );
-                            }
-                          }
-                        },
-                        icon: const Icon(Icons.settings_outlined),
-                        label: const Text('Accessibility settings'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _quietHours,
-                        icon: const Icon(Icons.bedtime_outlined),
-                        label: const Text('Quiet hours'),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Choose distracting apps · ${_selected.length} selected',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      const Text(
-                        'Your app selection is shared across habits. Essential system controls, dialer and launcher are excluded. Other built-in apps can be selected.',
-                      ),
-                      if (_error != null)
-                        Text(
-                          _error!,
-                          style: const TextStyle(color: Colors.red),
-                        ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: _apps.isEmpty
-                      ? const Center(child: Text('No eligible installed apps.'))
-                      : GridView.builder(
-                          padding: const EdgeInsets.all(20),
-                          itemCount: _apps.length,
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 4,
-                                crossAxisSpacing: 10,
-                                mainAxisSpacing: 10,
-                                childAspectRatio: .9,
-                              ),
-                          itemBuilder: (context, index) {
-                            final app = _apps[index];
-                            final selected = _selected.contains(
-                              app.packageName,
-                            );
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: _saving
-                                  ? null
-                                  : () => setState(() {
-                                      if (selected) {
-                                        _selected.remove(app.packageName);
-                                      } else {
-                                        _selected.add(app.packageName);
-                                      }
-                                    }),
-                              child: Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? const Color(0xFFFFDBA6)
-                                      : Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: selected
-                                        ? const Color(0xFFC44F00)
-                                        : Colors.grey.shade300,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        if (app.icon != null)
-                                          Image.memory(
-                                            app.icon!,
-                                            width: 44,
-                                            height: 44,
-                                          )
-                                        else
-                                          const Icon(Icons.apps, size: 44),
-                                        if (selected)
-                                          const Positioned(
-                                            right: -4,
-                                            bottom: -4,
-                                            child: CircleAvatar(
-                                              radius: 11,
-                                              backgroundColor: Color(
-                                                0xFFC44F00,
-                                              ),
-                                              child: Icon(
-                                                Icons.lock,
-                                                size: 12,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      app.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
+      appBar: AppBar(
+        title: const Text('App Lock'),
+        backgroundColor: Colors.white,
+      ),
+      body: SafeArea(
+        bottom: false,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Card(
+                            color: const Color(0xFFFFF5EB),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        _enabled
+                                            ? Icons.verified_user_outlined
+                                            : Icons.info_outline,
+                                        color: _enabled
+                                            ? Colors.green
+                                            : const Color(0xFFC44F00),
                                       ),
-                                    ),
-                                  ],
-                                ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _enabled
+                                              ? 'Accessibility service enabled'
+                                              : 'Accessibility service is off',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: () async {
+                                          await requestAppLockAccess(
+                                            context,
+                                            _platform,
+                                          );
+                                          if (mounted) {
+                                            await _refreshPermission();
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.settings_outlined,
+                                        ),
+                                        label: const Text('Permissions'),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: _quietHours,
+                                        icon: const Icon(
+                                          Icons.bedtime_outlined,
+                                        ),
+                                        label: const Text('Quiet hours'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
-                            );
-                          },
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _saving ? null : _save,
-                      child: Text(_saving ? 'Saving...' : 'Save selection'),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                            decoration: InputDecoration(
+                              hintText: 'Search apps',
+                              prefixIcon: const Icon(Icons.search),
+                              filled: true,
+                              fillColor: const Color(0xFFF7F7F7),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '${_selected.length} selected · ${visible.length} apps',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const Text(
+                            'Your app selection is shared across habits in this workspace. Essential system controls, dialer and launcher are excluded.',
+                          ),
+                          if (_error != null)
+                            Text(
+                              _error!,
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
+                  if (visible.isEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(
+                          child: Text(
+                            _apps.isEmpty
+                                ? 'No eligible installed apps.'
+                                : 'No matching apps.',
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                      sliver: SliverList.builder(
+                        itemCount: visible.length,
+                        itemBuilder: (context, index) {
+                          final app = visible[index];
+                          final selected = _selected.contains(app.packageName);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Material(
+                              color: selected
+                                  ? const Color(0xFFFFE8D2)
+                                  : Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(
+                                  color: selected
+                                      ? const Color(0xFFC44F00)
+                                      : Colors.grey.shade300,
+                                ),
+                              ),
+                              child: CheckboxListTile(
+                                key: ValueKey(app.packageName),
+                                value: selected,
+                                activeColor: const Color(0xFFC44F00),
+                                secondary: app.icon == null
+                                    ? const Icon(Icons.apps, size: 40)
+                                    : Image.memory(
+                                        app.icon!,
+                                        width: 40,
+                                        height: 40,
+                                      ),
+                                title: Text(
+                                  app.label,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  app.packageName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onChanged: _saving
+                                    ? null
+                                    : (value) => setState(() {
+                                        if (value == true) {
+                                          _selected.add(app.packageName);
+                                        } else {
+                                          _selected.remove(app.packageName);
+                                        }
+                                      }),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+      ),
+      bottomNavigationBar: _loading
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(_saving ? 'Saving...' : 'Save selection'),
                 ),
-              ],
+              ),
             ),
-    ),
-  );
+    );
+  }
+}
+
+List<LockableApp> filterLockableApps(List<LockableApp> apps, String query) {
+  final needle = query.trim().toLowerCase();
+  return apps
+      .where(
+        (app) =>
+            app.label.toLowerCase().contains(needle) ||
+            app.packageName.toLowerCase().contains(needle),
+      )
+      .toList();
 }

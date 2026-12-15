@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../domain/server_identity.dart';
 
@@ -31,7 +32,8 @@ Uri identityApiBase(String configured, {required bool debug}) {
   return uri;
 }
 
-class ServerIdentityRepository implements IdentityRepository {
+class ServerIdentityRepository
+    implements IdentityRepository, AdvancedIdentityRepository {
   ServerIdentityRepository({FlutterSecureStorage? storage, String? baseUrl})
     : _storage =
           storage ??
@@ -91,13 +93,65 @@ class ServerIdentityRepository implements IdentityRepository {
         }
       }
       final code = response.statusCode;
+      if (kDebugMode && (endpoint == 'google' || endpoint == 'google/link')) {
+        debugPrint('[HDS-GOOGLE] HTTP $code ($endpoint)');
+      }
       if (code < 200 || code >= 300) {
-        final message = switch (code) {
-          400 => 'Check the submitted information.',
-          401 => 'Credentials or session are no longer valid.',
-          409 => 'Registration is unavailable for this email.',
-          429 => 'Too many attempts. Try again in a minute.',
-          _ => 'Server unavailable. Try again later.',
+        String? errorCode;
+        try {
+          final parsed = jsonDecode(utf8.decode(bytes));
+          if (parsed is Map) {
+            errorCode = parsed['error'] as String?;
+          }
+        } catch (_) {
+          // Fall back to the status code; never expose the raw response.
+        }
+        if (kDebugMode && (endpoint == 'google' || endpoint == 'google/link')) {
+          const known = {
+            'invalid_google_identity',
+            'google_not_configured',
+            'link_required',
+            'google_email_unsupported',
+            'google_email_verification_required',
+            'google_email_mismatch',
+            'verified_matching_email_required',
+            'link_unavailable',
+            'invalid_credentials',
+            'internal_error',
+            'invalid_json',
+            'rate_limited',
+            'unauthorized',
+          };
+          debugPrint(
+            '[HDS-GOOGLE] server error: ${known.contains(errorCode) ? errorCode : 'other_or_missing'}',
+          );
+        }
+        final message = switch (errorCode) {
+          'invalid_code' =>
+            'Invalid or expired code. Request a new code if needed.',
+          'email_not_configured' =>
+            'Email delivery is not configured on the server.',
+          'email_delivery_failed' =>
+            'Could not deliver the code. Try again later.',
+          'google_not_configured' =>
+            'Google Sign-In is not configured on the server.',
+          'link_required' => 'An HDS account already uses this email. Sign in with its password and link Google from Account settings.',
+          'google_email_unsupported' => 'This Google email format is not supported. Try another Google account.',
+          'google_email_verification_required' => 'This Google account needs additional email verification. Use a Gmail account or register by email and link Google.',
+          'google_email_mismatch' =>
+            'Choose the Google account matching your HDS email.',
+          'invalid_google_identity' =>
+            'Google identity could not be verified. Try signing in again.',
+          'verified_matching_email_required' => 'Verify your HDS email with an email code before linking this Google account.',
+          'link_unavailable' =>
+            'This Google identity cannot be linked to this account.',
+          _ => switch (code) {
+            400 => 'Check the submitted information.',
+            401 => 'Credentials or session are no longer valid.',
+            409 => 'Registration is unavailable for this email.',
+            429 => 'Too many attempts. Try again in a minute.',
+            _ => 'Server unavailable. Try again later.',
+          },
         };
         throw IdentityFailure(message, statusCode: code);
       }
@@ -105,7 +159,12 @@ class ServerIdentityRepository implements IdentityRepository {
       return Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)) as Map);
     } on IdentityFailure {
       rethrow;
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode && (endpoint == 'google' || endpoint == 'google/link')) {
+        debugPrint(
+          '[HDS-GOOGLE] request/response failure: ${error.runtimeType}',
+        );
+      }
       // Never expose request bodies, tokens, or transport internals in UI logs.
       throw const IdentityFailure('Cannot reach the HDS server.');
     } finally {
@@ -172,4 +231,130 @@ class ServerIdentityRepository implements IdentityRepository {
       body: {'display_name': name.trim(), 'bio': bio.trim()},
     ),
   );
+
+  @override
+  Future<void> requestCode(
+    String purpose,
+    String email, {
+    String? access,
+  }) async {
+    final endpoint = switch (purpose) {
+      'register' => 'register/code',
+      'verify' => 'email/code',
+      'reset' => 'password/code',
+      _ => throw const IdentityFailure('Unknown verification request.'),
+    };
+    await _request(
+      'POST',
+      endpoint,
+      body: {'email': email.trim()},
+      access: access,
+    );
+  }
+
+  @override
+  Future<ServerSession> registerVerified(
+    String email,
+    String password,
+    String name,
+    String code,
+  ) async => ServerSession.fromJson(
+    await _request(
+      'POST',
+      'register',
+      body: {
+        'email': email.trim(),
+        'password': password,
+        'display_name': name.trim(),
+        'code': code.trim(),
+      },
+    ),
+  );
+
+  @override
+  Future<void> verifyEmail(String access, String code) async {
+    await _request(
+      'POST',
+      'email/verify',
+      access: access,
+      body: {'code': code.trim()},
+    );
+  }
+
+  @override
+  Future<void> resetPassword(String email, String code, String password) async {
+    await _request(
+      'POST',
+      'password/reset',
+      body: {'email': email.trim(), 'code': code.trim(), 'password': password},
+    );
+  }
+
+  static Future<void>? _googleInitialization;
+  Future<String> _googleToken() async {
+    const clientId = String.fromEnvironment('HDS_GOOGLE_CLIENT_ID');
+    if (clientId.isEmpty) {
+      throw const IdentityFailure(
+        'Google Sign-In is not configured in this build.',
+      );
+    }
+    final google = GoogleSignIn.instance;
+    try {
+      await (_googleInitialization ??= google.initialize(
+        serverClientId: clientId,
+      ));
+      await google.signOut();
+      if (kDebugMode) {
+        debugPrint('[HDS-GOOGLE] opening Google authentication');
+      }
+      final result = await google.authenticate();
+      if (kDebugMode) {
+        debugPrint('[HDS-GOOGLE] Google authentication returned');
+      }
+      final token = result.authentication.idToken;
+      if (token == null || token.isEmpty) {
+        throw const IdentityFailure('Google did not return an identity token.');
+      }
+      if (kDebugMode) {
+        debugPrint('[HDS-GOOGLE] ID token present (value hidden)');
+      }
+      return token;
+    } on IdentityFailure {
+      if (kDebugMode) {
+        debugPrint(
+          '[HDS-GOOGLE] ID token missing or identity configuration failed',
+        );
+      }
+      rethrow;
+    } on GoogleSignInException catch (error) {
+      if (kDebugMode) {
+        debugPrint('[HDS-GOOGLE] Google SDK error: ${error.code.name}');
+      }
+      throw const IdentityFailure(
+        'Google Sign-In was cancelled or unavailable.',
+      );
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[HDS-GOOGLE] Google SDK failure: ${error.runtimeType}');
+      }
+      throw const IdentityFailure(
+        'Google Sign-In was cancelled or unavailable.',
+      );
+    }
+  }
+
+  @override
+  Future<ServerSession> loginWithGoogle() async => ServerSession.fromJson(
+    await _request('POST', 'google', body: {'id_token': await _googleToken()}),
+  );
+
+  @override
+  Future<void> linkGoogle(String access, String password) async {
+    await _request(
+      'POST',
+      'google/link',
+      access: access,
+      body: {'id_token': await _googleToken(), 'password': password},
+    );
+  }
 }
