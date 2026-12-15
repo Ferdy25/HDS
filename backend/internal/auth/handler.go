@@ -40,6 +40,7 @@ type credentials struct {
 	Email       string `json:"email"`
 	Password    string `json:"password"`
 	DisplayName string `json:"display_name,omitempty"`
+	Code        string `json:"code,omitempty"`
 }
 
 type refreshInput struct {
@@ -67,6 +68,13 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux := http.NewServeMux()
 	mux.Handle("/", base)
 	mux.HandleFunc("POST /api/v1/auth/register", s.limited(s.register))
+	mux.HandleFunc("POST /api/v1/auth/register/code", s.limited(s.requestCode("register")))
+	mux.HandleFunc("POST /api/v1/auth/email/code", s.limited(s.requestCode("verify")))
+	mux.HandleFunc("POST /api/v1/auth/email/verify", s.limited(s.verifyEmail))
+	mux.HandleFunc("POST /api/v1/auth/password/code", s.limited(s.requestCode("reset")))
+	mux.HandleFunc("POST /api/v1/auth/password/reset", s.limited(s.resetPassword))
+	mux.HandleFunc("POST /api/v1/auth/google", s.limited(s.googleLogin))
+	mux.HandleFunc("POST /api/v1/auth/google/link", s.limited(s.googleLink))
 	mux.HandleFunc("POST /api/v1/auth/login", s.limited(s.login))
 	mux.HandleFunc("POST /api/v1/auth/refresh", s.refresh)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
@@ -194,7 +202,7 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 	}
 	email, ok := registrationEmail(in.Email)
 	name := strings.TrimSpace(in.DisplayName)
-	if !ok || !validPassword(in.Password) || utf8.RuneCountInString(name) > 60 {
+	if !ok || !validPassword(in.Password) || !validCode(in.Code) || utf8.RuneCountInString(name) > 60 {
 		fail(w, 400, "invalid_registration")
 		return
 	}
@@ -235,8 +243,21 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a, err := scanAccount(tx.QueryRowContext(ctx, `INSERT INTO accounts(id,email,password_hash,display_name)
-        VALUES(gen_random_uuid(),$1,$2,$3) RETURNING id::text,email,display_name,bio`, email, hash, name))
+	verified, err := s.consumeCode(ctx, tx, "register", email, "", in.Code)
+	if err != nil {
+		s.internal(w, "register_code")
+		return
+	}
+	if !verified {
+		if tx.Commit() != nil {
+			s.internal(w, "register_code_commit")
+			return
+		}
+		fail(w, 400, "invalid_code")
+		return
+	}
+	a, err := scanAccount(tx.QueryRowContext(ctx, `INSERT INTO accounts(id,email,password_hash,display_name,email_verified_at)
+        VALUES(gen_random_uuid(),$1,$2,$3,now()) RETURNING id::text,email,display_name,bio`, email, hash, name))
 	if err != nil {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
@@ -269,10 +290,16 @@ func (s *service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		s.internal(w, "login_begin")
+		return
+	}
+	defer tx.Rollback()
 	var a account
 	var hash string
-	err := s.db.QueryRowContext(ctx, `SELECT id::text,email,display_name,bio,password_hash
-        FROM accounts WHERE email=$1`, email).Scan(&a.ID, &a.Email, &a.DisplayName, &a.Bio, &hash)
+	err = tx.QueryRowContext(ctx, `SELECT id::text,email,display_name,bio,password_hash
+        FROM accounts WHERE email=$1 FOR UPDATE`, email).Scan(&a.ID, &a.Email, &a.DisplayName, &a.Bio, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = passwordMatches(in.Password, s.dummyHash)
 		fail(w, 401, "invalid_credentials")
@@ -286,12 +313,6 @@ func (s *service) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_credentials")
 		return
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		s.internal(w, "login_begin")
-		return
-	}
-	defer tx.Rollback()
 	response, err := s.issue(ctx, tx, a)
 	if err != nil {
 		s.internal(w, "login_session")
