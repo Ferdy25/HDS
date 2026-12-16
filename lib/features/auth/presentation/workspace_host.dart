@@ -10,6 +10,8 @@ import '../../../core/database/account_workspace.dart';
 import '../../../core/database/workspace_import.dart';
 import '../../../core/database/workspace_key.dart';
 import '../../../core/sync/habit_sync_delivery.dart';
+import '../../../core/sync/habit_remote_apply.dart';
+import '../../../core/sync/habit_sync_status.dart';
 import '../../../core/sync/habit_sync_transport.dart';
 import '../../../core/providers/database_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
@@ -54,6 +56,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   bool _syncBusy = false;
   bool _syncForeground = true;
   String? _lastSyncStatus;
+  final _syncUiStatus = ValueNotifier<String>('checking');
+  String? _remoteApplyIssue;
   // No production activation until remote apply and conflict resolution ship.
   static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
 
@@ -78,6 +82,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   }
 
   Future<void> _syncOnce() async {
+    if (!kDebugMode || !_syncTest) {
+      return;
+    }
     if (!mounted || _syncBusy || !_syncForeground || _loading) {
       return;
     }
@@ -105,6 +112,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return;
     }
     _syncBusy = true;
+    _syncUiStatus.value = 'syncing';
     try {
       final session = await ref.read(identityRepositoryProvider).read();
       if (!current() ||
@@ -123,6 +131,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       );
       final status = await delivery.run(session, isCurrent: current);
       if (current()) {
+        _syncUiStatus.value = status == 'remote_apply_pending'
+            ? _remoteApplyIssue ?? status
+            : status;
         if (status != _lastSyncStatus) {
           debugPrint('[HDS-SYNC] $status');
           _lastSyncStatus = status;
@@ -132,12 +143,18 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         }
       }
     } catch (_) {
+      if (current()) {
+        _syncUiStatus.value = 'local_write_pending';
+      }
       if (current() && _lastSyncStatus != 'local_write_pending') {
         debugPrint('[HDS-SYNC] local_write_pending');
         _lastSyncStatus = 'local_write_pending';
       }
     } finally {
       _syncBusy = false;
+      if (current() && _syncUiStatus.value == 'syncing') {
+        _syncUiStatus.value = 'authentication_required';
+      }
     }
   }
 
@@ -252,6 +269,31 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   Future<void> _activate(AccountWorkspace candidate, int generation) async {
     if (!_current(generation)) return;
+    _remoteApplyIssue = null;
+    _syncUiStatus.value = candidate.key == guestWorkspaceKey
+        ? 'guest'
+        : kDebugMode && _syncTest
+        ? 'checking'
+        : 'disabled';
+    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+      await candidate.persistence.flush();
+      final result = await HabitRemoteApply.apply(
+        candidate.db,
+        isCurrent: () => _current(generation),
+      );
+      if (!_current(generation)) return;
+      if (result.startsWith('applied_')) {
+        await candidate.persistence.reloadAfterImport();
+      }
+      if (!_current(generation)) return;
+      if (result != 'idle') {
+        _syncUiStatus.value = result;
+        if (!result.startsWith('applied_')) {
+          _remoteApplyIssue = result;
+        }
+        debugPrint('[HDS-SYNC] $result');
+      }
+    }
     await FocusLockPlatform.selectWorkspace(
       candidate.key,
       candidate.platform.lease!,
@@ -388,6 +430,24 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return ProviderScope(
         key: ValueKey(active.platform.lease),
         overrides: [
+          habitSyncStatusProvider.overrideWithValue(
+            HabitSyncStatus(
+              _syncUiStatus,
+              () async {
+                if (mounted && identical(_active, active)) {
+                  await _syncOnce();
+                }
+              },
+              () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy) {
+                  _schedule(active.key);
+                }
+              },
+            ),
+          ),
           hdsDatabaseProvider.overrideWithValue(active.db),
           workspaceDateProvider.overrideWithValue(active.dateContext),
           habitStorePersistenceProvider.overrideWithValue(active.persistence),

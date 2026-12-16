@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/sync/habit_sync_status.dart';
+
 import '../../auth/domain/server_identity.dart';
 import '../../auth/presentation/server_identity_screen.dart';
 import '../../auth/presentation/server_identity_view_model.dart';
@@ -477,12 +479,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               icon: Icons.sync_outlined,
               color: _green,
               title: 'Data & Synchronization',
-              subtitle: 'Local-first • Online sync not connected',
-              onTap: () => _information(
-                'Synchronization',
-                'Habits and journals continue to work offline. '
-                    'Cloud synchronization is not available in this build. '
-                    'No data has been uploaded by this screen.',
+              subtitle: 'Local-first • View sync status',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) =>
+                    HabitSyncDialog(control: ref.read(habitSyncStatusProvider)),
               ),
             ),
             _tile(

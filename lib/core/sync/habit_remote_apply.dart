@@ -1,0 +1,319 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+
+import '../../features/habits/domain/habit_execution_scope.dart';
+import '../database/hds_database.dart';
+import '../database/workspace_key.dart';
+import 'habit_sync_delivery.dart';
+
+/// Apply only while the workspace is not mounted and all local writers are
+/// drained. Never overwrite a pending local mutation or silently rebase it.
+class HabitRemoteApply {
+  static const listSections = {
+    'recurringHabits',
+    'archivedHabits',
+    'archivedRecurringHabits',
+    'archivedOccurrences',
+  };
+  static const mapSections = {
+    'completionOverrides',
+    'scheduleOverrides',
+    'occurrenceExceptions',
+  };
+
+  static Map<String, dynamic> _map(Object? value) =>
+      Map<String, dynamic>.from(value as Map);
+
+  static dynamic canonical(dynamic value) {
+    if (value is Map) {
+      final keys = value.keys.cast<String>().toList()..sort();
+      return {for (final key in keys) key: canonical(value[key])};
+    }
+    if (value is List) {
+      return value.map(canonical).toList();
+    }
+    return value;
+  }
+
+  static Map<String, dynamic> mergePolicy(
+    Map<String, dynamic> remote,
+    Map<String, dynamic>? local, {
+    bool override = false,
+  }) {
+    final result = Map<String, dynamic>.from(remote);
+    for (final entry in HabitExecutionScope.keys.entries) {
+      final feature = entry.key;
+      final scope = entry.value;
+      if (remote[scope] == HabitExecutionScope.all && remote[feature] is bool) {
+        continue;
+      }
+      if (remote.containsKey(feature) || remote.containsKey(scope)) {
+        throw const FormatException('Invalid shared execution policy');
+      }
+      if (local != null &&
+          HabitExecutionScope.read(local, feature) ==
+              HabitExecutionScope.device &&
+          local.containsKey(feature)) {
+        result[feature] = local[feature];
+        result[scope] = HabitExecutionScope.device;
+      } else if (!override) {
+        // Missing reminderEnabled would otherwise default to true in HabitStore.
+        // Removal of an all-device policy must not enable native execution.
+        result[feature] =
+            local != null &&
+            HabitExecutionScope.read(local, feature) ==
+                HabitExecutionScope.device &&
+            feature == 'reminderEnabled' &&
+            local[feature] != false;
+        result[scope] = HabitExecutionScope.device;
+      }
+    }
+    // The existing high-priority rules force execution irrespective of scope.
+    // Until these are separated from local execution, do not apply a remote
+    // High-priority active habit or an enabled remote lock/focus policy.
+    if (result['priority'] == 'High' ||
+        ['focusEnabled', 'appLockEnabled', 'antiInterventionEnabled'].any(
+          (key) =>
+              remote[key] == true &&
+              HabitExecutionScope.read(remote, key) == HabitExecutionScope.all,
+        )) {
+      throw const FormatException('Execution policy requires local review');
+    }
+    return result;
+  }
+
+  static Future<String> apply(
+    HdsDatabase db, {
+    required bool Function() isCurrent,
+  }) async {
+    if (db.workspaceKey == guestWorkspaceKey || !isCurrent()) {
+      return 'inactive';
+    }
+    await HabitSyncDelivery.createTables(db);
+    try {
+      return await db.transaction(() async {
+        final inbox = await db
+            .customSelect('SELECT * FROM hds_sync_inbox ORDER BY cursor')
+            .get();
+        if (inbox.isEmpty) {
+          return 'idle';
+        }
+        if ((await db
+                .customSelect('SELECT 1 FROM hds_habit_sync_blocker LIMIT 1')
+                .get())
+            .isNotEmpty) {
+          return 'local_identity_blocked';
+        }
+        final row = await (db.select(
+          db.habitStoreSnapshots,
+        )..where((t) => t.id.equals('habit-store-v1'))).getSingleOrNull();
+        final snapshot = row == null
+            ? <String, dynamic>{}
+            : _map(jsonDecode(row.payloadJson));
+        final keys = <String, String>{};
+        for (final row
+            in await db
+                .customSelect(
+                  'SELECT record_key FROM hds_habit_record_index UNION SELECT record_key FROM hds_sync_versions UNION SELECT record_key FROM hds_habit_mutation_staging',
+                )
+                .get()) {
+          final key = row.read<String>('record_key');
+          keys[await HabitSyncDelivery.entityId(key)] = key;
+        }
+        var applied = 0;
+        for (final row in inbox) {
+          if (!isCurrent()) {
+            throw StateError('Workspace changed');
+          }
+          final change = _map(jsonDecode(row.read<String>('change_json')));
+          final id = change['entity_id'] as String;
+          final version = change['version'] as int;
+          final operation = change['operation'];
+          if (operation != 'upsert' && operation != 'delete') {
+            throw const FormatException('Invalid operation');
+          }
+          final Map<String, dynamic>? payload = operation == 'upsert'
+              ? _map(change['payload'])
+              : null;
+          final key = payload == null
+              ? keys[id]
+              : jsonEncode([payload['section'], payload['record_id']]);
+          if (key == null || await HabitSyncDelivery.entityId(key) != id) {
+            throw const FormatException('Unknown remote record identity');
+          }
+          final parts = jsonDecode(key) as List;
+          final section = parts[0] as String;
+          final recordId = parts[1] as String;
+          if (recordId.isEmpty ||
+              HabitSyncDelivery.entityType(section) != change['entity_type']) {
+            throw const FormatException('Invalid remote record identity');
+          }
+          if ((await db
+                  .customSelect(
+                    'SELECT 1 FROM hds_habit_mutation_staging WHERE record_key = ? LIMIT 1',
+                    variables: [Variable<String>(key)],
+                  )
+                  .get())
+              .isNotEmpty) {
+            // Atomic batch: preserve every remote row and local mutation.
+            throw const _RemoteConflict();
+          }
+          final stored = await db
+              .customSelect(
+                'SELECT version FROM hds_sync_versions WHERE record_key = ?',
+                variables: [Variable<String>(key)],
+              )
+              .getSingleOrNull();
+          if (version != (stored?.read<int>('version') ?? 0) + 1) {
+            throw const _RemoteConflict();
+          }
+          final record = payload == null ? null : _map(payload['record']);
+          _applyRecord(snapshot, section, recordId, record);
+          if (record == null) {
+            await db.customStatement(
+              'DELETE FROM hds_habit_record_index WHERE record_key = ?',
+              [key],
+            );
+          } else {
+            await db.customStatement(
+              'INSERT INTO hds_habit_record_index (record_key, section, record_id, payload_json) VALUES (?, ?, ?, ?) ON CONFLICT(record_key) DO UPDATE SET payload_json = excluded.payload_json',
+              [key, section, recordId, jsonEncode(canonical(record))],
+            );
+          }
+          await db.customStatement(
+            'INSERT INTO hds_sync_versions (record_key, version) VALUES (?, ?) ON CONFLICT(record_key) DO UPDATE SET version = excluded.version',
+            [key, version],
+          );
+          await db.customStatement(
+            'DELETE FROM hds_sync_inbox WHERE cursor = ?',
+            [row.read<int>('cursor')],
+          );
+          keys[id] = key;
+          applied++;
+        }
+        // Generated occurrences are a cache; regenerate from the current master
+        // and explicit overrides, rather than retaining stale cached instances.
+        final dates = _map(snapshot['habitsByDate'] ?? {});
+        for (final entry in dates.entries) {
+          (entry.value as List).removeWhere(
+            (dynamic item) => item['isOccurrence'] == true,
+          );
+        }
+        snapshot['habitsByDate'] = dates;
+        if (!isCurrent()) {
+          throw StateError('Workspace changed');
+        }
+        await db
+            .into(db.habitStoreSnapshots)
+            .insertOnConflictUpdate(
+              HabitStoreSnapshotsCompanion.insert(
+                id: 'habit-store-v1',
+                payloadJson: jsonEncode(snapshot),
+                updatedAt: DateTime.now(),
+              ),
+            );
+        return 'applied_$applied';
+      });
+    } on _RemoteConflict {
+      return 'version_conflict_pending';
+    } on FormatException {
+      return 'remote_review_required';
+    } catch (_) {
+      return 'remote_apply_failed';
+    }
+  }
+
+  static void _applyRecord(
+    Map<String, dynamic> snapshot,
+    String section,
+    String id,
+    Map<String, dynamic>? record,
+  ) {
+    if (section == 'habitsByDate') {
+      final dates = _map(snapshot[section] ?? {});
+      Map<String, dynamic>? local;
+      for (final entry in dates.entries) {
+        final items = entry.value as List;
+        for (final item in items) {
+          if (item['id'] == id && item['isOccurrence'] != true) {
+            local = _map(item);
+          }
+        }
+        items.removeWhere(
+          (dynamic item) => item['id'] == id && item['isOccurrence'] != true,
+        );
+      }
+      if (record != null) {
+        final habit = _map(record['habit']);
+        if (habit['title'] is! String ||
+            habit['duration'] is! int ||
+            habit['startHour'] is! int ||
+            habit['startMinute'] is! int) {
+          throw const FormatException('Invalid habit fields');
+        }
+        final date = record['date'] as String;
+        if (habit['id'] != id ||
+            habit['isOccurrence'] == true ||
+            !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date) ||
+            DateTime.tryParse(date) == null) {
+          throw const FormatException('Invalid habit record');
+        }
+        (dates.putIfAbsent(date, () => <dynamic>[]) as List).add(
+          mergePolicy(habit, local),
+        );
+      }
+      snapshot[section] = dates;
+      return;
+    }
+    if (listSections.contains(section)) {
+      final items = List<dynamic>.from(snapshot[section] as List? ?? []);
+      Map<String, dynamic>? local;
+      for (final item in items) {
+        if (item['id'] == id) {
+          local = _map(item);
+        }
+      }
+      items.removeWhere((dynamic item) => item['id'] == id);
+      if (record != null) {
+        if (record['id'] != id) {
+          throw const FormatException('Invalid list record');
+        }
+        items.add(mergePolicy(record, local));
+      }
+      snapshot[section] = items;
+      return;
+    }
+    if (!mapSections.contains(section)) {
+      throw const FormatException('Unknown remote section');
+    }
+    final values = _map(snapshot[section] ?? {});
+    if (section == 'scheduleOverrides') {
+      final local = values[id] == null ? null : _map(values[id]);
+      final merged = mergePolicy(
+        record == null ? {} : _map(record['value']),
+        local,
+        override: true,
+      );
+      if (merged.isEmpty) {
+        values.remove(id);
+      } else {
+        values[id] = merged;
+      }
+    } else if (record == null) {
+      values.remove(id);
+    } else {
+      final value = record['value'];
+      if ((section == 'completionOverrides' && value is! bool) ||
+          (section == 'occurrenceExceptions' && value is! String)) {
+        throw const FormatException('Invalid override');
+      }
+      values[id] = value;
+    }
+    snapshot[section] = values;
+  }
+}
+
+class _RemoteConflict implements Exception {
+  const _RemoteConflict();
+}

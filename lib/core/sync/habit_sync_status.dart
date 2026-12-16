@@ -1,0 +1,115 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Scoped to the active account workspace. No account payload in UI status.
+class HabitSyncStatus {
+  const HabitSyncStatus(this.status, this.syncNow, this.applyDownloaded);
+  final ValueNotifier<String> status;
+  final Future<void> Function() syncNow;
+  final VoidCallback applyDownloaded;
+}
+
+final habitSyncStatusProvider = Provider<HabitSyncStatus?>(
+  (ref) => null,
+  dependencies: [],
+);
+
+String habitSyncLabel(String status) {
+  if (status.startsWith('acknowledged_') ||
+      status.startsWith('batch_complete_')) {
+    return 'Changes uploaded';
+  }
+  if (status.startsWith('applied_')) {
+    return 'Downloaded habits applied';
+  }
+  return switch (status) {
+    'disabled' => 'Local only — sync not enabled',
+    'guest' => 'Local only — Guest',
+    'checking' => 'Checking synchronization…',
+    'idle' => 'Connected — no pending habit uploads',
+    'syncing' => 'Synchronizing…',
+    'remote_apply_pending' => 'Downloaded changes waiting to apply',
+    'version_conflict_pending' || 'mutation_blocked' =>
+      'Sync conflict or rejected change — local data retained',
+    'remote_review_required' =>
+      'Downloaded changes need review — local data retained',
+    'authentication_required' => 'Sign-in verification required',
+    'local_identity_blocked' => 'Local habit identity needs repair',
+    'local_write_pending' => 'Waiting for local storage',
+    'transport_unavailable' ||
+    'pull_unavailable' ||
+    'retry_scheduled' ||
+    'ack_retry' => 'Connection or upload pending — changes kept locally',
+    'remote_apply_failed' => 'Could not apply changes — try again',
+    _ => 'Synchronization pending',
+  };
+}
+
+class HabitSyncDialog extends StatelessWidget {
+  const HabitSyncDialog({super.key, required this.control});
+  final HabitSyncStatus? control;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = control;
+    if (value == null) {
+      return const AlertDialog(
+        title: Text('Synchronization'),
+        content: Text('No active sync workspace. Your data remains local.'),
+      );
+    }
+    return ValueListenableBuilder<String>(
+      valueListenable: value.status,
+      builder: (context, status, _) => AlertDialog(
+        title: const Text('Synchronization'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              habitSyncLabel(status),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Habit sync is local-first. Journals, native permissions and active focus sessions are not uploaded by habit sync.',
+            ),
+            if (status == 'remote_apply_pending' ||
+                status == 'remote_apply_failed' ||
+                status == 'remote_review_required' ||
+                status == 'version_conflict_pending') ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Finish any active focus session before applying. The workspace will reopen to apply downloaded changes safely. Conflicting or unsafe policies are retained, not overwritten.',
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          if (status != 'disabled' && status != 'guest' && status != 'syncing')
+            TextButton(
+              onPressed: () async {
+                await value.syncNow();
+              },
+              child: const Text('Sync now'),
+            ),
+          if (status == 'remote_apply_pending' ||
+              status == 'remote_apply_failed' ||
+              status == 'remote_review_required' ||
+              status == 'version_conflict_pending')
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(context);
+                value.applyDownloaded();
+              },
+              child: const Text('Apply & reopen'),
+            ),
+        ],
+      ),
+    );
+  }
+}
