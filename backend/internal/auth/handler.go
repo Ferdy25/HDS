@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"hds.local/backend/internal/syncapi"
 )
 
 type service struct {
@@ -80,6 +81,13 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.me)
 	mux.HandleFunc("PATCH /api/v1/auth/me", s.updateProfile)
+	syncapi.Mount(mux, db, func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		c, ok := s.identity(w, r)
+		if !ok {
+			return "", false
+		}
+		return c.Subject, true
+	}, logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
 			w.Header().Set("Cache-Control", "no-store")

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +9,8 @@ import '../../../app.dart';
 import '../../../core/database/account_workspace.dart';
 import '../../../core/database/workspace_import.dart';
 import '../../../core/database/workspace_key.dart';
+import '../../../core/sync/habit_sync_delivery.dart';
+import '../../../core/sync/habit_sync_transport.dart';
 import '../../../core/providers/database_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../accountability/presentation/widgets/accountability_monitor.dart';
@@ -46,6 +49,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   int _generation = 0;
   Future<void> _queue = Future<void>.value();
   Timer? _timer;
+  Timer? _syncTimer;
+  HabitSyncDelivery? _syncDelivery;
+  bool _syncBusy = false;
+  bool _syncForeground = true;
+  String? _lastSyncStatus;
+  // No production activation until remote apply and conflict resolution ship.
+  static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
 
   String _lease() {
     final random = Random.secure();
@@ -60,6 +70,75 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
+    if (kDebugMode && _syncTest) {
+      _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        unawaited(_syncOnce());
+      });
+    }
+  }
+
+  Future<void> _syncOnce() async {
+    if (!mounted || _syncBusy || !_syncForeground || _loading) {
+      return;
+    }
+    final active = _active;
+    if (active == null || active.key == guestWorkspaceKey) {
+      return;
+    }
+    final generation = _generation;
+    bool current() {
+      if (!_current(generation) ||
+          !_syncForeground ||
+          !identical(_active, active)) {
+        return false;
+      }
+      final identity = ref.read(serverIdentityProvider).asData?.value;
+      final id = identity?.account?.id;
+      return id != null &&
+          accountWorkspaceKey(id) == active.key &&
+          identity?.busy == false &&
+          (identity?.status == IdentityStatus.verified ||
+              identity?.status == IdentityStatus.offline);
+    }
+
+    if (!current()) {
+      return;
+    }
+    _syncBusy = true;
+    try {
+      final session = await ref.read(identityRepositoryProvider).read();
+      if (!current() ||
+          session == null ||
+          session.refreshPending ||
+          accountWorkspaceKey(session.account.id) != active.key) {
+        return;
+      }
+      await active.persistence.flush();
+      if (!current()) {
+        return;
+      }
+      final delivery = _syncDelivery ??= HabitSyncDelivery(
+        active.db,
+        HttpHabitSyncTransport(),
+      );
+      final status = await delivery.run(session, isCurrent: current);
+      if (current()) {
+        if (status != _lastSyncStatus) {
+          debugPrint('[HDS-SYNC] $status');
+          _lastSyncStatus = status;
+        }
+        if (status == 'authentication_required') {
+          _verify();
+        }
+      }
+    } catch (_) {
+      if (current() && _lastSyncStatus != 'local_write_pending') {
+        debugPrint('[HDS-SYNC] local_write_pending');
+        _lastSyncStatus = 'local_write_pending';
+      }
+    } finally {
+      _syncBusy = false;
+    }
   }
 
   void _verify() {
@@ -74,6 +153,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) _verify();
   }
 
@@ -151,7 +231,14 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     } finally {
       try {
         if (active != null) {
-          await active.close(wasActive: true);
+          final delivery = _syncDelivery;
+          _syncDelivery = null;
+          _lastSyncStatus = null;
+          try {
+            await delivery?.close();
+          } finally {
+            await active.close(wasActive: true);
+          }
         } else {
           await HabitReminderService.cancelDeviceNotifications();
         }
@@ -367,6 +454,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   void dispose() {
     _generation++;
     _timer?.cancel();
+    _syncTimer?.cancel();
+    unawaited(_syncDelivery?.close());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

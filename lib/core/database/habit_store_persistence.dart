@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../features/habits/data/habit_store.dart';
 import 'hds_database.dart';
+import 'habit_mutation_staging.dart';
 
 class HabitStorePersistence {
   HabitStorePersistence._(this.db, this.store);
@@ -44,6 +45,10 @@ class HabitStorePersistence {
 
         if (decoded is Map<String, dynamic>) {
           store.restorePersistenceSnapshot(decoded);
+          // Backfill existing account records (also called after Guest import).
+          await db.transaction(
+            () => HabitMutationStaging.stage(db, row.payloadJson),
+          );
         }
       }
     } finally {
@@ -52,15 +57,18 @@ class HabitStorePersistence {
   }
 
   Future<void> _saveSnapshot(String payload) async {
-    await db
-        .into(db.habitStoreSnapshots)
-        .insertOnConflictUpdate(
-          HabitStoreSnapshotsCompanion.insert(
-            id: 'habit-store-v1',
-            payloadJson: payload,
-            updatedAt: DateTime.now(),
-          ),
-        );
+    await db.transaction(() async {
+      await db
+          .into(db.habitStoreSnapshots)
+          .insertOnConflictUpdate(
+            HabitStoreSnapshotsCompanion.insert(
+              id: 'habit-store-v1',
+              payloadJson: payload,
+              updatedAt: DateTime.now(),
+            ),
+          );
+      await HabitMutationStaging.stage(db, payload);
+    });
   }
 
   void _onStoreChanged() {

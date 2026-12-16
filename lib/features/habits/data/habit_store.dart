@@ -1,6 +1,9 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../schedule/data/schedule_conflict_engine.dart';
+import '../domain/habit_execution_scope.dart';
 
 class HabitStore extends ChangeNotifier {
   HabitStore({bool seed = true}) {
@@ -94,16 +97,18 @@ class HabitStore extends ChangeNotifier {
   /// deleted = deleted occurrence
   final Map<String, String> _occurrenceExceptions = {};
 
-  static int _idCounter = 0;
+  static final _idRandom = Random.secure();
 
   // =========================================================
   // ID & DATE HELPERS
   // =========================================================
 
   String _generateId() {
-    _idCounter++;
-
-    return 'habit-${DateTime.now().microsecondsSinceEpoch}-$_idCounter';
+    final suffix = List.generate(
+      16,
+      (_) => _idRandom.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    return 'habit-$suffix';
   }
 
   String dateKey(DateTime date) {
@@ -598,6 +603,7 @@ class HabitStore extends ChangeNotifier {
       'focusEnabled',
       'appLockEnabled',
       'antiInterventionEnabled',
+      ...HabitExecutionScope.keys.values,
     ]) {
       if (targetHabit.containsKey(field)) {
         editedTarget[field] = targetHabit[field];
@@ -635,6 +641,7 @@ class HabitStore extends ChangeNotifier {
           'focusEnabled',
           'appLockEnabled',
           'antiInterventionEnabled',
+          ...HabitExecutionScope.keys.values,
         ])
           if (editedTarget.containsKey(key)) key: editedTarget[key],
       };
@@ -1016,6 +1023,7 @@ class HabitStore extends ChangeNotifier {
       'focusEnabled': focus,
       'appLockEnabled': high || (focus && source['appLockEnabled'] == true),
       'antiInterventionEnabled': focus,
+      ...HabitExecutionScope.scopes(source),
     };
   }
 
@@ -1037,6 +1045,9 @@ class HabitStore extends ChangeNotifier {
         'antiInterventionEnabled',
       ])
         if (values.containsKey(key)) key: values[key] == true,
+      for (final entry in HabitExecutionScope.keys.entries)
+        if (values.containsKey(entry.value))
+          entry.value: HabitExecutionScope.read(values, entry.key),
     };
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId'];
@@ -1694,6 +1705,7 @@ class HabitStore extends ChangeNotifier {
               'focusEnabled',
               'appLockEnabled',
               'antiInterventionEnabled',
+              ...HabitExecutionScope.keys.values,
             ])
               if (edited.containsKey(key)) key: edited[key],
           });
@@ -1724,6 +1736,7 @@ class HabitStore extends ChangeNotifier {
               'focusEnabled',
               'appLockEnabled',
               'antiInterventionEnabled',
+              ...HabitExecutionScope.keys.values,
             ])
               if (edited.containsKey(key)) key: edited[key],
           };

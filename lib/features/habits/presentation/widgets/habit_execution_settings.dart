@@ -5,6 +5,7 @@ import '../../../reminder/data/habit_reminder_service.dart';
 import '../../../focus/data/focus_lock_platform.dart';
 import '../../../focus/presentation/focus_lock_settings.dart';
 import '../../../auth/presentation/feature_permissions.dart';
+import '../../domain/habit_execution_scope.dart';
 
 Map<String, dynamic> normalizeHabitSettings(
   Map<String, dynamic> values,
@@ -17,6 +18,7 @@ Map<String, dynamic> normalizeHabitSettings(
     'focusEnabled': focus,
     'appLockEnabled': high || (focus && values['appLockEnabled'] == true),
     'antiInterventionEnabled': focus,
+    ...HabitExecutionScope.scopes(values),
   };
 }
 
@@ -71,6 +73,38 @@ class _HabitExecutionSettingsState
       }
     }
 
+    Widget scope(String feature, String title) => Padding(
+      padding: const EdgeInsets.only(left: 16, bottom: 8),
+      child: Row(
+        children: [
+          Expanded(child: Text('$title scope')),
+          DropdownButton<String>(
+            value: HabitExecutionScope.read(v, feature),
+            items: const [
+              DropdownMenuItem(
+                value: HabitExecutionScope.device,
+                child: Text('This device only'),
+              ),
+              DropdownMenuItem(
+                value: HabitExecutionScope.all,
+                child: Text('All my devices'),
+              ),
+            ],
+            onChanged: enabled
+                ? (value) {
+                    if (value == null) return;
+                    widget.onChanged(
+                      normalizeHabitSettings({
+                        ...v,
+                        HabitExecutionScope.keys[feature]!: value,
+                      }, priority),
+                    );
+                  }
+                : null,
+          ),
+        ],
+      ),
+    );
     Widget toggle(
       String key,
       String title,
@@ -98,6 +132,7 @@ class _HabitExecutionSettingsState
           'Notify at scheduled start',
           Icons.notifications_outlined,
         ),
+        scope('reminderEnabled', 'Reminder'),
         toggle(
           'focusEnabled',
           'Focus Session',
@@ -107,6 +142,7 @@ class _HabitExecutionSettingsState
           Icons.timer_outlined,
           editable: !high,
         ),
+        scope('focusEnabled', 'Focus'),
         toggle(
           'appLockEnabled',
           'App Lock',
@@ -116,6 +152,7 @@ class _HabitExecutionSettingsState
           Icons.lock_outline,
           editable: !high && v['focusEnabled'] == true,
         ),
+        scope('appLockEnabled', 'App Lock'),
         if ((v['appLockEnabled'] == true ||
                 v['antiInterventionEnabled'] == true) &&
             FocusLockPlatform.supported)
@@ -128,6 +165,10 @@ class _HabitExecutionSettingsState
           const Text(
             'Anti-Intervention is automatically enabled with Focus Session.',
           ),
+        scope('antiInterventionEnabled', 'Intervention'),
+        const Text(
+          'Device scope is saved locally. All-device delivery requires sync; permissions, selected apps and active sessions stay on this device.',
+        ),
         if (v['reminderEnabled'] == true)
           OutlinedButton.icon(
             icon: const Icon(Icons.alarm_on),
