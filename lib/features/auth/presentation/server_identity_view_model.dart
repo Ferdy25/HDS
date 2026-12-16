@@ -197,6 +197,50 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     );
   }, preserveOnClientError: true);
 
+  RegistrationFlowRepository get _registrationFlow {
+    final Object repo = _repo;
+    if (repo is RegistrationFlowRepository) {
+      return repo;
+    }
+    throw const IdentityFailure('Registration flow is unavailable.');
+  }
+
+  Future<bool> checkRegistrationCode(String email, String code) async {
+    var accepted = false;
+    await _run(() async {
+      if (_session != null) {
+        throw const IdentityFailure('Sign out before continuing.');
+      }
+      await _registrationFlow.checkRegistrationCode(email, code);
+      accepted = true;
+      return _current(IdentityStatus.guest);
+    });
+    return accepted;
+  }
+
+  Future<bool> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  ) async {
+    var created = false;
+    await _run(() async {
+      if (_session != null) {
+        throw const IdentityFailure('Sign out before continuing.');
+      }
+      await _registrationFlow.createAccountForLogin(
+        email,
+        password,
+        name,
+        code,
+      );
+      created = true;
+      return _current(IdentityStatus.guest);
+    });
+    return created;
+  }
+
   Future<void> verifyEmailCode(String code) => _run(() async {
     final verified = await _verify();
     if (verified.status != IdentityStatus.verified) {

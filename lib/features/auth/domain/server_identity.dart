@@ -134,6 +134,16 @@ abstract interface class IdentityRepository {
 
 /// Advanced authentication is separate so existing test repositories and
 /// offline session storage retain the original contract.
+abstract interface class RegistrationFlowRepository {
+  Future<void> checkRegistrationCode(String email, String code);
+  Future<void> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  );
+}
+
 abstract interface class AdvancedIdentityRepository {
   Future<void> requestCode(String purpose, String email, {String? access});
   Future<ServerSession> registerVerified(

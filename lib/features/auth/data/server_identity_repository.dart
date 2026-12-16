@@ -33,7 +33,10 @@ Uri identityApiBase(String configured, {required bool debug}) {
 }
 
 class ServerIdentityRepository
-    implements IdentityRepository, AdvancedIdentityRepository {
+    implements
+        IdentityRepository,
+        AdvancedIdentityRepository,
+        RegistrationFlowRepository {
   ServerIdentityRepository({FlutterSecureStorage? storage, String? baseUrl})
     : _storage =
           storage ??
@@ -270,6 +273,34 @@ class ServerIdentityRepository
       },
     ),
   );
+
+  @override
+  Future<void> checkRegistrationCode(String email, String code) async {
+    await _request(
+      'POST',
+      'register/check',
+      body: {'email': email.trim(), 'code': code.trim()},
+    );
+  }
+
+  @override
+  Future<void> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  ) async {
+    await _request(
+      'POST',
+      'register/account',
+      body: {
+        'email': email.trim(),
+        'password': password,
+        'display_name': name.trim(),
+        'code': code.trim(),
+      },
+    );
+  }
 
   @override
   Future<void> verifyEmail(String access, String code) async {

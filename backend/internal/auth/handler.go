@@ -69,6 +69,8 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux := http.NewServeMux()
 	mux.Handle("/", base)
 	mux.HandleFunc("POST /api/v1/auth/register", s.limited(s.register))
+    mux.HandleFunc("POST /api/v1/auth/register/check", s.limited(s.checkRegistrationCode))
+    mux.HandleFunc("POST /api/v1/auth/register/account", s.limited(s.register))
 	mux.HandleFunc("POST /api/v1/auth/register/code", s.limited(s.requestCode("register")))
 	mux.HandleFunc("POST /api/v1/auth/email/code", s.limited(s.requestCode("verify")))
 	mux.HandleFunc("POST /api/v1/auth/email/verify", s.limited(s.verifyEmail))
@@ -275,9 +277,14 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "register_insert")
 		return
 	}
-	response, err := s.issue(ctx, tx, a)
-	if err != nil {
-		s.internal(w, "register_session")
+    if r.URL.Path == "/api/v1/auth/register/account" {
+        if err = tx.Commit(); err != nil { s.internal(w, "register_commit"); return }
+        reply(w, 201, map[string]string{"status":"registered"})
+        return
+    }
+    response, err := s.issue(ctx, tx, a)
+    if err != nil {
+        s.internal(w, "register_session")
 		return
 	}
 	if tx.Commit() != nil {
