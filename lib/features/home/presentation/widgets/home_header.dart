@@ -9,21 +9,6 @@ class HomeHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
     return Row(
       children: [
         Expanded(
@@ -35,21 +20,22 @@ class HomeHeader extends ConsumerWidget {
                   text: 'Hello, ',
                   children: [
                     TextSpan(
-                      text: 'User! 👋',
-                      style: TextStyle(color: Color(0xFFC44F00)),
+                      text: 'User!',
+                      style: TextStyle(color: Color(0xFFFFAE55)),
                     ),
                   ],
                 ),
                 style: TextStyle(
-                  color: Color(0xFF1F1F1F),
+                  color: Color(0xFFFFFFFF),
                   fontSize: 23,
                   fontWeight: FontWeight.w800,
                 ),
               ),
               Text(
-                '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}',
+                MaterialLocalizations.of(context).formatFullDate(now),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11,
+                  color: Color(0xFFC4C4C4),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -58,7 +44,11 @@ class HomeHeader extends ConsumerWidget {
         ),
         IconButton(
           tooltip: 'Notification permissions',
-          icon: const Icon(Icons.notifications_none_rounded),
+          icon: const Icon(
+            Icons.notifications_none_rounded,
+            color: Colors.white,
+          ),
+          style: IconButton.styleFrom(backgroundColor: const Color(0xFF29282A)),
           onPressed: () async {
             try {
               final message = await ref

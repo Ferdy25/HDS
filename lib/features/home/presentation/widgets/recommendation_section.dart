@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'liquid_fill_container.dart';
+
 enum _RecommendationKind { habit, activity, tip }
 
 class _Recommendation {
@@ -102,11 +104,10 @@ class RecommendationSection extends StatefulWidget {
 }
 
 class _RecommendationSectionState extends State<RecommendationSection> {
-  static const _interval = Duration(seconds: 6);
+  static const _interval = Duration(seconds: 5);
   final _items = List<_Recommendation>.of(_recommendations)..shuffle();
   Timer? _timer;
   int _index = 0;
-  bool _paused = false;
   bool _allowAuto = false;
   bool _dragging = false;
   double _dragDistance = 0;
@@ -119,14 +120,13 @@ class _RecommendationSectionState extends State<RecommendationSection> {
 
   void _restartTimer() {
     _timer?.cancel();
-    if (_paused) {
-      return;
-    }
     _timer = Timer.periodic(_interval, (_) {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (!mounted ||
           !_allowAuto ||
           _dragging ||
+          !homeRegionVisible(context) ||
+          !(ModalRoute.of(context)?.isCurrent ?? true) ||
           (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
         return;
       }
@@ -144,11 +144,6 @@ class _RecommendationSectionState extends State<RecommendationSection> {
     }
   }
 
-  void _togglePause() {
-    setState(() => _paused = !_paused);
-    _restartTimer();
-  }
-
   @override
   void dispose() {
     _timer?.cancel();
@@ -157,173 +152,104 @@ class _RecommendationSectionState extends State<RecommendationSection> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final reducedMotion =
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context);
+    final reducedMotion = homeReducedMotion(context);
     _allowAuto =
         !reducedMotion &&
         TickerMode.valuesOf(context).enabled &&
         (ModalRoute.of(context)?.isCurrent ?? true);
     final item = _items[_index];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Recommendation',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              ),
-            ),
-            IconButton(
-              tooltip: reducedMotion
-                  ? 'Auto-slide disabled by accessibility settings'
-                  : (_paused ? 'Resume auto-slide' : 'Pause auto-slide'),
-              onPressed: reducedMotion ? null : _togglePause,
-              icon: Icon(
-                _paused || reducedMotion
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
-              ),
-            ),
-          ],
-        ),
-        GestureDetector(
-          onHorizontalDragStart: (_) {
-            _dragging = true;
-            _dragDistance = 0;
-          },
-          onHorizontalDragUpdate: (details) =>
-              _dragDistance += details.delta.dx,
-          onHorizontalDragCancel: () {
-            _dragging = false;
+    return Semantics(
+      label: 'Recommendation ${_index + 1} of ${_items.length}: ${item.label}',
+      child: GestureDetector(
+        onHorizontalDragStart: (_) {
+          _dragging = true;
+          _dragDistance = 0;
+        },
+        onHorizontalDragUpdate: (details) => _dragDistance += details.delta.dx,
+        onHorizontalDragCancel: () {
+          _dragging = false;
+          _restartTimer();
+        },
+        onHorizontalDragEnd: (details) {
+          _dragging = false;
+          final velocity = details.primaryVelocity ?? 0;
+          if (_dragDistance.abs() >= 28 || velocity.abs() >= 150) {
+            _advance(
+              (_dragDistance.abs() >= 28 ? _dragDistance : velocity) < 0
+                  ? 1
+                  : -1,
+            );
+          } else {
             _restartTimer();
-          },
-          onHorizontalDragEnd: (details) {
-            _dragging = false;
-            final velocity = details.primaryVelocity ?? 0;
-            if (_dragDistance.abs() >= 28 || velocity.abs() >= 150) {
-              final direction = _dragDistance.abs() >= 28
-                  ? _dragDistance
-                  : velocity;
-              _advance(direction < 0 ? 1 : -1);
-            } else {
-              _restartTimer();
-            }
-          },
-          child: Container(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border.all(color: colors.outlineVariant),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous recommendation',
-                  onPressed: () => _advance(-1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-                Expanded(
-                  child: ClipRect(
-                    child: AnimatedSwitcher(
-                      duration: reducedMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 280),
-                      transitionBuilder: (child, animation) => FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: const Offset(0.12, 0),
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: child,
-                        ),
-                      ),
-                      child: ConstrainedBox(
-                        key: ValueKey(_index),
-                        constraints: const BoxConstraints(minHeight: 84),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(item.icon, color: colors.primary, size: 25),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.label,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.primary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    item.title,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    item.description,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Next recommendation',
-                  onPressed: () => _advance(1),
-                  icon: const Icon(Icons.chevron_right),
-                ),
-              ],
-            ),
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: homeGlass,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: const Color(0xFF424244)),
           ),
-        ),
-        const SizedBox(height: 6),
-        Semantics(
-          label: 'Recommendation ${_index + 1} of ${_items.length}',
-          child: ExcludeSemantics(
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (var i = 0; i < _items.length; i++)
-                  AnimatedContainer(
+          child: Row(
+            children: [
+              const Icon(
+                Icons.auto_awesome_outlined,
+                color: homeHighlight,
+                size: 23,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ClipRect(
+                  child: AnimatedSwitcher(
                     duration: reducedMotion
                         ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    width: i == _index ? 14 : 5,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: i == _index
-                          ? colors.primary
-                          : colors.outlineVariant,
-                      borderRadius: BorderRadius.circular(5),
+                        : const Duration(milliseconds: 280),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(.12, 0),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: Column(
+                      key: ValueKey(_index),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Recommendation',
+                          style: TextStyle(
+                            color: homeHighlight,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          item.title,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          item.description,
+                          style: const TextStyle(
+                            color: Color(0xFFD0D0D0),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

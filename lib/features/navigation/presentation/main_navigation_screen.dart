@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import '../../../core/providers/database_providers.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import 'habit_outcome_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../../home/presentation/home_screen.dart';
+import '../../home/presentation/widgets/liquid_fill_container.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/presentation/create_habit_screen.dart';
 
@@ -24,8 +27,6 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   late final DateContextStore dateContext = ref.read(workspaceDateProvider);
 
   int _selectedIndex = 0;
-
-  static const Color primaryColor = Color(0xFFC44F00);
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -119,39 +120,37 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     required String label,
     required int index,
   }) {
-    final bool selected = _selectedIndex == index;
-
+    final selected = _selectedIndex == index;
     return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedIndex = index;
-          });
-        },
-        behavior: HitTestBehavior.opaque,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 21,
-              color: selected
-                  ? const Color(0xFFC44F00)
-                  : const Color(0xFF515151),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: InkWell(
+          onTap: () => setState(() => _selectedIndex = index),
+          borderRadius: BorderRadius.circular(30),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 1),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 20, color: Colors.white),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Colors.white,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 9,
-                color: selected
-                    ? const Color(0xFFC44F00)
-                    : const Color(0xFF515151),
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -159,78 +158,123 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final motion = homeReducedMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 320);
     return Scaffold(
-      body: IndexedStack(index: _selectedIndex, children: _screens),
+      backgroundColor: _selectedIndex == 0
+          ? homeBackground
+          : Theme.of(context).scaffoldBackgroundColor,
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: [
+          for (var i = 0; i < _screens.length; i++)
+            TickerMode(enabled: i == _selectedIndex, child: _screens[i]),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-          child: SizedBox(
-            height: 64,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(40),
-                  ),
-                  child: Row(
-                    children: [
-                      _navItem(
-                        icon: Icons.home_rounded,
-                        label: 'Home',
-                        index: 0,
-                      ),
-
-                      _navItem(
-                        icon: Icons.bar_chart_rounded,
-                        label: 'Analytics',
-                        index: 1,
-                      ),
-
-                      const Expanded(child: SizedBox()),
-
-                      _navItem(
-                        icon: Icons.history_rounded,
-                        label: 'History',
-                        index: 2,
-                      ),
-
-                      _navItem(
-                        icon: Icons.person_outline_rounded,
-                        label: 'Profile',
-                        index: 3,
-                      ),
-                    ],
-                  ),
-                ),
-
-                Positioned(
-                  top: -24,
-                  child: GestureDetector(
-                    onTap: _showCreateMenu,
-                    child: Container(
-                      width: 62,
-                      height: 62,
-                      decoration: BoxDecoration(
-                        color: primaryColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 4),
-                      ),
-                      child: const Icon(
-                        Icons.add_rounded,
-                        color: Colors.white,
-                        size: 32,
+          padding: const EdgeInsets.fromLTRB(12, 3, 12, 5),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cell = (constraints.maxWidth - 8) / 5;
+              final slot = _selectedIndex < 2
+                  ? _selectedIndex
+                  : _selectedIndex + 1;
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(38),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xF029282A),
+                          borderRadius: BorderRadius.circular(38),
+                          border: Border.all(color: const Color(0xFF505052)),
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            AnimatedPositioned(
+                              duration: motion,
+                              curve: Curves.easeInOutCubic,
+                              left: cell * slot + 2,
+                              width: cell - 4,
+                              top: 1,
+                              bottom: 1,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(30),
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xFFD66B06),
+                                      Color(0xFFA84600),
+                                    ],
+                                  ),
+                                  border: Border.all(color: homeHighlight),
+                                ),
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                _navItem(
+                                  icon: Icons.home_outlined,
+                                  label: 'Home',
+                                  index: 0,
+                                ),
+                                _navItem(
+                                  icon: Icons.bar_chart_rounded,
+                                  label: 'Analytics',
+                                  index: 1,
+                                ),
+                                const Expanded(child: SizedBox(height: 52)),
+                                _navItem(
+                                  icon: Icons.history_rounded,
+                                  label: 'History',
+                                  index: 2,
+                                ),
+                                _navItem(
+                                  icon: Icons.person_outline_rounded,
+                                  label: 'Profile',
+                                  index: 3,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Material(
+                    color: homeOrange,
+                    shape: const CircleBorder(
+                      side: BorderSide(color: homeHighlight),
+                    ),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _showCreateMenu,
+                      child: const SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: Icon(
+                            Icons.add_rounded,
+                            color: Color(0xFF252525),
+                            size: 30,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
