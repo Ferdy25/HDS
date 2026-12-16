@@ -110,6 +110,123 @@ void main() {
   );
 
   test(
+    'explicit local rebase keeps a simple edit and assigns a new mutation ID',
+    () async {
+      await receive(1);
+      expect(
+        await HabitRemoteApply.apply(db, isCurrent: () => true),
+        'applied_1',
+      );
+      final data = await snapshot();
+      data['habitsByDate']['2026-12-16'][0]['title'] = 'Local edit';
+      await db
+          .into(db.habitStoreSnapshots)
+          .insertOnConflictUpdate(
+            HabitStoreSnapshotsCompanion.insert(
+              id: 'habit-store-v1',
+              payloadJson: jsonEncode(data),
+              updatedAt: DateTime.now(),
+            ),
+          );
+      await db.transaction(
+        () => HabitMutationStaging.stage(db, jsonEncode(data)),
+      );
+      final before =
+          (await db
+                  .customSelect(
+                    'SELECT mutation_id FROM hds_habit_mutation_staging',
+                  )
+                  .getSingle())
+              .read<String>('mutation_id');
+      await receive(2);
+      expect(
+        await HabitRemoteApply.apply(db, isCurrent: () => true),
+        'version_conflict_pending',
+      );
+      expect(
+        await HabitRemoteApply.apply(
+          db,
+          isCurrent: () => true,
+          keepLocal: true,
+        ),
+        'applied_1',
+      );
+      expect(
+        (await snapshot())['habitsByDate']['2026-12-16'][0]['title'],
+        'Local edit',
+      );
+      expect(
+        (await db
+                .customSelect('SELECT version FROM hds_sync_versions')
+                .getSingle())
+            .read<int>('version'),
+        2,
+      );
+      expect(
+        (await db
+                .customSelect(
+                  'SELECT mutation_id FROM hds_habit_mutation_staging',
+                )
+                .getSingle())
+            .read<String>('mutation_id'),
+        isNot(before),
+      );
+      expect(await count('hds_sync_inbox'), 0);
+    },
+  );
+
+  test('explicit local rebase does not resurrect remote deletions', () async {
+    await receive(1);
+    expect(
+      await HabitRemoteApply.apply(db, isCurrent: () => true),
+      'applied_1',
+    );
+    final data = await snapshot();
+    data['habitsByDate']['2026-12-16'][0]['title'] = 'Local edit';
+    await db.transaction(
+      () => HabitMutationStaging.stage(db, jsonEncode(data)),
+    );
+    await receive(2, deleted: true);
+    expect(
+      await HabitRemoteApply.apply(db, isCurrent: () => true, keepLocal: true),
+      'version_conflict_pending',
+    );
+    expect(await count('hds_habit_mutation_staging'), 1);
+    expect(await count('hds_sync_inbox'), 1);
+  });
+
+  test('explicit local rebase retains an uncertain frozen delivery', () async {
+    await receive(1);
+    expect(
+      await HabitRemoteApply.apply(db, isCurrent: () => true),
+      'applied_1',
+    );
+    final data = await snapshot();
+    data['habitsByDate']['2026-12-16'][0]['title'] = 'Local edit';
+    await db.transaction(
+      () => HabitMutationStaging.stage(db, jsonEncode(data)),
+    );
+    final mutation =
+        (await db
+                .customSelect(
+                  'SELECT mutation_id FROM hds_habit_mutation_staging',
+                )
+                .getSingle())
+            .read<String>('mutation_id');
+    await db.customStatement(
+      'INSERT INTO hds_sync_delivery (mutation_id, record_key, request_json) VALUES (?, ?, ?)',
+      [mutation, key, '{}'],
+    );
+    await receive(2);
+    expect(
+      await HabitRemoteApply.apply(db, isCurrent: () => true, keepLocal: true),
+      'version_conflict_pending',
+    );
+    expect(await count('hds_sync_delivery'), 1);
+    expect(await count('hds_sync_inbox'), 1);
+  });
+
+  test(
     'device-only settings survive remote edit; absent remote reminder is off',
     () {
       final merged = HabitRemoteApply.mergePolicy(

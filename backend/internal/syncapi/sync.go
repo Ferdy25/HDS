@@ -67,6 +67,7 @@ func Mount(mux *http.ServeMux, db *sql.DB, identity Identity, logger *slog.Logge
 	h := handler{store: sqlStore{db}, identity: identity, logger: logger}
 	mux.HandleFunc("POST /api/v1/sync/push", h.push)
 	mux.HandleFunc("GET /api/v1/sync/pull", h.pull)
+	mux.HandleFunc("POST /api/v1/sync/devices/register", deviceRegistration(identity, logger, sqlDeviceRegistration(db)))
 }
 
 func validate(m mutation) bool {

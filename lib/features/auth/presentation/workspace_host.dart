@@ -13,6 +13,7 @@ import '../../../core/sync/habit_sync_delivery.dart';
 import '../../../core/sync/habit_remote_apply.dart';
 import '../../../core/sync/habit_sync_status.dart';
 import '../../../core/sync/habit_sync_transport.dart';
+import '../../../core/sync/sync_device_identity.dart';
 import '../../../core/providers/database_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../accountability/presentation/widgets/accountability_monitor.dart';
@@ -58,6 +59,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   String? _lastSyncStatus;
   final _syncUiStatus = ValueNotifier<String>('checking');
   String? _remoteApplyIssue;
+  DateTime? _deviceRegisteredAt;
+  int? _keepLocalGeneration;
   // No production activation until remote apply and conflict resolution ship.
   static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
 
@@ -130,6 +133,39 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         HttpHabitSyncTransport(),
       );
       final status = await delivery.run(session, isCurrent: current);
+      final transport = delivery.transport;
+      final registeredAt = _deviceRegisteredAt;
+      if (current() &&
+          transport is HttpHabitSyncTransport &&
+          (status == 'idle' ||
+              status == 'remote_apply_pending' ||
+              status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_')) &&
+          (registeredAt == null ||
+              DateTime.now().difference(registeredAt) >=
+                  const Duration(minutes: 10))) {
+        try {
+          final id = await SyncDeviceIdentity.read();
+          if (!current()) {
+            return;
+          }
+          final response = await transport.registerDevice(
+            session.accessToken,
+            id,
+          );
+          if (current() &&
+              response.status == 200 &&
+              response.body['registered'] == true) {
+            _deviceRegisteredAt = DateTime.now();
+            debugPrint('[HDS-SYNC] device_registered');
+          }
+        } catch (_) {
+          // Registry failure must not discard or block local habits.
+        }
+      }
+      if (!current()) {
+        return;
+      }
       if (current()) {
         _syncUiStatus.value = status == 'remote_apply_pending'
             ? _remoteApplyIssue ?? status
@@ -171,15 +207,19 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _syncForeground = state == AppLifecycleState.resumed;
-    if (state == AppLifecycleState.resumed) _verify();
+    if (state == AppLifecycleState.resumed) {
+      _verify();
+      unawaited(_syncOnce());
+    }
   }
 
   bool _current(int generation) => mounted && generation == _generation;
 
-  void _schedule(String? key) {
+  void _schedule(String? key, {bool keepLocal = false}) {
     _requestedOnce = true;
     _requested = key;
     final generation = ++_generation;
+    _keepLocalGeneration = keepLocal ? generation : null;
     // build immediately hides the old Navigator; close after it is unmounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_current(generation)) return;
@@ -251,6 +291,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           final delivery = _syncDelivery;
           _syncDelivery = null;
           _lastSyncStatus = null;
+          _deviceRegisteredAt = null;
           try {
             await delivery?.close();
           } finally {
@@ -277,9 +318,12 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         : 'disabled';
     if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
       await candidate.persistence.flush();
+      final keepLocal = _keepLocalGeneration == generation;
+      _keepLocalGeneration = null;
       final result = await HabitRemoteApply.apply(
         candidate.db,
         isCurrent: () => _current(generation),
+        keepLocal: keepLocal,
       );
       if (!_current(generation)) return;
       if (result.startsWith('applied_')) {
@@ -444,6 +488,14 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                     !_loading &&
                     !_syncBusy) {
                   _schedule(active.key);
+                }
+              },
+              keepLocal: () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy) {
+                  _schedule(active.key, keepLocal: true);
                 }
               },
             ),

@@ -3,10 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Scoped to the active account workspace. No account payload in UI status.
 class HabitSyncStatus {
-  const HabitSyncStatus(this.status, this.syncNow, this.applyDownloaded);
+  const HabitSyncStatus(
+    this.status,
+    this.syncNow,
+    this.applyDownloaded, {
+    this.keepLocal,
+  });
   final ValueNotifier<String> status;
   final Future<void> Function() syncNow;
   final VoidCallback applyDownloaded;
+  final VoidCallback? keepLocal;
 }
 
 final habitSyncStatusProvider = Provider<HabitSyncStatus?>(
@@ -90,6 +96,35 @@ class HabitSyncDialog extends StatelessWidget {
             onPressed: () => Navigator.pop(context),
             child: const Text('Close'),
           ),
+          if (status == 'version_conflict_pending' && value.keepLocal != null)
+            TextButton(
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Keep local edits?'),
+                    content: const Text(
+                      'Your pending edits to simple Low priority habits will replace the conflicting cloud versions after synchronization. Remote deletions, multiple pending edits and shared execution policies remain blocked. Finish active sessions first.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dialogContext, true),
+                        child: const Text('Keep local edits'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true && context.mounted) {
+                  Navigator.pop(context);
+                  value.keepLocal?.call();
+                }
+              },
+              child: const Text('Keep local edits'),
+            ),
           if (status != 'disabled' && status != 'guest' && status != 'syncing')
             TextButton(
               onPressed: () async {

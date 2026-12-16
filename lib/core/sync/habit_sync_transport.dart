@@ -39,6 +39,14 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
     query: {'after': '$cursor', 'limit': '20'},
   );
 
+  Future<HabitSyncResponse> registerDevice(String access, String deviceId) =>
+      _request(
+        'POST',
+        'devices/register',
+        access,
+        body: jsonEncode({'device_id': deviceId}),
+      );
+
   Future<HabitSyncResponse> _request(
     String method,
     String endpoint,

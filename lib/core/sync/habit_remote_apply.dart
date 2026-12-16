@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:drift/drift.dart';
 
@@ -86,6 +87,7 @@ class HabitRemoteApply {
   static Future<String> apply(
     HdsDatabase db, {
     required bool Function() isCurrent,
+    bool keepLocal = false,
   }) async {
     if (db.workspaceKey == guestWorkspaceKey || !isCurrent()) {
       return 'inactive';
@@ -122,6 +124,7 @@ class HabitRemoteApply {
           keys[await HabitSyncDelivery.entityId(key)] = key;
         }
         var applied = 0;
+        final rebased = <String>{};
         for (final row in inbox) {
           if (!isCurrent()) {
             throw StateError('Workspace changed');
@@ -149,14 +152,15 @@ class HabitRemoteApply {
               HabitSyncDelivery.entityType(section) != change['entity_type']) {
             throw const FormatException('Invalid remote record identity');
           }
-          if ((await db
-                  .customSelect(
-                    'SELECT 1 FROM hds_habit_mutation_staging WHERE record_key = ? LIMIT 1',
-                    variables: [Variable<String>(key)],
-                  )
-                  .get())
-              .isNotEmpty) {
-            // Atomic batch: preserve every remote row and local mutation.
+          final pending =
+              (await db
+                      .customSelect(
+                        'SELECT 1 FROM hds_habit_mutation_staging WHERE record_key = ? LIMIT 1',
+                        variables: [Variable<String>(key)],
+                      )
+                      .get())
+                  .isNotEmpty;
+          if (pending && !keepLocal) {
             throw const _RemoteConflict();
           }
           final stored = await db
@@ -169,13 +173,21 @@ class HabitRemoteApply {
             throw const _RemoteConflict();
           }
           final record = payload == null ? null : _map(payload['record']);
-          _applyRecord(snapshot, section, recordId, record);
-          if (record == null) {
+          if (pending) {
+            if (section != 'habitsByDate' || record == null) {
+              throw const _RemoteConflict();
+            }
+            await _validateLocalRebase(db, key, recordId, record);
+            rebased.add(key);
+          } else {
+            _applyRecord(snapshot, section, recordId, record);
+          }
+          if (!pending && record == null) {
             await db.customStatement(
               'DELETE FROM hds_habit_record_index WHERE record_key = ?',
               [key],
             );
-          } else {
+          } else if (!pending && record != null) {
             await db.customStatement(
               'INSERT INTO hds_habit_record_index (record_key, section, record_id, payload_json) VALUES (?, ?, ?, ?) ON CONFLICT(record_key) DO UPDATE SET payload_json = excluded.payload_json',
               [key, section, recordId, jsonEncode(canonical(record))],
@@ -191,6 +203,21 @@ class HabitRemoteApply {
           );
           keys[id] = key;
           applied++;
+        }
+        for (final key in rebased) {
+          final random = Random.secure();
+          final newId = List.generate(
+            16,
+            (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+          ).join();
+          await db.customStatement(
+            'DELETE FROM hds_sync_delivery WHERE record_key = ?',
+            [key],
+          );
+          await db.customStatement(
+            'UPDATE hds_habit_mutation_staging SET mutation_id = ? WHERE record_key = ?',
+            [newId, key],
+          );
         }
         // Generated occurrences are a cache; regenerate from the current master
         // and explicit overrides, rather than retaining stale cached instances.
@@ -221,6 +248,55 @@ class HabitRemoteApply {
       return 'remote_review_required';
     } catch (_) {
       return 'remote_apply_failed';
+    }
+  }
+
+  // Only a single ordinary Low habit upsert can be rebased. Unknown delivery
+  // outcome, tombstones, recurrence, archive and shared policies stay blocked.
+  static Future<void> _validateLocalRebase(
+    HdsDatabase db,
+    String key,
+    String id,
+    Map<String, dynamic> remote,
+  ) async {
+    final pending = await db
+        .customSelect(
+          'SELECT s.*, d.blocked_reason, d.mutation_id AS frozen_id '
+          'FROM hds_habit_mutation_staging s LEFT JOIN hds_sync_delivery d '
+          'ON s.mutation_id = d.mutation_id WHERE s.record_key = ?',
+          variables: [Variable<String>(key)],
+        )
+        .get();
+    if (pending.length != 1 ||
+        pending.single.read<String>('operation') != 'upsert') {
+      throw const _RemoteConflict();
+    }
+    final row = pending.single.data;
+    final reason = row['blocked_reason'];
+    if (row['frozen_id'] != null &&
+        (reason is! String || !reason.startsWith('version_conflict:'))) {
+      throw const _RemoteConflict();
+    }
+    final local = _map(jsonDecode(row['payload_json'] as String));
+    final indexed = await db
+        .customSelect(
+          'SELECT payload_json FROM hds_habit_record_index WHERE record_key = ?',
+          variables: [Variable<String>(key)],
+        )
+        .getSingleOrNull();
+    if (indexed?.read<String>('payload_json') != row['payload_json']) {
+      throw const _RemoteConflict();
+    }
+    for (final record in [local, remote]) {
+      final habit = _map(record['habit']);
+      if (habit['id'] != id ||
+          habit['priority'] != 'Low' ||
+          habit['isOccurrence'] == true ||
+          HabitExecutionScope.keys.values.any(habit.containsKey)) {
+        throw const _RemoteConflict();
+      }
+      // Validate the ordinary habit using the same reducer, without applying it.
+      _applyRecord(<String, dynamic>{}, 'habitsByDate', id, record);
     }
   }
 
