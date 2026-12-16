@@ -373,12 +373,12 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
     ),
   );
 
-  static const _background = Color(0xFFFAFBF8);
-  static const _orange = Color(0xFFFF8801);
+  static const _background = Color(0xFFFAFAF8);
+  static const _orange = Color(0xFFFF8700);
   static const _accent = Color(0xFF995400);
-  static const _ink = Color(0xFF202522);
-  static const _muted = Color(0xFF626762);
-  static const _surface = Color(0xFFECEDEA);
+  static const _ink = Color(0xFF252525);
+  static const _muted = Color(0xFF626262);
+  static const _surface = Color(0xFFEDEDEA);
   static const _red = Color(0xFFB3261E);
 
   bool _expandedLogin = false;
@@ -523,9 +523,11 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
     }
     FocusScope.of(context).unfocus();
     setState(() => _entryError = null);
+    final email = _email.text;
+    final password = _password.text;
     final ok = await _vm.createAccountForLogin(
-      _email.text,
-      _password.text,
+      email,
+      password,
       _name.text,
       _code.text,
     );
@@ -552,7 +554,7 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
           insetPadding: const EdgeInsets.symmetric(horizontal: 28),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 350),
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -584,7 +586,7 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
                   ),
                   const SizedBox(height: 22),
                   _primary(
-                    'Continue to login',
+                    'Continue to HDS',
                     () => Navigator.of(dialogContext).pop(),
                   ),
                 ],
@@ -599,6 +601,19 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
     }
     _switchMode();
     setState(() => _expandedLogin = true);
+    await _vm.authenticate(email: email, password: password);
+    if (!mounted) {
+      return;
+    }
+    final result = ref.read(serverIdentityProvider).asData?.value;
+    if (result?.account == null) {
+      setState(
+        () => _entryError =
+            result?.message ?? 'Account created. Sign in to continue.',
+      );
+    } else if (!widget.startup && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _loginEntry() async {

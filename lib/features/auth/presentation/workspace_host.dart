@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app.dart';
@@ -239,7 +240,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   }
 
   Future<void> _switch(String? key, int generation) async {
-    if (!_current(generation)) return;
+    if (!_current(generation)) {
+      return;
+    }
+    final fromGuest = _active?.key == guestWorkspaceKey;
     try {
       await _closeOld();
       if (!_current(generation)) return;
@@ -255,7 +259,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _candidate = candidate;
       if (key != guestWorkspaceKey) {
         final decision = await WorkspaceImport.decision(candidate.db);
-        if (!_current(generation)) return;
+        if (!_current(generation)) {
+          return;
+        }
         if (decision == WorkspaceImport.imported) {
           _resumeImport = true;
           await _finishChoice(true, generation);
@@ -263,23 +269,68 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         }
         if (decision == null) {
           final hasData = await WorkspaceImport.hasData(candidate.db);
-          if (!_current(generation)) return;
-          setState(() {
-            _canImport = !hasData;
-            _resumeImport = false;
-            _choice = true;
-            _loading = false;
-          });
-          return;
-        }
-        if (decision != WorkspaceImport.fresh &&
+          if (!_current(generation)) {
+            return;
+          }
+          // Only a real Guest -> account transition can offer a copy.
+          final canCopy =
+              fromGuest &&
+              !hasData &&
+              await _cloudHabitHistoryEmpty(candidate.key, generation);
+          if (!_current(generation)) {
+            return;
+          }
+          if (canCopy) {
+            setState(() {
+              _canImport = true;
+              _resumeImport = false;
+              _choice = true;
+              _loading = false;
+            });
+            return;
+          }
+          await WorkspaceImport.mark(candidate.db, WorkspaceImport.fresh);
+        } else if (decision != WorkspaceImport.fresh &&
             decision != WorkspaceImport.complete) {
           throw StateError('Unknown workspace entry decision');
         }
       }
+      if (!_current(generation)) {
+        return;
+      }
       await _activate(candidate, generation);
     } catch (_) {
       await _fail(generation);
+    }
+  }
+
+  Future<bool> _cloudHabitHistoryEmpty(String key, int generation) async {
+    if (!_current(generation)) {
+      return false;
+    }
+    HttpHabitSyncTransport? transport;
+    try {
+      final session = await ref.read(identityRepositoryProvider).read();
+      if (!_current(generation) ||
+          session == null ||
+          session.refreshPending ||
+          accountWorkspaceKey(session.account.id) != key) {
+        return false;
+      }
+      final client = HttpHabitSyncTransport();
+      transport = client;
+      final response = await client.pull(session.accessToken, 0);
+      final changes = response.body['changes'];
+      return _current(generation) &&
+          response.status == 200 &&
+          changes is List &&
+          changes.isEmpty &&
+          response.body['next_cursor'] == 0 &&
+          response.body['has_more'] == false;
+    } catch (_) {
+      return false;
+    } finally {
+      transport?.close();
     }
   }
 
@@ -391,6 +442,20 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     try {
       if (keep) {
         if (!_resumeImport) {
+          final empty = await _cloudHabitHistoryEmpty(
+            candidate.key,
+            generation,
+          );
+          if (!_current(generation)) {
+            return;
+          }
+          if (!empty) {
+            setState(() {
+              _canImport = false;
+              _loading = false;
+            });
+            return;
+          }
           final guest = await AccountWorkspace.open(
             guestWorkspaceKey,
             _lease(),
@@ -412,11 +477,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         // Refresh the candidate before exposing any feature provider or native state.
         await candidate.persistence.reloadAfterImport();
         if (!_current(generation)) return;
-        await FocusLockPlatform.selectWorkspace(
-          candidate.key,
-          candidate.platform.lease!,
-        );
-        await candidate.platform.importGuestSettings();
+        // Guest data was explicitly copied. Native permissions, app selections,
+        // and consent are not transferred to another workspace.
         await WorkspaceImport.mark(candidate.db, WorkspaceImport.complete);
       } else {
         await WorkspaceImport.mark(candidate.db, WorkspaceImport.fresh);
@@ -431,38 +493,148 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   Widget _loadingScreen() =>
       const Scaffold(body: Center(child: CircularProgressIndicator()));
 
-  Widget _choiceScreen() => Scaffold(
-    appBar: AppBar(title: const Text('Your account workspace')),
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Keep your Guest progress?',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _canImport
-                  ? 'Keep My Progress copies your Guest habits, history, notes and settings into this account. Your Guest data stays on this device.'
-                  : 'This account already has data. To avoid overwriting it, Guest import is unavailable. Start Fresh opens the existing account data.',
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: _canImport ? () => _choose(true) : null,
-              child: const Text('Keep My Progress'),
-            ),
-            TextButton(
-              onPressed: () => _choose(false),
-              child: const Text('Start Fresh'),
-            ),
-          ],
+  Widget _choiceScreen() {
+    const background = Color(0xFFFAFAF8);
+    const orange = Color(0xFFFF8700);
+    const ink = Color(0xFF252525);
+    const muted = Color(0xFF626262);
+    const card = Color(0xFFEDEDEA);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: background,
+        systemNavigationBarColor: background,
+      ),
+      child: Scaffold(
+        backgroundColor: background,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final padding = constraints.maxWidth < 350 ? 16.0 : 24.0;
+              return SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: padding,
+                  vertical: 24,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 430,
+                      minHeight: (constraints.maxHeight - 48)
+                          .clamp(0.0, double.infinity)
+                          .toDouble(),
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        children: [
+                          const Spacer(flex: 2),
+                          hdsPermissionEntryLogo(),
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Keep your Guest progress?',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Choose how to start with your account.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 14),
+                          ),
+                          const SizedBox(height: 28),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: card,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              _canImport
+                                  ? 'Keep your Guest habits, history and notes in this account. Your Guest data stays on this device. App Lock consent and app selections are set up separately.'
+                                  : 'Guest import is unavailable because the account may already have cloud data or the connection could not be verified. Open your account without importing.',
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 14,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                          const Spacer(flex: 3),
+                          const SizedBox(height: 24),
+                          if (_canImport) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                onPressed: _loading
+                                    ? null
+                                    : () => _choose(true),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: orange,
+                                  foregroundColor: ink,
+                                  elevation: 0,
+                                  minimumSize: const Size(0, 48),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Keep Guest Progress',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: _loading ? null : () => _choose(false),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _canImport ? card : orange,
+                                foregroundColor: ink,
+                                elevation: 0,
+                                minimumSize: const Size(0, 48),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                              ),
+                              child: const Text(
+                                'Start Fresh',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Your Guest data will not be deleted.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 13),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -23,14 +23,41 @@ Future<bool> requestAppLockAccess(
       final agreed = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          backgroundColor: const Color(0xFFFAFAF8),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          titleTextStyle: const TextStyle(
+            color: Color(0xFF252525),
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+          contentTextStyle: const TextStyle(
+            color: Color(0xFF626262),
+            fontSize: 14,
+          ),
           title: const Text('App Lock permission'),
           content: const SingleChildScrollView(child: Text(appLockDisclosure)),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF995400),
+              ),
               onPressed: () => Navigator.pop(c, false),
               child: const Text('Not now'),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF8700),
+                foregroundColor: const Color(0xFF252525),
+                elevation: 0,
+                minimumSize: const Size(0, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
               onPressed: () => Navigator.pop(c, true),
               child: const Text('Agree & continue'),
             ),
@@ -70,7 +97,7 @@ Future<void> requestReminderAccess(
   BuildContext context,
   HabitReminderService reminders,
   FocusLockPlatform platform, {
-  bool exact = false,
+  bool exact = true,
 }) async {
   if (!FocusLockPlatform.supported) {
     return;
@@ -95,16 +122,43 @@ Future<void> requestReminderAccess(
       final open = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          backgroundColor: const Color(0xFFFAFAF8),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          titleTextStyle: const TextStyle(
+            color: Color(0xFF252525),
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+          contentTextStyle: const TextStyle(
+            color: Color(0xFF626262),
+            fontSize: 14,
+          ),
           title: const Text('Notification permission'),
           content: const Text(
             'Reminders need notification access. You can allow notifications in Android Settings or continue without them.',
           ),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF995400),
+              ),
               onPressed: () => Navigator.pop(c, false),
               child: const Text('Not now'),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF8700),
+                foregroundColor: const Color(0xFF252525),
+                elevation: 0,
+                minimumSize: const Size(0, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
               onPressed: () => Navigator.pop(c, true),
               child: const Text('Open settings'),
             ),
