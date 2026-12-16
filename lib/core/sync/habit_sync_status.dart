@@ -8,11 +8,13 @@ class HabitSyncStatus {
     this.syncNow,
     this.applyDownloaded, {
     this.keepLocal,
+    this.approveSharedExecution,
   });
   final ValueNotifier<String> status;
   final Future<void> Function() syncNow;
   final VoidCallback applyDownloaded;
   final VoidCallback? keepLocal;
+  final VoidCallback? approveSharedExecution;
 }
 
 final habitSyncStatusProvider = Provider<HabitSyncStatus?>(
@@ -124,6 +126,36 @@ class HabitSyncDialog extends StatelessWidget {
                 }
               },
               child: const Text('Keep local edits'),
+            ),
+          if (status == 'remote_review_required' &&
+              value.approveSharedExecution != null)
+            TextButton(
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Apply shared execution settings?'),
+                    content: const Text(
+                      'Downloaded habit settings may enable Focus, App Lock or interventions on this device. Finish active sessions first. Your local app list and Android permissions remain unchanged. Incompatible settings will stay pending.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dialogContext, true),
+                        child: const Text('Apply shared settings'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true && context.mounted) {
+                  Navigator.pop(context);
+                  value.approveSharedExecution?.call();
+                }
+              },
+              child: const Text('Review shared settings'),
             ),
           if (status != 'disabled' && status != 'guest' && status != 'syncing')
             TextButton(

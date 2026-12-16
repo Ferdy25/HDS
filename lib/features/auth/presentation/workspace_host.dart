@@ -61,6 +61,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   String? _remoteApplyIssue;
   DateTime? _deviceRegisteredAt;
   int? _keepLocalGeneration;
+  int? _sharedReviewGeneration;
   // No production activation until remote apply and conflict resolution ship.
   static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
 
@@ -215,11 +216,16 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   bool _current(int generation) => mounted && generation == _generation;
 
-  void _schedule(String? key, {bool keepLocal = false}) {
+  void _schedule(
+    String? key, {
+    bool keepLocal = false,
+    bool approveSharedExecution = false,
+  }) {
     _requestedOnce = true;
     _requested = key;
     final generation = ++_generation;
     _keepLocalGeneration = keepLocal ? generation : null;
+    _sharedReviewGeneration = approveSharedExecution ? generation : null;
     // build immediately hides the old Navigator; close after it is unmounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_current(generation)) return;
@@ -320,10 +326,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       await candidate.persistence.flush();
       final keepLocal = _keepLocalGeneration == generation;
       _keepLocalGeneration = null;
+      final approveSharedExecution = _sharedReviewGeneration == generation;
+      _sharedReviewGeneration = null;
       final result = await HabitRemoteApply.apply(
         candidate.db,
         isCurrent: () => _current(generation),
         keepLocal: keepLocal,
+        approveSharedExecution: approveSharedExecution,
       );
       if (!_current(generation)) return;
       if (result.startsWith('applied_')) {
@@ -496,6 +505,15 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                     !_loading &&
                     !_syncBusy) {
                   _schedule(active.key, keepLocal: true);
+                }
+              },
+              approveSharedExecution: () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy &&
+                    _syncUiStatus.value == 'remote_review_required') {
+                  _schedule(active.key, approveSharedExecution: true);
                 }
               },
             ),

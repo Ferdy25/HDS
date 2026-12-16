@@ -226,6 +226,71 @@ void main() {
     expect(await count('hds_sync_inbox'), 1);
   });
 
+  test('shared execution requires explicit approval and consistent scopes', () {
+    final remote = <String, dynamic>{
+      'priority': 'Low',
+      'focusEnabled': true,
+      'focusScope': 'all',
+      'antiInterventionEnabled': true,
+      'antiInterventionScope': 'all',
+      'appLockEnabled': true,
+      'appLockScope': 'all',
+    };
+    expect(
+      () => HabitRemoteApply.mergePolicy(remote, null),
+      throwsFormatException,
+    );
+    final approved = HabitRemoteApply.mergePolicy(
+      remote,
+      null,
+      approveSharedExecution: true,
+    );
+    expect(approved['focusEnabled'], true);
+    expect(approved['appLockScope'], 'all');
+    expect(approved['antiInterventionEnabled'], true);
+    expect(approved['reminderEnabled'], false);
+    expect(
+      () => HabitRemoteApply.mergePolicy(
+        {'focusEnabled': true, 'focusScope': 'all'},
+        null,
+        approveSharedExecution: true,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => HabitRemoteApply.mergePolicy(
+        {'priority': 'High'},
+        null,
+        approveSharedExecution: true,
+      ),
+      throwsFormatException,
+    );
+    expect(
+      HabitRemoteApply.mergePolicy(
+        {...remote, 'priority': 'High'},
+        null,
+        approveSharedExecution: true,
+      )['priority'],
+      'High',
+    );
+  });
+
+  test('shared focus can retain an existing local intervention preference', () {
+    final merged = HabitRemoteApply.mergePolicy(
+      {'focusEnabled': true, 'focusScope': 'all'},
+      {
+        'antiInterventionEnabled': true,
+        'antiInterventionScope': 'device',
+        'appLockEnabled': false,
+        'appLockScope': 'device',
+      },
+      approveSharedExecution: true,
+    );
+    expect(merged['antiInterventionScope'], 'device');
+    expect(merged['antiInterventionEnabled'], true);
+    expect(merged['appLockEnabled'], false);
+  });
+
   test(
     'device-only settings survive remote edit; absent remote reminder is off',
     () {

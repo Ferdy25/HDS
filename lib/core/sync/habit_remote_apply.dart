@@ -41,6 +41,7 @@ class HabitRemoteApply {
     Map<String, dynamic> remote,
     Map<String, dynamic>? local, {
     bool override = false,
+    bool approveSharedExecution = false,
   }) {
     final result = Map<String, dynamic>.from(remote);
     for (final entry in HabitExecutionScope.keys.entries) {
@@ -70,16 +71,38 @@ class HabitRemoteApply {
         result[scope] = HabitExecutionScope.device;
       }
     }
-    // The existing high-priority rules force execution irrespective of scope.
-    // Until these are separated from local execution, do not apply a remote
-    // High-priority active habit or an enabled remote lock/focus policy.
-    if (result['priority'] == 'High' ||
-        ['focusEnabled', 'appLockEnabled', 'antiInterventionEnabled'].any(
-          (key) =>
-              remote[key] == true &&
-              HabitExecutionScope.read(remote, key) == HabitExecutionScope.all,
-        )) {
-      throw const FormatException('Execution policy requires local review');
+    // Existing execution rules couple focus and intervention, and High forces
+    // focus and lock. Do not accept a remote configuration which silently
+    // activates a device-only feature or contradicts those rules.
+    final high = result['priority'] == 'High';
+    const execution = [
+      'focusEnabled',
+      'appLockEnabled',
+      'antiInterventionEnabled',
+    ];
+    final shared = execution.any(
+      (key) => remote.containsKey(HabitExecutionScope.keys[key]),
+    );
+    if (high || shared) {
+      final focus = high || result['focusEnabled'] == true;
+      final effective = <String, bool>{
+        'focusEnabled': focus,
+        'appLockEnabled': high || (focus && result['appLockEnabled'] == true),
+        'antiInterventionEnabled': focus,
+      };
+      for (final key in execution) {
+        if (effective[key] != (result[key] == true)) {
+          throw const FormatException(
+            'Execution policy conflicts with local rules',
+          );
+        }
+      }
+      // A new shared policy requires a deliberate confirmation on this device.
+      // The existing local app selection and Android permissions are not copied.
+      if ((high || execution.any((key) => remote[key] == true)) &&
+          !approveSharedExecution) {
+        throw const FormatException('Execution policy requires local review');
+      }
     }
     return result;
   }
@@ -88,6 +111,7 @@ class HabitRemoteApply {
     HdsDatabase db, {
     required bool Function() isCurrent,
     bool keepLocal = false,
+    bool approveSharedExecution = false,
   }) async {
     if (db.workspaceKey == guestWorkspaceKey || !isCurrent()) {
       return 'inactive';
@@ -180,7 +204,13 @@ class HabitRemoteApply {
             await _validateLocalRebase(db, key, recordId, record);
             rebased.add(key);
           } else {
-            _applyRecord(snapshot, section, recordId, record);
+            _applyRecord(
+              snapshot,
+              section,
+              recordId,
+              record,
+              approveSharedExecution: approveSharedExecution,
+            );
           }
           if (!pending && record == null) {
             await db.customStatement(
@@ -304,8 +334,9 @@ class HabitRemoteApply {
     Map<String, dynamic> snapshot,
     String section,
     String id,
-    Map<String, dynamic>? record,
-  ) {
+    Map<String, dynamic>? record, {
+    bool approveSharedExecution = false,
+  }) {
     if (section == 'habitsByDate') {
       final dates = _map(snapshot[section] ?? {});
       Map<String, dynamic>? local;
@@ -336,7 +367,11 @@ class HabitRemoteApply {
           throw const FormatException('Invalid habit record');
         }
         (dates.putIfAbsent(date, () => <dynamic>[]) as List).add(
-          mergePolicy(habit, local),
+          mergePolicy(
+            habit,
+            local,
+            approveSharedExecution: approveSharedExecution,
+          ),
         );
       }
       snapshot[section] = dates;
@@ -355,7 +390,13 @@ class HabitRemoteApply {
         if (record['id'] != id) {
           throw const FormatException('Invalid list record');
         }
-        items.add(mergePolicy(record, local));
+        items.add(
+          mergePolicy(
+            record,
+            local,
+            approveSharedExecution: approveSharedExecution,
+          ),
+        );
       }
       snapshot[section] = items;
       return;
@@ -370,6 +411,7 @@ class HabitRemoteApply {
         record == null ? {} : _map(record['value']),
         local,
         override: true,
+        approveSharedExecution: approveSharedExecution,
       );
       if (merged.isEmpty) {
         values.remove(id);
