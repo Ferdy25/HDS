@@ -1,3 +1,5 @@
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -70,32 +72,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  Future<void> _quietHours() async {
-    final platform = ref.read(focusLockPlatformProvider);
-    final value = await platform.quietHours();
-    if (!mounted) {
-      return;
-    }
-    final settings = await showDialog<_QuietHours>(
-      context: context,
-      builder: (_) => _QuietHoursDialog(
-        initial: _QuietHours(
-          value['enabled'] == true,
-          (value['start'] as int? ?? 1320).clamp(0, 1439).toInt(),
-          (value['end'] as int? ?? 420).clamp(0, 1439).toInt(),
-        ),
-      ),
-    );
-    if (settings == null || !mounted) {
-      return;
-    }
-    await platform.saveQuietHours(
-      settings.enabled,
-      settings.start,
-      settings.end,
-    );
-    _message('Quiet hours saved.');
-  }
+  Future<void> _quietHours() => showQuietHoursSettings(context);
 
   Future<void> _information(String title, String description) async {
     await showDialog<void>(
@@ -230,8 +207,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
           const SizedBox(height: 12),
           const Text(
-            'Local workspace: this account. '
-            'Data is stored on this device. Cloud sync is not active yet.',
+            'Account workspace. Data is stored locally. Open Synchronization to check habit sync status.',
             style: TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 8),
@@ -673,4 +649,50 @@ class _QuietHoursDialogState extends State<_QuietHoursDialog> {
       ),
     ],
   );
+}
+
+Future<void> showQuietHoursSettings(BuildContext context) async {
+  final platform = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(focusLockPlatformProvider);
+  try {
+    if (!FocusLockPlatform.supported) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Quiet Hours requires Android.')),
+      );
+      return;
+    }
+    final value = await platform.quietHours();
+    if (!context.mounted) return;
+    final settings = await showDialog<_QuietHours>(
+      context: context,
+      builder: (c) => Theme(
+        data: hdsDarkTheme(c),
+        child: _QuietHoursDialog(
+          initial: _QuietHours(
+            value['enabled'] == true,
+            (value['start'] as int? ?? 1320).clamp(0, 1439).toInt(),
+            (value['end'] as int? ?? 420).clamp(0, 1439).toInt(),
+          ),
+        ),
+      ),
+    );
+    if (settings == null || !context.mounted) return;
+    await platform.saveQuietHours(
+      settings.enabled,
+      settings.start,
+      settings.end,
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Quiet hours saved.')));
+    }
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to save quiet hours.')),
+      );
+    }
+  }
 }

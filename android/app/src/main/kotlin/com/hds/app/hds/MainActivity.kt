@@ -34,6 +34,11 @@ internal object FocusLockPrefs {
     const val BANNER_DEADLINE = "banner_deadline"
     const val BANNER_BREAK = "banner_break"
     const val BANNER_OPEN = "banner_open"
+    const val AUTO_HIGH = "auto_high_windows"
+    const val AUTO_SUPPRESSED = "auto_high_suppressed"
+    const val AUTO_COMPLETED = "auto_high_completed"
+    const val STANDALONE_START = "standalone_lock_start"
+    const val STANDALONE_END = "standalone_lock_end"
     const val OWNER = "workspace_owner"
     const val LEASE = "workspace_lease"
     private const val IMPORTED = "workspace_guest_imported"
@@ -55,7 +60,7 @@ internal object FocusLockPrefs {
     }
     private val transient = setOf(OWNER, LEASE, SESSION, DEADLINE, BREAK, ALLOW_BREAK,
         BREAK_REQUEST_ID, BREAK_REQUEST_AT, BANNER_TITLE, BANNER_DEADLINE,
-        BANNER_BREAK, BANNER_OPEN, InterventionPrefs.WINDOWS, InterventionPrefs.ACTIVE)
+        BANNER_BREAK, BANNER_OPEN, AUTO_HIGH, AUTO_SUPPRESSED, InterventionPrefs.WINDOWS, InterventionPrefs.ACTIVE)
     fun select(context: Context, requested: String?, lease: String) {
         val next = requested ?: NONE
         check(valid(next) && lease.isNotEmpty())
@@ -110,7 +115,29 @@ internal fun protectedPackages(context: Context): Set<String> {
     return homes
 }
 
+// In-process UI visibility: suppress the external focus banner over HDS.
+internal object HdsFocusBannerVisibility {
+    var visible: Boolean = false
+        private set
+    var onChanged: (() -> Unit)? = null
+    fun updateVisibility(value: Boolean) {
+        if (visible == value) return
+        visible = value
+        onChanged?.invoke()
+    }
+}
+
 class MainActivity : FlutterActivity() {
+    override fun onStart() {
+        super.onStart()
+        HdsFocusBannerVisibility.updateVisibility(true)
+    }
+
+    override fun onStop() {
+        HdsFocusBannerVisibility.updateVisibility(false)
+        super.onStop()
+    }
+
     private var audio: MediaPlayer? = null
     private val audioHandler = Handler(Looper.getMainLooper())
     private fun stopAudio() {
@@ -197,6 +224,47 @@ class MainActivity : FlutterActivity() {
                         startAudio(call.argument<String>("mode")?:"None",call.argument<Number>("deadline")?.toLong()?:0L)
                         result.success(null)
                     }
+                    "setAutoHighWindows" -> {
+                        val rows = JSONArray()
+                        val items = call.argument<List<Map<String, Any>>>("windows") ?: emptyList()
+                        for (item in items) rows.put(JSONObject(item))
+                        val value = rows.toString()
+                        if (prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]") != value)
+                            check(prefs.edit().putString(FocusLockPrefs.AUTO_HIGH,value).commit())
+                        result.success(null)
+                    }
+                    "getAutoHighCompleted" -> {
+                        val rows = JSONArray(prefs.getString(FocusLockPrefs.AUTO_COMPLETED,"[]"))
+                        result.success((0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.map { row ->
+                            mapOf("id" to row.optString("id"), "start" to row.optLong("start"), "end" to row.optLong("end"))
+                        })
+                    }
+                    "ackAutoHighCompleted" -> {
+                        val ids = (call.argument<List<String>>("ids") ?: emptyList()).toSet()
+                        val rows = JSONArray(prefs.getString(FocusLockPrefs.AUTO_COMPLETED,"[]"))
+                        val keep = JSONArray()
+                        for (i in 0 until rows.length()) {
+                            val row = rows.optJSONObject(i) ?: continue
+                            if (row.optString("id") !in ids) keep.put(row)
+                        }
+                        check(prefs.edit().putString(FocusLockPrefs.AUTO_COMPLETED,keep.toString()).commit())
+                        result.success(null)
+                    }
+                    "getStandaloneLock" -> result.success(mapOf(
+                        "start" to prefs.getLong(FocusLockPrefs.STANDALONE_START,0L),
+                        "end" to prefs.getLong(FocusLockPrefs.STANDALONE_END,0L)))
+                    "setStandaloneLock" -> {
+                        val start = call.argument<Number>("start")?.toLong() ?: 0L
+                        val end = call.argument<Number>("end")?.toLong() ?: 0L
+                        if (start != 0L) {
+                            check(prefs.getBoolean(FocusLockPrefs.CONSENT,false) && serviceEnabled())
+                            check(!(prefs.getStringSet(FocusLockPrefs.SELECTED, emptySet()) ?: emptySet()).isEmpty())
+                            check(end == 0L || (end > start && end > System.currentTimeMillis()))
+                        }
+                        check(prefs.edit().putLong(FocusLockPrefs.STANDALONE_START,start)
+                            .putLong(FocusLockPrefs.STANDALONE_END,if (start == 0L) 0L else end).commit())
+                        result.success(null)
+                    }
                     "setInterventionWindows" -> {
                         val items=call.argument<List<Map<String,Any>>>("windows")?:emptyList()
                         val rows=JSONArray()
@@ -254,7 +322,11 @@ class MainActivity : FlutterActivity() {
                         val breakUntil = call.argument<Number>("breakUntil")?.toLong() ?: 0L
                         val id = call.argument<String>("sessionId") ?: ""
                         val optedIn = prefs.getBoolean(FocusLockPrefs.CONSENT,false) && id.isNotEmpty() && deadline > System.currentTimeMillis()
-                        result.success(prefs.edit().putString(FocusLockPrefs.SESSION,if(optedIn) id else "")
+                        val previousId = prefs.getString(FocusLockPrefs.SESSION,"") ?: ""
+                        val editor = prefs.edit()
+                        if (!optedIn && previousId.isNotEmpty())
+                            editor.putString(FocusLockPrefs.AUTO_SUPPRESSED,previousId)
+                        result.success(editor.putString(FocusLockPrefs.SESSION,if(optedIn) id else "")
                             .putLong(FocusLockPrefs.DEADLINE,if(optedIn) deadline else 0L)
                             .putLong(FocusLockPrefs.BREAK,if(optedIn) breakUntil.coerceIn(0L,deadline) else 0L)
                             .putBoolean(FocusLockPrefs.ALLOW_BREAK,optedIn && call.argument<Boolean>("allowBreak") == true).commit())

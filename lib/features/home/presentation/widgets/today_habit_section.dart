@@ -1,3 +1,4 @@
+import 'hds_dark_theme.dart' show hdsDarkTheme;
 import '../../../habits/presentation/widgets/habit_palette.dart';
 import 'liquid_fill_container.dart';
 import '../../../focus/data/focus_session_providers.dart';
@@ -181,8 +182,13 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) =>
-            EditHabitScreen(habit: habit, selectedDate: widget.selectedDate),
+        builder: (context) => Theme(
+          data: hdsDarkTheme(context),
+          child: EditHabitScreen(
+            habit: habit,
+            selectedDate: widget.selectedDate,
+          ),
+        ),
       ),
     );
   }

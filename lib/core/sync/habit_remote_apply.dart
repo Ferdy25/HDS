@@ -71,37 +71,35 @@ class HabitRemoteApply {
         result[scope] = HabitExecutionScope.device;
       }
     }
-    // Existing execution rules couple focus and intervention, and High forces
-    // focus and lock. Do not accept a remote configuration which silently
-    // activates a device-only feature or contradicts those rules.
-    final high = result['priority'] == 'High';
-    const execution = [
-      'focusEnabled',
-      'appLockEnabled',
-      'antiInterventionEnabled',
-    ];
-    final shared = execution.any(
-      (key) => remote.containsKey(HabitExecutionScope.keys[key]),
-    );
-    if (high || shared) {
-      final focus = high || result['focusEnabled'] == true;
-      final effective = <String, bool>{
-        'focusEnabled': focus,
-        'appLockEnabled': high || (focus && result['appLockEnabled'] == true),
-        'antiInterventionEnabled': focus,
-      };
-      for (final key in execution) {
-        if (effective[key] != (result[key] == true)) {
-          throw const FormatException(
-            'Execution policy conflicts with local rules',
-          );
+    // V12.5: mandatory flags are derived at execution time. Preserve explicit
+    // old shared booleans verbatim so remote apply never creates a sync echo.
+    // New High habits and newly enabled shared execution require local review.
+    final high = !override && result['priority'] == 'High';
+    final newlyShared =
+        ['focusEnabled', 'appLockEnabled', 'antiInterventionEnabled'].any(
+          (key) =>
+              remote[key] == true &&
+              (local?[key] != true ||
+                  local?[HabitExecutionScope.keys[key]] !=
+                      HabitExecutionScope.all),
+        );
+    if ((high && local?['priority'] != 'High' || newlyShared) &&
+        !approveSharedExecution) {
+      throw const FormatException('Execution policy requires local review');
+    }
+    if (high) {
+      for (final key in HabitExecutionScope.keys.keys) {
+        if (!remote.containsKey(HabitExecutionScope.keys[key])) {
+          result[key] = true;
+          result[HabitExecutionScope.keys[key]!] = HabitExecutionScope.device;
         }
       }
-      // A new shared policy requires a deliberate confirmation on this device.
-      // The existing local app selection and Android permissions are not copied.
-      if ((high || execution.any((key) => remote[key] == true)) &&
-          !approveSharedExecution) {
-        throw const FormatException('Execution policy requires local review');
+    } else if (!override && result['priority'] == 'Low') {
+      for (final key in ['focusEnabled', 'antiInterventionEnabled']) {
+        if (!remote.containsKey(HabitExecutionScope.keys[key])) {
+          result[key] = true;
+          result[HabitExecutionScope.keys[key]!] = HabitExecutionScope.device;
+        }
       }
     }
     return result;
@@ -274,8 +272,16 @@ class HabitRemoteApply {
       });
     } on _RemoteConflict {
       return 'version_conflict_pending';
-    } on FormatException {
-      return 'remote_review_required';
+    } on FormatException catch (error) {
+      // Return fixed diagnostic codes only; never log a habit or raw payload.
+      if (error.message == 'Execution policy requires local review') {
+        return 'remote_review_required';
+      }
+      if (error.message == 'Execution policy conflicts with local rules' ||
+          error.message == 'Invalid shared execution policy') {
+        return 'remote_policy_incompatible';
+      }
+      return 'remote_record_invalid';
     } catch (_) {
       return 'remote_apply_failed';
     }

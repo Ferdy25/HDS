@@ -1,3 +1,5 @@
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 
@@ -16,7 +18,12 @@ Future<void> showFocusLockSettings(BuildContext context) async {
     if (!await platform.consented()) return;
     if (!context.mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const FocusLockSettingsScreen()),
+      MaterialPageRoute<void>(
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: const FocusLockSettingsScreen(),
+        ),
+      ),
     );
   } catch (_) {
     if (context.mounted) {
@@ -196,10 +203,10 @@ class _FocusLockSettingsScreenState
   Widget build(BuildContext context) {
     final visible = filterLockableApps(_apps, _query);
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: homeBackground,
       appBar: AppBar(
         title: const Text('App Lock'),
-        backgroundColor: Colors.white,
+        backgroundColor: homeBackground,
       ),
       body: SafeArea(
         bottom: false,
@@ -214,7 +221,7 @@ class _FocusLockSettingsScreenState
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Card(
-                            color: const Color(0xFFFFF5EB),
+                            color: homeGlass,
                             child: Padding(
                               padding: const EdgeInsets.all(12),
                               child: Column(
@@ -228,7 +235,7 @@ class _FocusLockSettingsScreenState
                                             : Icons.info_outline,
                                         color: _enabled
                                             ? Colors.green
-                                            : const Color(0xFFC44F00),
+                                            : homeHighlight,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -282,7 +289,7 @@ class _FocusLockSettingsScreenState
                               hintText: 'Search apps',
                               prefixIcon: const Icon(Icons.search),
                               filled: true,
-                              fillColor: const Color(0xFFF7F7F7),
+                              fillColor: hdsField,
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -329,27 +336,25 @@ class _FocusLockSettingsScreenState
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 6),
                             child: Material(
-                              color: selected
-                                  ? const Color(0xFFFFE8D2)
-                                  : Colors.white,
+                              color: selected ? hdsSelected : homeGlass,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                                 side: BorderSide(
-                                  color: selected
-                                      ? const Color(0xFFC44F00)
-                                      : Colors.grey.shade300,
+                                  color: selected ? homeHighlight : hdsLine,
                                 ),
                               ),
                               child: CheckboxListTile(
                                 key: ValueKey(app.packageName),
                                 value: selected,
-                                activeColor: const Color(0xFFC44F00),
+                                activeColor: homeHighlight,
                                 secondary: app.icon == null
                                     ? const Icon(Icons.apps, size: 40)
                                     : Image.memory(
                                         app.icon!,
                                         width: 40,
                                         height: 40,
+                                        errorBuilder: (_, _, _) =>
+                                            const Icon(Icons.apps, size: 40),
                                       ),
                                 title: Text(
                                   app.label,

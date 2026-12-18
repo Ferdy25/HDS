@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hds/features/focus/presentation/focus_session_host.dart';
 import 'package:hds/features/home/presentation/widgets/liquid_fill_container.dart';
 import 'package:hds/features/home/presentation/widgets/weekly_date_selector.dart';
 import 'package:hds/features/home/presentation/widgets/recommendation_section.dart';
@@ -33,6 +34,115 @@ void main() {
     expect(selected, DateTime(2026, 12, 18));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('weekly window responds to slow swipe in both directions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var selected = DateTime(2026, 12, 17);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setLocal) => WeeklyDateSelector(
+              selectedDate: selected,
+              onDateSelected: (value) => setLocal(() => selected = value),
+            ),
+          ),
+        ),
+      ),
+    );
+    final selector = find.byType(WeeklyDateSelector);
+    await tester.timedDrag(
+      selector,
+      const Offset(-110, 0),
+      const Duration(seconds: 2),
+    );
+    await tester.pumpAndSettle();
+    expect(selected, DateTime(2026, 12, 22));
+    expect(find.text('24'), findsOneWidget);
+    await tester.timedDrag(
+      selector,
+      const Offset(110, 0),
+      const Duration(seconds: 2),
+    );
+    await tester.pumpAndSettle();
+    expect(selected, DateTime(2026, 12, 17));
+    expect(find.text('15'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'floating focus island collapses, expands and preserves page geometry',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var opened = false;
+      var time = '01:03:48';
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 568),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: StatefulBuilder(
+                builder: (context, setLocal) {
+                  update = setLocal;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const SizedBox(key: ValueKey('underlying-page')),
+                      Positioned(
+                        top: 20,
+                        left: 10,
+                        right: 10,
+                        child: FocusSessionIsland(
+                          title:
+                              'A long habit title that cannot fit on one line',
+                          time: time,
+                          onBreak: false,
+                          onOpen: () => opened = true,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      final page = find.byKey(const ValueKey('underlying-page'));
+      final expanded = find.byKey(const ValueKey('focus-island-expanded'));
+      final collapsed = find.byKey(const ValueKey('focus-island-collapsed'));
+      final before = tester.getRect(page);
+      expect(tester.getSize(expanded).width, lessThan(300));
+      await tester.drag(find.text(time), const Offset(0, -52));
+      await tester.pumpAndSettle();
+      expect(collapsed, findsOneWidget);
+      expect(tester.getSize(collapsed).width, lessThan(150));
+      expect(tester.getRect(page), before);
+      update(() => time = '01:03:47');
+      await tester.pump();
+      expect(find.text(time), findsOneWidget);
+      expect(collapsed, findsOneWidget);
+      await tester.drag(find.text(time), const Offset(0, 60));
+      await tester.pumpAndSettle();
+      expect(expanded, findsOneWidget);
+      expect(tester.getRect(page), before);
+      await tester.tap(find.byTooltip('Return to Focus Session'));
+      expect(opened, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'liquid fill endpoints and intermediate frames keep foreground stable',

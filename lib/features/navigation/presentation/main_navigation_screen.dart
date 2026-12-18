@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import '../../../core/providers/database_providers.dart';
@@ -11,7 +12,13 @@ import 'habit_outcome_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../../home/presentation/home_screen.dart';
-import '../../home/presentation/widgets/liquid_fill_container.dart';
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+import '../../focus/presentation/standalone_tool_screen.dart';
+import '../../focus/presentation/focus_session_host.dart'
+    show FocusSessionIsland;
+import '../../focus/data/standalone_session_repository.dart';
+import '../../focus/data/focus_session_providers.dart';
+import '../../focus/domain/standalone_session.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/presentation/create_habit_screen.dart';
 
@@ -64,7 +71,10 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => CreateHabitScreen(selectedDate: selectedDate),
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: CreateHabitScreen(selectedDate: selectedDate),
+        ),
       ),
     );
   }
@@ -74,44 +84,99 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     await openNewNotebook(context, date: dateContext.selectedDate);
   }
 
+  void _openStandalone(bool appLock) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: StandaloneToolScreen(appLock: appLock),
+        ),
+      ),
+    );
+  }
+
   void _showCreateMenu() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      backgroundColor: homeBackground,
+      showDragHandle: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Create New',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+      builder: (sheetContext) => Theme(
+        data: hdsDarkTheme(sheetContext),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Create New',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: hdsInk,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _CreateMenuItem(
+                      icon: Icons.check_circle_outline_rounded,
+                      title: 'Create Habit',
+                      subtitle: 'Build a new habit',
+                      onTap: _openCreateHabit,
+                    ),
+                    const SizedBox(height: 4),
+                    _CreateMenuItem(
+                      icon: Icons.edit_note_rounded,
+                      title: 'Daily Journal',
+                      subtitle: 'Write about your day',
+                      onTap: _openJournal,
+                    ),
+                    const SizedBox(height: 12),
+                    const Divider(height: 1),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _QuickTool(
+                          icon: Icons.lock_outline,
+                          label: 'App Lock',
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _openStandalone(true);
+                          },
+                        ),
+                        _QuickTool(
+                          icon: Icons.bedtime_outlined,
+                          label: 'Quiet Hours',
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            unawaited(showQuietHoursSettings(context));
+                          },
+                        ),
+                        _QuickTool(
+                          icon: Icons.timer_outlined,
+                          label: 'Focus Timer',
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _openStandalone(false);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                _CreateMenuItem(
-                  icon: Icons.check_circle_outline_rounded,
-                  title: 'Create Habit',
-                  subtitle: 'Build a new habit',
-                  onTap: _openCreateHabit,
-                ),
-                const SizedBox(height: 12),
-                _CreateMenuItem(
-                  icon: Icons.edit_note_rounded,
-                  title: 'Daily Journal',
-                  subtitle: 'Write about your day',
-                  onTap: _openJournal,
-                ),
-              ],
+              ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -165,11 +230,22 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
       backgroundColor: _selectedIndex == 0
           ? homeBackground
           : Theme.of(context).scaffoldBackgroundColor,
-      body: IndexedStack(
-        index: _selectedIndex,
+      body: Stack(
+        fit: StackFit.expand,
         children: [
-          for (var i = 0; i < _screens.length; i++)
-            TickerMode(enabled: i == _selectedIndex, child: _screens[i]),
+          IndexedStack(
+            index: _selectedIndex,
+            children: [
+              for (var i = 0; i < _screens.length; i++)
+                TickerMode(enabled: i == _selectedIndex, child: _screens[i]),
+            ],
+          ),
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 2,
+            left: 10,
+            right: 10,
+            child: _StandaloneIsland(onOpen: () => _openStandalone(false)),
+          ),
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -308,10 +384,14 @@ class _CreateMenuItem extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: const Color(0xFFD0B9FF),
+                gradient: const LinearGradient(
+                  colors: [hdsSelected, homeGlass],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, color: const Color(0xFFC44F00)),
+              child: Icon(icon, color: homeHighlight),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -328,15 +408,65 @@ class _CreateMenuItem extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: const TextStyle(color: Colors.grey, fontSize: 13),
+                    style: const TextStyle(color: hdsMuted, fontSize: 13),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+            const Icon(Icons.chevron_right_rounded, color: hdsMuted),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _QuickTool extends StatelessWidget {
+  const _QuickTool({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: label,
+    child: Material(
+      color: homeGlass,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: SizedBox(
+          width: 54,
+          height: 54,
+          child: Icon(icon, color: homeHighlight, size: 26),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Only this small subtree listens to the second clock; the home page and nav
+/// do not repaint for a standalone timer. Habit Focus always takes precedence.
+class _StandaloneIsland extends ConsumerWidget {
+  const _StandaloneIsland({required this.onOpen});
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final habit = ref.watch(activeFocusSessionProvider).asData?.value;
+    final standalone = ref.watch(standaloneFocusProvider).asData?.value;
+    if (habit != null || standalone == null) return const SizedBox.shrink();
+    final now =
+        ref.watch(focusProgressClockProvider).asData?.value ?? DateTime.now();
+    if (!standalone.activeAt(now)) return const SizedBox.shrink();
+    return FocusSessionIsland(
+      title: 'Focus Timer',
+      time: StandaloneSession.format(standalone.displayAt(now)),
+      onBreak: false,
+      onOpen: onOpen,
     );
   }
 }

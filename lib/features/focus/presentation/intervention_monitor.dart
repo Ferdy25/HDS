@@ -28,11 +28,18 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   bool _busy = false;
   bool _nativeMissing = false;
   String? _last;
+  VoidCallback? _removeStoreListener;
   @override
   void initState() {
     super.initState();
     _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
+    final store = ref.read(accountabilityViewModelProvider).persistence.store;
+    void changed() => Timer.run(() {
+      if (mounted) unawaited(_sync());
+    });
+    store.addListener(changed);
+    _removeStoreListener = () => store.removeListener(changed);
     _timer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(_sync()),
@@ -64,6 +71,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
       final today = DateTime(now.year, now.month, now.day);
       final store = vm.persistence.store;
       final windows = <Map<String, Object>>[];
+      final autoHigh = <Map<String, Object>>[];
       for (final day in [
         today,
         DateTime(today.year, today.month, today.day + 1),
@@ -82,20 +90,26 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
           }
           final t = AccountabilityTarget.fromHabit(h, day);
           final start = t.startAt, end = t.endAt;
-          if (start == null || end == null || !end.isAfter(now)) continue;
-          windows.add({
+          if (start == null || end == null) continue;
+          final window = <String, Object>{
             'id': t.occurrenceId,
             'habitId': t.habitId,
             'title': t.snapshot['title']?.toString() ?? 'Habit',
             'start': start.millisecondsSinceEpoch,
             'end': end.millisecondsSinceEpoch,
-          });
+          };
+          if (end.isAfter(now)) windows.add(window);
+          if (t.highPriority &&
+              end.isAfter(now.subtract(const Duration(seconds: 3)))) {
+            autoHigh.add(window);
+          }
         }
       }
       windows.sort((a, b) => (a['start'] as int).compareTo(b['start'] as int));
       final running = active.value?.endsAt.millisecondsSinceEpoch ?? 0;
-      final fingerprint = jsonEncode([running, windows]);
+      final fingerprint = jsonEncode([running, windows, autoHigh]);
       if (_last != fingerprint) {
+        await _platform.syncAutoHigh(autoHigh);
         await _platform.syncIntervention(windows, running);
         _last = fingerprint;
       }
@@ -137,6 +151,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   @override
   void dispose() {
     _timer?.cancel();
+    _removeStoreListener?.call();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

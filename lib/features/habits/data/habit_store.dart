@@ -1,3 +1,5 @@
+import '../domain/habit_execution_policy.dart';
+
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -850,14 +852,15 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['reminderEnabled'] != false;
+          return master['priority'] == 'High' ||
+              master['reminderEnabled'] != false;
         }
       }
 
       return false;
     }
 
-    return habit['reminderEnabled'] != false;
+    return habit['priority'] == 'High' || habit['reminderEnabled'] != false;
   }
 
   bool setHabitReminderEnabled(
@@ -872,6 +875,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (habit['priority'] == 'High' && !enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -905,14 +909,14 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['focusEnabled'] == true;
+          return true;
         }
       }
 
       return false;
     }
 
-    return habit['focusEnabled'] == true;
+    return true;
   }
 
   bool setHabitFocusEnabled(String occurrenceId, DateTime date, bool enabled) {
@@ -923,6 +927,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (!enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -956,14 +961,15 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['appLockEnabled'] == true;
+          return master['priority'] == 'High' ||
+              master['appLockEnabled'] == true;
         }
       }
 
       return false;
     }
 
-    return habit['appLockEnabled'] == true;
+    return habit['priority'] == 'High' || habit['appLockEnabled'] == true;
   }
 
   bool setHabitAppLockEnabled(
@@ -978,6 +984,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (habit['priority'] == 'High' && !enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -1016,15 +1023,10 @@ class HabitStore extends ChangeNotifier {
       }
     }
     source.addAll(habit);
-    final high = source['priority'] == 'High';
-    final focus = high || source['focusEnabled'] == true;
-    return {
-      'reminderEnabled': source['reminderEnabled'] != false,
-      'focusEnabled': focus,
-      'appLockEnabled': high || (focus && source['appLockEnabled'] == true),
-      'antiInterventionEnabled': focus,
-      ...HabitExecutionScope.scopes(source),
-    };
+    return HabitExecutionPolicy.effective(
+      source,
+      source['priority']?.toString() ?? 'Low',
+    );
   }
 
   bool setExecutionSettings(

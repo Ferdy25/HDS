@@ -8,9 +8,12 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import org.json.JSONArray
+import org.json.JSONObject
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -29,6 +32,7 @@ class FocusLockService : AccessibilityService() {
     private var banner: LinearLayout? = null
     private var bannerTitle: TextView? = null
     private var bannerTimer: TextView? = null
+    private var bannerCollapsed = false
     private var homes = emptySet<String>()
     private var countdown: TextView? = null
     private var overlayPackage: String? = null
@@ -36,17 +40,23 @@ class FocusLockService : AccessibilityService() {
     private var intervention: InterventionController? = null
     private val tick = object : Runnable {
         override fun run() {
+            observeAutoHigh()
             reconcile()
             reconcileBanner()
             if (deadline() > System.currentTimeMillis() || bannerDeadline() > System.currentTimeMillis()) handler.postDelayed(this,500L)
-            else if (prefs.getString(InterventionPrefs.WINDOWS,"[]") != "[]") handler.postDelayed(this,2000L)
+            else if (prefs.getString(InterventionPrefs.WINDOWS,"[]") != "[]" ||
+                prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]") != "[]" ||
+                prefs.getLong(FocusLockPrefs.STANDALONE_START,0L) > 0L) handler.postDelayed(this,1000L)
         }
     }
     private var observedLease: String? = null
+    private var observedHigh: JSONObject? = null
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val lease = prefs.getString(FocusLockPrefs.LEASE, null)
         if (lease != observedLease) {
             observedLease = lease
+            observedHigh = null
+            bannerCollapsed = false
             hideOverlay()
             hideBanner()
             intervention?.hide()
@@ -66,9 +76,71 @@ class FocusLockService : AccessibilityService() {
         intervention?.hide()
         intervention = InterventionController(this,prefs,wm,protectedSet)
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        HdsFocusBannerVisibility.onChanged = {
+            if (HdsFocusBannerVisibility.visible) hideBanner()
+            else restartTicker()
+        }
         restartTicker()
     }
-    private fun deadline(): Long = if (::prefs.isInitialized && prefs.getBoolean(FocusLockPrefs.CONSENT,false) && !prefs.getString(FocusLockPrefs.SESSION,"").isNullOrEmpty()) prefs.getLong(FocusLockPrefs.DEADLINE,0L) else 0L
+    private fun permitted(): Boolean = ::prefs.isInitialized &&
+        prefs.getBoolean(FocusLockPrefs.CONSENT,false)
+    private fun sessionEnd(): Long = if (permitted() &&
+        !prefs.getString(FocusLockPrefs.SESSION,"").isNullOrEmpty())
+        prefs.getLong(FocusLockPrefs.DEADLINE,0L) else 0L
+    // A native schedule gives background enforcement without forcibly launching
+    // an Activity. Flutter owns occurrence history and reconciles on resume.
+    private fun autoWindow(now: Long): JSONObject? {
+        if (!permitted() || (prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet()) ?: emptySet()).isEmpty()) return null
+        if (sessionEnd() > now) return null
+        val rows = try { JSONArray(prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]")) } catch (_: Exception) { JSONArray() }
+        val suppressed = prefs.getString(FocusLockPrefs.AUTO_SUPPRESSED,"")
+        var best: JSONObject? = null
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            if (row.optString("id") == suppressed || row.optLong("start") > now || row.optLong("end") <= now) continue
+            if (best == null || row.optLong("start") < best.optLong("start")) best = row
+        }
+        return best
+    }
+    private fun observeAutoHigh() {
+        val now = System.currentTimeMillis()
+        val current = autoWindow(now)
+        val old = observedHigh
+        if (old != null && old.optLong("end") <= now && permitted()) {
+            // Credit only a window actually observed by this live service; a
+            // killed/disabled service cannot invent a completed occurrence.
+            val id = old.optString("id")
+            val rows = try { JSONArray(prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]")) } catch (_: Exception) { JSONArray() }
+            val stillScheduled = (0 until rows.length()).any {
+                val row = rows.optJSONObject(it)
+                row != null && row.optString("id") == id && row.optLong("start") == old.optLong("start") &&
+                    row.optLong("end") == old.optLong("end")
+            }
+            if (stillScheduled && id != prefs.getString(FocusLockPrefs.AUTO_SUPPRESSED,"") &&
+                sessionEnd() <= now && !(prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet()) ?: emptySet()).isEmpty()) {
+                val reports = try { JSONArray(prefs.getString(FocusLockPrefs.AUTO_COMPLETED,"[]")) } catch (_: Exception) { JSONArray() }
+                if ((0 until reports.length()).none { reports.optJSONObject(it)?.optString("id") == id }) {
+                    reports.put(JSONObject().put("id",id).put("start",old.optLong("start")).put("end",old.optLong("end")))
+                    // Bound memory; the report contains only the occurrence identity and timestamps.
+                    while (reports.length() > 400) reports.remove(0)
+                    prefs.edit().putString(FocusLockPrefs.AUTO_COMPLETED,reports.toString()).commit()
+                }
+            }
+        }
+        observedHigh = current
+    }
+    private fun standaloneEnd(now: Long): Long {
+        if (!permitted()) return 0L
+        val start = prefs.getLong(FocusLockPrefs.STANDALONE_START,0L)
+        val end = prefs.getLong(FocusLockPrefs.STANDALONE_END,0L)
+        if (start <= 0L || start > now || (end != 0L && end <= now)) return 0L
+        return if (end == 0L) Long.MAX_VALUE else end
+    }
+    private fun deadline(): Long {
+        val now = System.currentTimeMillis()
+        val explicit = if (now < prefs.getLong(FocusLockPrefs.BREAK,0L)) 0L else sessionEnd()
+        return maxOf(explicit, standaloneEnd(now), autoWindow(now)?.optLong("end") ?: 0L)
+    }
     private fun restartTicker() { handler.removeCallbacks(tick); handler.post(tick) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!::prefs.isInitialized || event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -93,16 +165,18 @@ class FocusLockService : AccessibilityService() {
             return
         }
         intervention?.reconcile(null,true)
-        if (now < prefs.getLong(FocusLockPrefs.BREAK,0L)) {hideOverlay(); return}
         val pkg = foreground
         val selected = prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet()) ?: emptySet()
         if (pkg == null || pkg !in selected || !isEligible(pkg)) {hideOverlay(); return}
         if (overlay == null || overlayPackage != pkg) showOverlay(pkg)
-        val seconds = ((end - now + 999L) / 1000L).coerceAtLeast(0L)
-        countdown?.text = String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
+        val seconds = if (end == Long.MAX_VALUE) 0L else ((end - now + 999L) / 1000L).coerceAtLeast(0L)
+        countdown?.text = if (end == Long.MAX_VALUE) "Until stopped" else String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
     }
-    private fun bannerDeadline(): Long = if (::prefs.isInitialized &&
-        prefs.getBoolean(FocusLockPrefs.CONSENT,false)) prefs.getLong(FocusLockPrefs.BANNER_DEADLINE,0L) else 0L
+    private fun bannerDeadline(): Long {
+        if (!permitted()) return 0L
+        val stored = prefs.getLong(FocusLockPrefs.BANNER_DEADLINE,0L)
+        return maxOf(stored,autoWindow(System.currentTimeMillis())?.optLong("end") ?: 0L)
+    }
     private fun hideBanner() {
         banner?.let { if (::wm.isInitialized) try { wm.removeViewImmediate(it) } catch (_:Exception) {} }
         banner = null; bannerTitle = null; bannerTimer = null
@@ -111,7 +185,7 @@ class FocusLockService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val end = bannerDeadline()
         val pkg = foreground
-        if (now >= end || pkg == null || pkg == packageName ||
+        if (HdsFocusBannerVisibility.visible || now >= end || pkg == null || pkg == packageName ||
             (pkg in protectedSet && pkg !in homes) ||
             overlay != null || intervention?.visible == true) { hideBanner(); return }
         if (banner == null) {
@@ -119,8 +193,8 @@ class FocusLockService : AccessibilityService() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(15),dp(8),dp(15),dp(8))
                 background = GradientDrawable().apply {
-                    setColor(Color.rgb(196,79,0))
-                    cornerRadius = dp(24).toFloat()
+                    setColor(Color.rgb(41,40,42))
+                    cornerRadius = dp(19).toFloat()
                 }
                 elevation = 0f
                 isClickable = true
@@ -134,27 +208,60 @@ class FocusLockService : AccessibilityService() {
                     } catch (_:Exception) {}
                 }
             }
-            root.addView(TextView(this).apply {
-                text = "◷"; textSize = 24f; setTextColor(Color.WHITE)
+            val indicator = TextView(this).apply {
+                text = "•"; textSize = 20f; setTextColor(Color.rgb(255,174,85))
                 setPadding(0,0,dp(10),0)
-            })
+            }
+            root.addView(indicator)
             val labels = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             val title = TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
-            val timer = TextView(this).apply { textSize=18f; setTextColor(Color.WHITE); setTypeface(null,android.graphics.Typeface.BOLD) }
+            val timer = TextView(this).apply { textSize=18f; setTextColor(Color.rgb(255,174,85)); setTypeface(null,android.graphics.Typeface.BOLD) }
             labels.addView(title); labels.addView(timer)
             root.addView(labels,LinearLayout.LayoutParams(0,WindowManager.LayoutParams.WRAP_CONTENT,1f))
-            root.addView(TextView(this).apply { text="↗"; textSize=22f; setTextColor(Color.WHITE); setPadding(dp(10),0,0,0) })
+            val arrow = TextView(this).apply { text="›"; textSize=22f; setTextColor(Color.rgb(255,174,85)); setPadding(dp(10),0,0,0) }
+            root.addView(arrow)
             val width = minOf(dp(290),resources.displayMetrics.widthPixels-dp(24)).coerceAtLeast(dp(120))
             val params = WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL; y=dp(12) }
+            fun applyCollapsed(update: Boolean) {
+                title.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
+                indicator.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
+                arrow.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
+                params.width = if (bannerCollapsed) minOf(dp(128),width) else width
+                params.gravity = Gravity.TOP or (if (bannerCollapsed) Gravity.END else Gravity.CENTER_HORIZONTAL)
+                params.x = if (bannerCollapsed) dp(10) else 0
+                timer.textSize = if (bannerCollapsed) 14f else 18f
+                if (update) {
+                    try { wm.updateViewLayout(root,params) } catch (_:Exception) {}
+                    root.alpha = 0.75f
+                    root.animate().alpha(1f).setDuration(160L).start()
+                }
+            }
+            var downY = 0f
+            root.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { downY = event.rawY; true }
+                    MotionEvent.ACTION_UP -> {
+                        val dy = event.rawY - downY
+                        if (dy < -dp(18)) { bannerCollapsed = true; applyCollapsed(true) }
+                        else if (dy > dp(18)) { bannerCollapsed = false; applyCollapsed(true) }
+                        else if (bannerCollapsed) { bannerCollapsed = false; applyCollapsed(true) }
+                        else root.performClick()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
+                    else -> true
+                }
+            }
+            applyCollapsed(false)
             try { wm.addView(root,params); banner=root; bannerTitle=title; bannerTimer=timer } catch (e:Exception) { android.util.Log.w("HDSFocus","Unable to attach banner",e); hideBanner(); return }
         }
         val pause = prefs.getLong(FocusLockPrefs.BANNER_BREAK,0L)
         val until = if (pause > now) pause else end
         val seconds = ((until-now+999L)/1000L).coerceAtLeast(0L)
-        val title = prefs.getString(FocusLockPrefs.BANNER_TITLE,"Focus Session") ?: "Focus Session"
+        val title = autoWindow(now)?.optString("title","Focus Session") ?: prefs.getString(FocusLockPrefs.BANNER_TITLE,"Focus Session") ?: "Focus Session"
         bannerTitle?.text = if (pause > now) "Break · $title" else title
         bannerTimer?.text = if (seconds>=3600) String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
             else String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60)
@@ -164,14 +271,14 @@ class FocusLockService : AccessibilityService() {
         hideOverlay()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(24),dp(24),dp(24),dp(24)); setBackgroundColor(Color.rgb(255,248,244))
+            setPadding(dp(24),dp(24),dp(24),dp(24)); setBackgroundColor(Color.rgb(20,21,23))
             isClickable = true
         }
-        root.addView(TextView(this).apply {text="FOCUS SESSION"; textSize=15f; gravity=Gravity.CENTER; setTextColor(Color.rgb(246,139,19))})
-        val timer = TextView(this).apply {textSize=38f; gravity=Gravity.CENTER; setTextColor(Color.rgb(37,33,46)); setPadding(0,dp(20),0,dp(20))}
+        root.addView(TextView(this).apply {text="APP LOCK"; textSize=15f; gravity=Gravity.CENTER; setTextColor(Color.rgb(246,139,19))})
+        val timer = TextView(this).apply {textSize=38f; gravity=Gravity.CENTER; setTextColor(Color.rgb(255,174,85)); setPadding(0,dp(20),0,dp(20))}
         root.addView(timer)
-        root.addView(TextView(this).apply {text="This app is paused while you focus. You can return to the habit app or use Android Settings to disable App Lock.";textSize=17f;gravity=Gravity.CENTER;setPadding(0,0,0,dp(20))})
-        if (prefs.getBoolean(FocusLockPrefs.ALLOW_BREAK,false)) {
+        root.addView(TextView(this).apply {text="This app is locked for the active session. Return to HDS to manage the session, or use Android Settings to disable App Lock.";textSize=17f;setTextColor(Color.WHITE);gravity=Gravity.CENTER;setPadding(0,0,0,dp(20))})
+        if (prefs.getBoolean(FocusLockPrefs.ALLOW_BREAK,false) && standaloneEnd(System.currentTimeMillis()) == 0L && autoWindow(System.currentTimeMillis()) == null) {
             root.addView(Button(this).apply {text="Break options";setOnClickListener {
                 prefs.edit().putString(FocusLockPrefs.BREAK_REQUEST_ID,prefs.getString(FocusLockPrefs.SESSION,""))
                     .putLong(FocusLockPrefs.BREAK_REQUEST_AT,System.currentTimeMillis()).commit()
@@ -191,8 +298,9 @@ class FocusLockService : AccessibilityService() {
         overlay?.let {if (::wm.isInitialized) {try {wm.removeViewImmediate(it)} catch (_:Exception) {}}}
         overlay=null;overlayPackage=null;countdown=null
     }
-    override fun onInterrupt() {foreground=null;hideBanner();hideOverlay();intervention?.hide();handler.removeCallbacks(tick)}
+    override fun onInterrupt() {observedHigh=null;foreground=null;hideBanner();hideOverlay();intervention?.hide();handler.removeCallbacks(tick)}
     override fun onDestroy() {
+        HdsFocusBannerVisibility.onChanged = null
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)
         handler.removeCallbacksAndMessages(null);hideBanner();hideOverlay();intervention?.hide();super.onDestroy()
     }

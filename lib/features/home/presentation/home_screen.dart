@@ -92,7 +92,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const HomeHeader(),
+                        HomeHeader(onCalendarPressed: _pickDate),
                         const SizedBox(height: 6),
                         WeeklyDateSelector(
                           selectedDate: selectedDate,
@@ -125,15 +125,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   style: TextStyle(color: homeHighlight),
                                 ),
                               ),
-                            IconButton(
-                              tooltip: 'Open calendar',
-                              onPressed: _pickDate,
-                              icon: const Icon(
-                                Icons.calendar_month_outlined,
-                                color: Color(0xFFD0D0D0),
-                                size: 20,
-                              ),
-                            ),
                           ],
                         ),
                         TodayHabitSection(selectedDate: selectedDate),

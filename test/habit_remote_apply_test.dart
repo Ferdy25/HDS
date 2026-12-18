@@ -22,7 +22,11 @@ void main() {
     await db.close();
   });
 
-  Future<void> receive(int version, {bool deleted = false}) async {
+  Future<void> receive(
+    int version, {
+    bool deleted = false,
+    String priority = 'Low',
+  }) async {
     final change = {
       'cursor': version,
       'mutation_id': 'remote-$version',
@@ -42,7 +46,7 @@ void main() {
               'duration': 30,
               'startHour': 9,
               'startMinute': 0,
-              'priority': 'Low',
+              'priority': priority,
             },
           },
         },
@@ -59,6 +63,46 @@ void main() {
   Future<Map<String, dynamic>> snapshot() async => jsonDecode(
     (await db.select(db.habitStoreSnapshots).getSingle()).payloadJson,
   ) as Map<String, dynamic>;
+
+  test(
+    'High priority inbox waits for consent then applies without sync echo',
+    () async {
+      await receive(1, priority: 'High');
+      expect(
+        await HabitRemoteApply.apply(db, isCurrent: () => true),
+        'remote_review_required',
+      );
+      expect(await count('hds_sync_inbox'), 1);
+      expect(await count('hds_sync_versions'), 0);
+      expect(
+        await HabitRemoteApply.apply(
+          db,
+          isCurrent: () => true,
+          approveSharedExecution: true,
+        ),
+        'applied_1',
+      );
+      final data = await snapshot();
+      final habit = (data['habitsByDate']['2026-12-16'] as List).single as Map;
+      expect(habit['priority'], 'High');
+      expect(habit['focusScope'], 'device');
+      expect(habit['appLockScope'], 'device');
+      expect(habit['reminderEnabled'], true);
+      expect(await count('hds_sync_inbox'), 0);
+      await db.transaction(
+        () => HabitMutationStaging.stage(db, jsonEncode(data)),
+      );
+      expect(await count('hds_habit_mutation_staging'), 0);
+      // Ordinary edits to an already reviewed High habit do not demand
+      // repeated approval and do not prevent later inbox records.
+      await receive(2, priority: 'High');
+      expect(
+        await HabitRemoteApply.apply(db, isCurrent: () => true),
+        'applied_1',
+      );
+      expect(await count('hds_sync_inbox'), 0);
+    },
+  );
 
   test('apply create, edit and delete without staging remote echoes', () async {
     for (var version = 1; version <= 3; version++) {
@@ -226,54 +270,71 @@ void main() {
     expect(await count('hds_sync_inbox'), 1);
   });
 
-  test('shared execution requires explicit approval and consistent scopes', () {
-    final remote = <String, dynamic>{
-      'priority': 'Low',
-      'focusEnabled': true,
-      'focusScope': 'all',
-      'antiInterventionEnabled': true,
-      'antiInterventionScope': 'all',
-      'appLockEnabled': true,
-      'appLockScope': 'all',
-    };
-    expect(
-      () => HabitRemoteApply.mergePolicy(remote, null),
-      throwsFormatException,
-    );
-    final approved = HabitRemoteApply.mergePolicy(
-      remote,
-      null,
-      approveSharedExecution: true,
-    );
-    expect(approved['focusEnabled'], true);
-    expect(approved['appLockScope'], 'all');
-    expect(approved['antiInterventionEnabled'], true);
-    expect(approved['reminderEnabled'], false);
-    expect(
-      () => HabitRemoteApply.mergePolicy(
-        {'focusEnabled': true, 'focusScope': 'all'},
+  test(
+    'shared execution requires explicit approval and retains legacy raw policy',
+    () {
+      final remote = <String, dynamic>{
+        'priority': 'Low',
+        'focusEnabled': true,
+        'focusScope': 'all',
+        'antiInterventionEnabled': true,
+        'antiInterventionScope': 'all',
+        'appLockEnabled': true,
+        'appLockScope': 'all',
+      };
+      expect(
+        () => HabitRemoteApply.mergePolicy(remote, null),
+        throwsFormatException,
+      );
+      final approved = HabitRemoteApply.mergePolicy(
+        remote,
         null,
         approveSharedExecution: true,
-      ),
-      throwsFormatException,
-    );
-    expect(
-      () => HabitRemoteApply.mergePolicy(
+      );
+      expect(approved['focusEnabled'], true);
+      expect(approved['appLockScope'], 'all');
+      expect(approved['antiInterventionEnabled'], true);
+      expect(approved['reminderEnabled'], false);
+      // Older partial shared policy records remain valid: runtime derives
+      // mandatory features without modifying the shared raw values.
+      expect(
+        HabitRemoteApply.mergePolicy(
+          {'focusEnabled': true, 'focusScope': 'all'},
+          null,
+          approveSharedExecution: true,
+        )['focusEnabled'],
+        true,
+      );
+      final localHigh = HabitRemoteApply.mergePolicy(
         {'priority': 'High'},
         null,
         approveSharedExecution: true,
-      ),
-      throwsFormatException,
-    );
-    expect(
-      HabitRemoteApply.mergePolicy(
-        {...remote, 'priority': 'High'},
-        null,
-        approveSharedExecution: true,
-      )['priority'],
-      'High',
-    );
-  });
+      );
+      expect(localHigh['priority'], 'High');
+      expect(localHigh['focusEnabled'], true);
+      expect(localHigh['appLockEnabled'], true);
+      expect(localHigh['antiInterventionEnabled'], true);
+      expect(localHigh['focusScope'], 'device');
+      expect(localHigh['appLockScope'], 'device');
+      expect(localHigh['antiInterventionScope'], 'device');
+      expect(
+        HabitRemoteApply.mergePolicy(
+          {'priority': 'High', 'focusScope': 'all', 'focusEnabled': false},
+          null,
+          approveSharedExecution: true,
+        )['focusEnabled'],
+        false,
+      );
+      expect(
+        HabitRemoteApply.mergePolicy(
+          {...remote, 'priority': 'High'},
+          null,
+          approveSharedExecution: true,
+        )['priority'],
+        'High',
+      );
+    },
+  );
 
   test('shared focus can retain an existing local intervention preference', () {
     final merged = HabitRemoteApply.mergePolicy(

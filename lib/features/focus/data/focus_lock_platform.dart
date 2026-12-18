@@ -111,6 +111,28 @@ class FocusLockPlatform {
     return _map<dynamic, dynamic>('takeBreakRequest');
   }
 
+  Future<void> syncAutoHigh(List<Map<String, Object>> windows) async {
+    if (supported) {
+      await _invoke<void>('setAutoHighWindows', {'windows': windows});
+    }
+  }
+
+  Future<List<dynamic>> autoHighCompleted() async =>
+      supported ? (await _list<dynamic>('getAutoHighCompleted') ?? []) : [];
+  Future<void> acknowledgeAutoHigh(List<String> ids) async {
+    if (supported && ids.isNotEmpty) {
+      await _invoke<void>('ackAutoHighCompleted', {'ids': ids});
+    }
+  }
+
+  Future<Map<dynamic, dynamic>> standaloneLock() async =>
+      await _map<dynamic, dynamic>('getStandaloneLock') ?? {};
+
+  Future<void> saveStandaloneLock(int start, int end) async {
+    if (!supported) throw StateError('App Lock requires Android.');
+    await _invoke<void>('setStandaloneLock', {'start': start, 'end': end});
+  }
+
   Future<void> syncIntervention(
     List<Map<String, Object>> windows,
     int activeUntil,

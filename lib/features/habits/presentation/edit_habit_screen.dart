@@ -3,6 +3,8 @@ import '../../accountability/presentation/viewmodels/accountability_viewmodel.da
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'widgets/habit_palette.dart';
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+import '../../focus/data/focus_lock_platform.dart';
 import 'widgets/habit_wheel_time_picker.dart';
 
 import 'package:flutter/material.dart';
@@ -33,7 +35,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
       .read(habitStorePersistenceProvider)
       .store;
 
-  static const Color primaryColor = HabitPalette.accent;
+  static const Color primaryColor = homeOrange;
 
   late TextEditingController _titleController;
   late TextEditingController _durationController;
@@ -54,6 +56,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   final ScheduleConflictEngine _conflictEngine = ScheduleConflictEngine();
 
   bool _isSaving = false;
+  bool _customDuration = false;
 
   final List<String> _categories = [
     'Health',
@@ -201,7 +204,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
       style: TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,
-        color: HabitPalette.ink,
+        color: hdsInk,
       ),
     ),
     const SizedBox(height: 8),
@@ -212,7 +215,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
         style: const TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w600,
-          color: HabitPalette.ink,
+          color: hdsInk,
         ),
         decoration: const InputDecoration(
           hintText: 'e.g. Read 10 pages',
@@ -242,7 +245,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
       const SizedBox(height: 12),
       const Text(
         'No end date means the habit repeats on your selected days.',
-        style: TextStyle(color: HabitPalette.muted, fontSize: 13),
+        style: TextStyle(color: hdsMuted, fontSize: 13),
       ),
     ],
   ];
@@ -263,33 +266,73 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     const SizedBox(height: 20),
 
     if (_scheduleMode == 'Duration') ...[
-      _buildLabel('Duration (minutes)'),
-      _buildField(
-        child: TextField(
-          controller: _durationController,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            hintText: '60',
-            border: InputBorder.none,
-          ),
-          onChanged: (_) {
-            setState(() {
-              final duration = int.tryParse(_durationController.text);
-
-              if (duration != null &&
-                  duration > 0 &&
-                  _startMinutes + duration <= 1440) {
-                final total = _startMinutes + duration;
-
-                _endTime = TimeOfDay(
-                  hour: (total ~/ 60) % 24,
-                  minute: total % 60,
-                );
-              }
-            });
-          },
+      _buildLabel('Duration'),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final minutes in [1, 15, 30, 45, 60, 90])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(
+                    minutes == 60
+                        ? '1h'
+                        : minutes == 90
+                        ? '1.5h'
+                        : '${minutes}m',
+                  ),
+                  selected: !_customDuration && _duration == minutes,
+                  onSelected: (_) => setState(() {
+                    _customDuration = false;
+                    _durationController.text = '$minutes';
+                    final end = _startMinutes + minutes;
+                    _endTime = TimeOfDay(
+                      hour: (end ~/ 60) % 24,
+                      minute: end % 60,
+                    );
+                  }),
+                ),
+              ),
+            ChoiceChip(
+              label: const Text('Custom'),
+              selected:
+                  _customDuration ||
+                  ![1, 15, 30, 45, 60, 90].contains(_duration),
+              onSelected: (_) => setState(() => _customDuration = true),
+            ),
+          ],
         ),
       ),
+      if (_customDuration || ![1, 15, 30, 45, 60, 90].contains(_duration)) ...[
+        const SizedBox(height: 8),
+        _buildField(
+          child: TextField(
+            controller: _durationController,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              hintText: '60',
+              border: InputBorder.none,
+            ),
+            onChanged: (_) {
+              setState(() {
+                final duration = int.tryParse(_durationController.text);
+
+                if (duration != null &&
+                    duration > 0 &&
+                    _startMinutes + duration <= 1440) {
+                  final total = _startMinutes + duration;
+
+                  _endTime = TimeOfDay(
+                    hour: (total ~/ 60) % 24,
+                    minute: total % 60,
+                  );
+                }
+              });
+            },
+          ),
+        ),
+      ],
     ] else ...[
       _buildLabel('End Time'),
       _buildTimeSelector(
@@ -331,9 +374,8 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     width: double.infinity,
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: HabitPalette.line),
+      color: homeGlass,
+      borderRadius: BorderRadius.circular(18),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -343,7 +385,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           style: const TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w700,
-            color: HabitPalette.ink,
+            color: hdsInk,
           ),
         ),
         const SizedBox(height: 16),
@@ -353,17 +395,19 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   );
 
   Future<void> _showSavedHabit(String action, String date) async {
+    final persistence = ref.read(habitStorePersistenceProvider);
+    await persistence.flush();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: homeGlass,
         elevation: 0,
-        surfaceTintColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         icon: const Icon(
           Icons.check_circle_outline,
-          color: HabitPalette.green,
+          color: Color(0xFF8FD9A6),
           size: 38,
         ),
         title: Text(action, textAlign: TextAlign.center),
@@ -376,25 +420,25 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w600,
-                color: HabitPalette.ink,
+                color: hdsInk,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               date,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: HabitPalette.muted),
+              style: const TextStyle(fontSize: 14, color: hdsMuted),
             ),
           ],
         ),
         actions: [
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: HabitPalette.accent,
+              backgroundColor: homeOrange,
               elevation: 0,
             ),
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('OK'),
+            child: const Text('Done'),
           ),
         ],
       ),
@@ -403,11 +447,11 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: HabitPalette.surface,
+    backgroundColor: homeBackground,
     appBar: AppBar(
-      backgroundColor: HabitPalette.surface,
-      surfaceTintColor: HabitPalette.surface,
-      foregroundColor: HabitPalette.ink,
+      backgroundColor: homeBackground,
+      surfaceTintColor: homeBackground,
+      foregroundColor: hdsInk,
       elevation: 0,
       title: const Text('Edit Habit'),
     ),
@@ -460,7 +504,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFDBA6),
+              color: hdsSelected,
               borderRadius: BorderRadius.circular(18),
             ),
             child: Row(
@@ -526,7 +570,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFDBA6),
+              color: hdsSelected,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
@@ -646,10 +690,10 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     decoration: BoxDecoration(
-                      color: selected ? primaryColor : Colors.white,
+                      color: selected ? primaryColor : hdsField,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: selected ? primaryColor : Colors.grey.shade300,
+                        color: selected ? primaryColor : hdsLine,
                       ),
                     ),
                     child: Text(
@@ -658,7 +702,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : Colors.grey.shade700,
+                        color: selected ? homeBackground : hdsMuted,
                       ),
                     ),
                   ),
@@ -700,7 +744,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           side: BorderSide(
             color: _category == category
                 ? HabitPalette.foreground(category)
-                : HabitPalette.line,
+                : hdsLine,
             width: _category == category ? 2 : 1,
           ),
           onSelected: _isSaving
@@ -750,10 +794,10 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     decoration: BoxDecoration(
-                      color: selected ? const Color(0xFFFFDBA6) : Colors.white,
+                      color: selected ? hdsSelected : hdsField,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: selected ? color : Colors.grey.shade200,
+                        color: selected ? color : hdsLine,
                         width: selected ? 1.5 : 1,
                       ),
                     ),
@@ -764,7 +808,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             fontSize: 13,
-                            color: selected ? color : Colors.grey.shade700,
+                            color: selected ? color : hdsMuted,
                           ),
                         ),
 
@@ -793,13 +837,13 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   Color _priorityColor(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFF9F2029);
+        return const Color(0xFFFF9C9F);
 
       case 'Medium':
         return const Color(0xFFD97706);
 
       case 'Low':
-        return const Color(0xFF166837);
+        return const Color(0xFF8FD9A6);
 
       default:
         return Colors.grey;
@@ -861,10 +905,10 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 16),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFFFFDBA6) : Colors.white,
+            color: selected ? hdsSelected : hdsField,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? primaryColor : Colors.grey.shade200,
+              color: selected ? primaryColor : hdsLine,
               width: selected ? 1.5 : 1,
             ),
           ),
@@ -873,7 +917,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(
               fontWeight: FontWeight.w600,
-              color: selected ? primaryColor : Colors.grey.shade700,
+              color: selected ? primaryColor : hdsMuted,
             ),
           ),
         ),
@@ -887,7 +931,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFDBA6),
+        color: hdsSelected,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -930,7 +974,9 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
               const SizedBox(width: 12),
 
-              Text(time.format(context)),
+              Text(
+                '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+              ),
 
               const Spacer(),
 
@@ -1068,7 +1114,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.red.shade50,
+        color: const Color(0xFF48272C),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -1078,7 +1124,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
               message,
-              style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+              style: TextStyle(color: const Color(0xFFFFB4AB), fontSize: 13),
             ),
           );
         }).toList(),
@@ -1198,6 +1244,16 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
               !_permissionRequested.contains(key),
       });
       if (!mounted) return;
+      if (_priority == 'High' && FocusLockPlatform.supported) {
+        final problem = await ref
+            .read(focusLockPlatformProvider)
+            .readinessProblem();
+        if (!mounted) return;
+        if (problem != null) {
+          _showMessage(problem);
+          return;
+        }
+      }
       final targetHabit = _buildDraftHabit(duration)
         ..['repeat'] = _repeat
         ..['scheduleMode'] = _scheduleMode
@@ -1384,8 +1440,8 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: Colors.grey.shade200),
+        color: hdsField,
+        border: Border.all(color: hdsLine),
         borderRadius: BorderRadius.circular(16),
       ),
       child: child,
@@ -1423,8 +1479,8 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
         onPressed: _isSaving ? null : _saveHabit,
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryColor,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: Colors.grey.shade300,
+          foregroundColor: homeBackground,
+          disabledBackgroundColor: hdsLine,
           padding: const EdgeInsets.symmetric(vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -1436,7 +1492,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                 height: 20,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: Colors.white,
+                  color: homeBackground,
                 ),
               )
             : const Text(

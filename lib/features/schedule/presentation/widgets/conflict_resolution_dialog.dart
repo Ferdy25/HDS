@@ -1,3 +1,5 @@
+import '../../../home/presentation/widgets/hds_dark_theme.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../data/schedule_conflict_engine.dart';
@@ -40,7 +42,7 @@ class ConflictResolutionDialog extends StatefulWidget {
 }
 
 class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
-  static const Color primaryColor = Color(0xFF7256CB);
+  static const Color primaryColor = homeOrange;
 
   final ScheduleConflictEngine _engine = ScheduleConflictEngine();
 
@@ -88,7 +90,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
   Color priorityColor(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFFC62828);
+        return const Color(0xFFFF9C9F);
       case 'Medium':
         return const Color(0xFFD97706);
       case 'Low':
@@ -405,9 +407,9 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8F7FC),
+        color: homeGlass,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: hdsLine),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,7 +432,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
           Text(
             '${formatMinutes(startA)} – '
             '${formatMinutes(endA)}',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            style: TextStyle(fontSize: 12, color: hdsMuted),
           ),
           const SizedBox(height: 8),
           Row(
@@ -453,14 +455,14 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
           Text(
             '${formatMinutes(startB)} – '
             '${formatMinutes(endB)}',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            style: TextStyle(fontSize: 12, color: hdsMuted),
           ),
           const SizedBox(height: 5),
           Text(
             '$overlapDuration minutes overlap',
             style: const TextStyle(
               fontSize: 12,
-              color: Color(0xFFC62828),
+              color: Color(0xFFFF9C9F),
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -496,17 +498,17 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: item.selected
-            ? const Color(0xFFE8F5E9)
+            ? const Color(0xFF234733)
             : item.cascadeCandidate
-            ? const Color(0xFFFFF8E1)
-            : Colors.grey.shade100,
+            ? hdsSelected
+            : homeGlass,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: item.selected
               ? Colors.green.shade200
               : item.cascadeCandidate
               ? Colors.amber.shade300
-              : Colors.grey.shade300,
+              : hdsLine,
         ),
       ),
       child: Column(
@@ -545,7 +547,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                   : isTarget
                   ? 'New habit'
                   : 'Existing habit',
-              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+              style: TextStyle(fontSize: 11, color: hdsMuted),
             ),
           ),
           const SizedBox(height: 8),
@@ -555,7 +557,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
               'Original: '
               '${formatMinutes(originalStart)} – '
               '${formatMinutes(originalEnd)}',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              style: TextStyle(fontSize: 12, color: hdsMuted),
             ),
           ),
           const SizedBox(height: 10),
@@ -583,7 +585,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: homeGlass,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: Colors.green.shade200),
                   ),
@@ -601,7 +603,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                           '${formatMinutes(newEnd)}',
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF166534),
+                            color: Color(0xFF8FD9A6),
                           ),
                         ),
                       ),
@@ -622,7 +624,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                 'Suggested: '
                 '${formatMinutes(newStart)} – '
                 '${formatMinutes(newEnd)}',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                style: TextStyle(fontSize: 12, color: hdsMuted),
               ),
             ),
           const SizedBox(height: 8),
@@ -633,9 +635,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
               'Duration preserved',
               style: TextStyle(
                 fontSize: 11,
-                color: item.selected
-                    ? Colors.green.shade800
-                    : Colors.grey.shade600,
+                color: item.selected ? const Color(0xFF8FD9A6) : hdsMuted,
               ),
             ),
           ),
@@ -662,7 +662,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF0ECFF),
+        color: hdsSelected,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -701,7 +701,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
           const SizedBox(height: 5),
           Text(
             '$duration minutes',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            style: TextStyle(fontSize: 12, color: hdsMuted),
           ),
         ],
       ),
@@ -719,7 +719,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: valid ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+        color: valid ? const Color(0xFF234733) : const Color(0xFF48272C),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -742,7 +742,9 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                         'habits to resolve them.',
               style: TextStyle(
                 fontSize: 12,
-                color: valid ? Colors.green.shade800 : Colors.red.shade800,
+                color: valid
+                    ? const Color(0xFF8FD9A6)
+                    : const Color(0xFFFFB4AB),
               ),
             ),
           ),
@@ -775,7 +777,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF3E0),
+                      color: hdsSelected,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Icon(
@@ -799,11 +801,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
               Text(
                 'Choose which habits to reschedule. '
                 'New conflicts will appear as you change times.',
-                style: TextStyle(
-                  color: Colors.grey.shade700,
-                  fontSize: 13,
-                  height: 1.5,
-                ),
+                style: TextStyle(color: hdsMuted, fontSize: 13, height: 1.5),
               ),
               const SizedBox(height: 20),
 
@@ -819,7 +817,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
+                    color: const Color(0xFF234733),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Text(
@@ -841,12 +839,12 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF3E0),
+                    color: hdsSelected,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: const Text(
                     'No rescheduling proposals are available.',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF92400E)),
+                    style: TextStyle(fontSize: 13, color: Color(0xFFFFAE55)),
                   ),
                 )
               else
@@ -872,8 +870,8 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                       : null,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primaryColor,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.grey.shade300,
+                    foregroundColor: homeBackground,
+                    disabledBackgroundColor: hdsLine,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(

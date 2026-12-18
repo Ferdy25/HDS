@@ -5,7 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../reminder/data/habit_reminder_service.dart';
 
 class HomeHeader extends ConsumerWidget {
-  const HomeHeader({super.key});
+  const HomeHeader({super.key, required this.onCalendarPressed});
+  final VoidCallback onCalendarPressed;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
@@ -42,39 +43,58 @@ class HomeHeader extends ConsumerWidget {
             ],
           ),
         ),
-        IconButton(
-          tooltip: 'Notification permissions',
-          icon: const Icon(
-            Icons.notifications_none_rounded,
-            color: Colors.white,
-          ),
-          style: IconButton.styleFrom(backgroundColor: const Color(0xFF29282A)),
-          onPressed: () async {
-            try {
-              final message = await ref
-                  .read(habitReminderServiceProvider)
-                  .requestPermissions(exact: true);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      message ?? 'Notification permissions enabled.',
-                    ),
-                  ),
-                );
-              }
-            } catch (e) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Unable to request notification permissions.',
-                    ),
-                  ),
-                );
-              }
-            }
-          },
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Notification permissions',
+              icon: const Icon(
+                Icons.notifications_none_rounded,
+                color: Colors.white,
+              ),
+              style: IconButton.styleFrom(
+                backgroundColor: const Color(0xFF29282A),
+              ),
+              onPressed: () async {
+                try {
+                  final message = await ref
+                      .read(habitReminderServiceProvider)
+                      .requestPermissions(exact: true);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          message ?? 'Notification permissions enabled.',
+                        ),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Unable to request notification permissions.',
+                        ),
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+            IconButton(
+              tooltip: 'Open calendar',
+              onPressed: onCalendarPressed,
+              icon: const Icon(
+                Icons.calendar_month_outlined,
+                color: Colors.white,
+                size: 20,
+              ),
+              style: IconButton.styleFrom(
+                backgroundColor: const Color(0xFF29282A),
+              ),
+            ),
+          ],
         ),
       ],
     );

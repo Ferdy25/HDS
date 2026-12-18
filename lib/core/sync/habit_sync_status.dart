@@ -39,8 +39,11 @@ String habitSyncLabel(String status) {
     'remote_apply_pending' => 'Downloaded changes waiting to apply',
     'version_conflict_pending' || 'mutation_blocked' =>
       'Sync conflict or rejected change — local data retained',
-    'remote_review_required' =>
-      'Downloaded changes need review — local data retained',
+    'remote_review_required' => 'Downloaded habits require execution review',
+    'remote_policy_incompatible' =>
+      'Downloaded policy conflicts with habit rules — local data retained',
+    'remote_record_invalid' =>
+      'Downloaded record could not be validated — local data retained',
     'authentication_required' => 'Sign-in verification required',
     'local_identity_blocked' => 'Local habit identity needs repair',
     'local_write_pending' => 'Waiting for local storage',
@@ -136,7 +139,7 @@ class HabitSyncDialog extends StatelessWidget {
                   builder: (dialogContext) => AlertDialog(
                     title: const Text('Apply shared execution settings?'),
                     content: const Text(
-                      'Downloaded habit settings may enable Focus, App Lock or interventions on this device. Finish active sessions first. Your local app list and Android permissions remain unchanged. Incompatible settings will stay pending.',
+                      'Downloaded execution settings need your approval. Focus is included for both priorities. High priority also requires App Lock and Reminder and starts automatically at its scheduled time. Android permissions and selected apps remain local; approval does not grant them. Finish active sessions first. Cancel keeps downloads pending.',
                     ),
                     actions: [
                       TextButton(
@@ -145,7 +148,7 @@ class HabitSyncDialog extends StatelessWidget {
                       ),
                       FilledButton(
                         onPressed: () => Navigator.pop(dialogContext, true),
-                        child: const Text('Apply shared settings'),
+                        child: const Text('Approve on this device'),
                       ),
                     ],
                   ),
@@ -155,7 +158,7 @@ class HabitSyncDialog extends StatelessWidget {
                   value.approveSharedExecution?.call();
                 }
               },
-              child: const Text('Review shared settings'),
+              child: const Text('Review execution settings'),
             ),
           if (status != 'disabled' && status != 'guest' && status != 'syncing')
             TextButton(

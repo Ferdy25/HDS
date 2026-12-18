@@ -17,6 +17,7 @@ class WeeklyDateSelector extends StatefulWidget {
 
 class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
   late DateTime _center = widget.selectedDate;
+  double _dragDistance = 0;
   DateTime _day(int offset) =>
       DateTime(_center.year, _center.month, _center.day + offset);
   bool _same(DateTime a, DateTime b) => DateUtils.isSameDay(a, b);
@@ -45,12 +46,29 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
         ? Duration.zero
         : const Duration(milliseconds: 320);
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) => _dragDistance = 0,
+      onHorizontalDragUpdate: (details) => _dragDistance += details.delta.dx,
+      onHorizontalDragCancel: () => _dragDistance = 0,
       onHorizontalDragEnd: (details) {
         final velocity = details.primaryVelocity ?? 0;
-        if (velocity.abs() < 80) {
+        final distance = _dragDistance;
+        _dragDistance = 0;
+        if (distance.abs() < 28 && velocity.abs() < 120) {
           return;
         }
-        final next = _day(velocity < 0 ? 5 : -5);
+        final direction = distance.abs() >= 28 ? distance : velocity;
+        final candidate = _day(direction < 0 ? 5 : -5);
+        final first = DateTime(2020);
+        final last = DateTime(2100);
+        final next = candidate.isBefore(first)
+            ? first
+            : candidate.isAfter(last)
+            ? last
+            : candidate;
+        if (_same(next, _center)) {
+          return;
+        }
         setState(() => _center = next);
         widget.onDateSelected(next);
       },
@@ -117,12 +135,16 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
                         label: local.formatFullDate(date),
                         button: true,
                         child: InkWell(
-                          onTap: () {
-                            if (_same(date, DateTime.now())) {
-                              setState(() => _center = date);
-                            }
-                            widget.onDateSelected(date);
-                          },
+                          onTap:
+                              date.isBefore(DateTime(2020)) ||
+                                  date.isAfter(DateTime(2100))
+                              ? null
+                              : () {
+                                  if (_same(date, DateTime.now())) {
+                                    setState(() => _center = date);
+                                  }
+                                  widget.onDateSelected(date);
+                                },
                           borderRadius: BorderRadius.circular(15),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(

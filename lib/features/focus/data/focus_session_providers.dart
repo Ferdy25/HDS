@@ -307,6 +307,14 @@ class FocusSessionViewModel {
         : 'Unable to start break.';
   }
 
+  Future<String?> resume(FocusSession session) async =>
+      await repository.transition(
+        session.target,
+        AccountabilityAction.resumeFocus,
+      )
+      ? null
+      : 'Break has already ended.';
+
   Future<String?> stop(FocusSession session) async =>
       await repository.transition(
         session.target,

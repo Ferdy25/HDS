@@ -6,20 +6,14 @@ import '../../../focus/data/focus_lock_platform.dart';
 import '../../../focus/presentation/focus_lock_settings.dart';
 import '../../../auth/presentation/feature_permissions.dart';
 import '../../domain/habit_execution_scope.dart';
+import '../../domain/habit_execution_policy.dart';
+import '../../../home/presentation/widgets/hds_dark_theme.dart';
 
 Map<String, dynamic> normalizeHabitSettings(
   Map<String, dynamic> values,
   String priority,
 ) {
-  final high = priority == 'High';
-  final focus = high || values['focusEnabled'] == true;
-  return {
-    'reminderEnabled': values['reminderEnabled'] != false,
-    'focusEnabled': focus,
-    'appLockEnabled': high || (focus && values['appLockEnabled'] == true),
-    'antiInterventionEnabled': focus,
-    ...HabitExecutionScope.scopes(values),
-  };
+  return HabitExecutionPolicy.effective(values, priority);
 }
 
 class HabitExecutionSettings extends ConsumerStatefulWidget {
@@ -75,9 +69,12 @@ class _HabitExecutionSettingsState
 
     Widget scope(String feature, String title) => Padding(
       padding: const EdgeInsets.only(left: 16, bottom: 8),
-      child: Row(
+      child: Wrap(
+        spacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Expanded(child: Text('$title scope')),
+          Text('$title scope'),
           DropdownButton<String>(
             value: HabitExecutionScope.read(v, feature),
             items: const [
@@ -105,20 +102,18 @@ class _HabitExecutionSettingsState
         ],
       ),
     );
-    Widget toggle(
-      String key,
-      String title,
-      String subtitle,
-      IconData icon, {
-      bool editable = true,
-    }) => SwitchListTile(
-      contentPadding: EdgeInsets.zero,
-      secondary: Icon(icon, color: const Color(0xFFC44F00)),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle),
-      value: v[key] == true,
-      onChanged: enabled && editable ? (value) => change(key, value) : null,
-    );
+    Widget toggle(String key, String title, String subtitle, IconData icon) =>
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(icon, color: homeHighlight),
+          title: Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(subtitle),
+          value: v[key] == true,
+          onChanged: enabled ? (value) => change(key, value) : null,
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -126,69 +121,56 @@ class _HabitExecutionSettingsState
           'Habit settings',
           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
         ),
-        toggle(
-          'reminderEnabled',
-          'Reminder',
-          'Notify at scheduled start',
-          Icons.notifications_outlined,
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.timer_outlined, color: homeHighlight),
+          title: const Text('Focus Session & Anti-Intervention'),
+          subtitle: Text(
+            high
+                ? 'Automatic · starts at scheduled time'
+                : 'Manual start · always available',
+          ),
+          trailing: const Icon(Icons.check_circle, color: homeHighlight),
         ),
-        scope('reminderEnabled', 'Reminder'),
-        toggle(
-          'focusEnabled',
-          'Focus Session',
-          high
-              ? 'Required for High priority'
-              : 'Complete automatically when timer ends',
-          Icons.timer_outlined,
-          editable: !high,
-        ),
-        scope('focusEnabled', 'Focus'),
-        toggle(
-          'appLockEnabled',
-          'App Lock',
-          high
-              ? 'Required for High priority'
-              : 'Block selected apps during focus',
-          Icons.lock_outline,
-          editable: !high && v['focusEnabled'] == true,
-        ),
-        scope('appLockEnabled', 'App Lock'),
-        if ((v['appLockEnabled'] == true ||
-                v['antiInterventionEnabled'] == true) &&
-            FocusLockPlatform.supported)
+        if (!high) ...[
+          toggle(
+            'reminderEnabled',
+            'Reminder',
+            'Notify at scheduled start',
+            Icons.notifications_outlined,
+          ),
+          toggle(
+            'appLockEnabled',
+            'App Lock',
+            'Block selected apps during focus',
+            Icons.lock_outline,
+          ),
+        ] else
+          const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.lock_outline, color: homeHighlight),
+            title: Text('App Lock & Reminder'),
+            subtitle: Text('Always active for High priority'),
+            trailing: Icon(Icons.check_circle, color: homeHighlight),
+          ),
+        if (v['appLockEnabled'] == true && FocusLockPlatform.supported)
           OutlinedButton.icon(
             onPressed: enabled ? () => showFocusLockSettings(context) : null,
             icon: const Icon(Icons.apps),
             label: const Text('Choose apps & permissions'),
           ),
-        if (v['focusEnabled'] == true)
-          const Text(
-            'Anti-Intervention is automatically enabled with Focus Session.',
-          ),
-        scope('antiInterventionEnabled', 'Intervention'),
-        const Text(
-          'Device scope is saved locally. All-device delivery requires sync; permissions, selected apps and active sessions stay on this device.',
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Device scope'),
+          subtitle: const Text('Permissions and app selection remain local'),
+          children: [
+            scope('reminderEnabled', 'Reminder'),
+            scope('focusEnabled', 'Focus'),
+            scope('appLockEnabled', 'App Lock'),
+            scope('antiInterventionEnabled', 'Intervention'),
+          ],
         ),
-        if (v['reminderEnabled'] == true)
-          OutlinedButton.icon(
-            icon: const Icon(Icons.alarm_on),
-            label: const Text('Enable exact reminder permissions'),
-            onPressed: enabled
-                ? () async {
-                    setState(() => _requesting = true);
-                    try {
-                      await requestReminderAccess(
-                        context,
-                        ref.read(habitReminderServiceProvider),
-                        ref.read(focusLockPlatformProvider),
-                        exact: true,
-                      );
-                    } finally {
-                      if (mounted) setState(() => _requesting = false);
-                    }
-                  }
-                : null,
-          ),
       ],
     );
   }
