@@ -9,12 +9,14 @@ class HabitSyncStatus {
     this.applyDownloaded, {
     this.keepLocal,
     this.approveSharedExecution,
+    this.syncDetails,
   });
   final ValueNotifier<String> status;
   final Future<void> Function() syncNow;
   final VoidCallback applyDownloaded;
   final VoidCallback? keepLocal;
   final VoidCallback? approveSharedExecution;
+  final ValueNotifier<String>? syncDetails;
 }
 
 final habitSyncStatusProvider = Provider<HabitSyncStatus?>(
@@ -36,6 +38,8 @@ String habitSyncLabel(String status) {
     'checking' => 'Checking synchronization…',
     'idle' => 'Connected — no pending habit uploads',
     'syncing' => 'Synchronizing…',
+    'session_running' =>
+      'Finish the active session, then tap Sync now. Your download is saved.',
     'remote_apply_pending' => 'Downloaded changes waiting to apply',
     'version_conflict_pending' || 'mutation_blocked' =>
       'Sync conflict or rejected change — local data retained',
@@ -73,6 +77,7 @@ class HabitSyncDialog extends StatelessWidget {
       valueListenable: value.status,
       builder: (context, status, _) => AlertDialog(
         title: const Text('Synchronization'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -81,6 +86,19 @@ class HabitSyncDialog extends StatelessWidget {
               habitSyncLabel(status),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
+            if (value.syncDetails case final details?)
+              ValueListenableBuilder<String>(
+                valueListenable: details,
+                builder: (context, text, child) => text.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          text,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+              ),
             const SizedBox(height: 12),
             const Text(
               'Habit sync is local-first. Journals, native permissions and active focus sessions are not uploaded by habit sync.',

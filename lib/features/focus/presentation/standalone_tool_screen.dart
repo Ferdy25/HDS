@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 import '../../auth/presentation/feature_permissions.dart';
-import '../../habits/presentation/widgets/habit_wheel_time_picker.dart';
+import '../../habits/presentation/widgets/habit_time_panel.dart';
 import '../data/focus_lock_platform.dart';
 import '../data/standalone_session_repository.dart';
 import '../domain/standalone_session.dart';
@@ -37,7 +37,12 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
     WidgetsBinding.instance.addObserver(this);
     if (widget.appLock) unawaited(_loadLock());
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      if (mounted &&
+          (widget.appLock
+              ? _lock != null
+              : ref.read(standaloneFocusProvider).asData?.value != null)) {
+        setState(() {});
+      }
     });
   }
 
@@ -76,20 +81,19 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
     }
   }
 
-  Future<void> _pick(bool start) async {
-    final minutes = start ? _start : _end;
-    final value = await showHabitWheelTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+  Future<void> _pick() async {
+    final picked = await showLinkedTime(
+      context,
+      _start,
+      (_end - _start) % 1440,
+      overnight: true,
     );
-    if (value == null || !mounted) return;
+    if (!mounted || picked == null) {
+      return;
+    }
     setState(() {
-      final selected = value.hour * 60 + value.minute;
-      if (start) {
-        _start = selected;
-      } else {
-        _end = selected;
-      }
+      _start = picked.$1;
+      _end = (_start + picked.$2) % 1440;
     });
   }
 
@@ -320,20 +324,23 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
                       ),
                     if (_scheduled) ...[
                       Card(
-                        child: Column(
-                          children: [
-                            ListTile(
-                              title: const Text('Start time'),
-                              trailing: Text(_hour(_start)),
-                              onTap: () => _pick(true),
+                        color: homeGlass,
+                        child: ListTile(
+                          onTap: _pick,
+                          title: Text(
+                            '${_hour(_start)} – ${_hour(_end)}',
+                            style: const TextStyle(
+                              color: hdsInk,
+                              fontWeight: FontWeight.bold,
                             ),
-                            const Divider(height: 1),
-                            ListTile(
-                              title: const Text('End time'),
-                              trailing: Text(_hour(_end)),
-                              onTap: () => _pick(false),
-                            ),
-                          ],
+                          ),
+                          subtitle: Text(
+                            '${(_end - _start) % 1440} min${_end <= _start ? " · next day" : ""}',
+                          ),
+                          trailing: const Icon(
+                            Icons.schedule,
+                            color: homeHighlight,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 8),

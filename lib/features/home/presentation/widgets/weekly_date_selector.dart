@@ -164,17 +164,22 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
     );
   }
 
-  Widget _arrow(int step) => SizedBox(
-    width: 30,
-    height: 54,
-    child: IconButton(
-      padding: EdgeInsets.zero,
-      tooltip: step < 0 ? 'Previous five days' : 'Next five days',
-      icon: Icon(
-        step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-        color: homeHighlight,
+  Widget _arrow(int step) => Semantics(
+    button: true,
+    child: Tooltip(
+      message: step < 0 ? 'Previous five days' : 'Next five days',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _move(step),
+        child: SizedBox(
+          width: 40,
+          height: 60,
+          child: Icon(
+            step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+            color: homeHighlight,
+          ),
+        ),
       ),
-      onPressed: () => _move(step),
     ),
   );
   @override
@@ -182,28 +187,32 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
     height: 72,
     child: LayoutBuilder(
       builder: (context, c) {
-        final width = (c.maxWidth - 60).clamp(1.0, double.infinity);
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: (_) => _slide.stop(),
-          onHorizontalDragUpdate: (d) {
-            _slide.value += d.delta.dx / width;
-          },
-          onHorizontalDragCancel: () => _move(0),
-          onHorizontalDragEnd: (d) {
-            final speed = d.primaryVelocity ?? 0;
-            _move(
-              speed.abs() > 360
-                  ? -speed.sign.toInt()
-                  : _slide.value.abs() * width >= 28
-                  ? -_slide.value.sign.toInt()
-                  : 0,
-            );
-          },
-          child: Row(
-            children: [
-              _arrow(-1),
-              Expanded(
+        final width = (c.maxWidth - 80).clamp(1.0, double.infinity);
+        final previous = IgnorePointer(
+          child: RepaintBoundary(child: _group(-1)),
+        );
+        final next = IgnorePointer(child: RepaintBoundary(child: _group(1)));
+        return Row(
+          children: [
+            _arrow(-1),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) => _slide.stop(),
+                onHorizontalDragUpdate: (d) {
+                  _slide.value += d.delta.dx / width;
+                },
+                onHorizontalDragCancel: () => _move(0),
+                onHorizontalDragEnd: (d) {
+                  final speed = d.primaryVelocity ?? 0;
+                  _move(
+                    speed.abs() > 360
+                        ? -speed.sign.toInt()
+                        : _slide.value.abs() * width >= 28
+                        ? -_slide.value.sign.toInt()
+                        : 0,
+                  );
+                },
                 child: ClipRect(
                   child: AnimatedBuilder(
                     animation: _slide,
@@ -222,18 +231,16 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
                               (_slide.value - _slide.value.sign) * width,
                               0,
                             ),
-                            child: IgnorePointer(
-                              child: _group(-_slide.value.sign.toInt()),
-                            ),
+                            child: _slide.value < 0 ? next : previous,
                           ),
                       ],
                     ),
                   ),
                 ),
               ),
-              _arrow(1),
-            ],
-          ),
+            ),
+            _arrow(1),
+          ],
         );
       },
     ),

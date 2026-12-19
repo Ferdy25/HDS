@@ -91,16 +91,17 @@ class HomeHeader extends ConsumerWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(
-                  onPressed: onTodayPressed,
-                  child: const Text(
-                    'Today',
-                    style: TextStyle(
-                      color: Color(0xFFFFAE55),
-                      fontWeight: FontWeight.w700,
+                if (onTodayPressed != null)
+                  TextButton(
+                    onPressed: onTodayPressed,
+                    child: const Text(
+                      'Today',
+                      style: TextStyle(
+                        color: Color(0xFFFFAE55),
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
                 IconButton(
                   tooltip: 'Open calendar',
                   onPressed: onCalendarPressed,

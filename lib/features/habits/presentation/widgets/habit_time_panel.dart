@@ -20,18 +20,9 @@ class HabitTimePanel extends StatelessWidget {
   final void Function(int, int, String) onApply;
 
   Future<void> _show(BuildContext context) async {
-    final draft = await showModalBottomSheet<(int, int)>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: homeGlass,
-      constraints: const BoxConstraints(maxWidth: 540),
-      builder: (c) =>
-          Theme(data: hdsDarkTheme(c), child: _TimeDraft(start, minutes)),
-    );
+    final draft = await showLinkedTime(context, start, minutes);
     if (context.mounted && draft != null) {
-      onApply(draft.$1, draft.$2, mode);
+      onApply(draft.$1, draft.$2, "Duration");
     }
   }
 
@@ -67,34 +58,6 @@ class HabitTimePanel extends StatelessWidget {
     );
     return Column(
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Schedule mode', style: TextStyle(color: hdsMuted)),
-            ),
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: mode,
-                dropdownColor: hdsField,
-                iconEnabledColor: homeHighlight,
-                style: const TextStyle(
-                  color: hdsInk,
-                  fontWeight: FontWeight.w600,
-                ),
-                items: [
-                  for (final m in ['Duration', 'End Time'])
-                    DropdownMenuItem(value: m, child: Text(m)),
-                ],
-                onChanged: (m) {
-                  if (m != null) {
-                    onApply(start, minutes, m);
-                  }
-                },
-              ),
-            ),
-          ],
-        ),
-        const Divider(height: 1, color: hdsLine),
         row('Time', '${_clock(start)} – ${_clock(start + minutes)}'),
         const Divider(height: 1, color: hdsLine),
         row('Duration', '$minutes min'),
@@ -103,8 +66,28 @@ class HabitTimePanel extends StatelessWidget {
   }
 }
 
+Future<(int, int)?> showLinkedTime(
+  BuildContext context,
+  int start,
+  int minutes, {
+  bool overnight = false,
+  bool fixed = false,
+}) => showModalBottomSheet<(int, int)>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  backgroundColor: homeGlass,
+  constraints: const BoxConstraints(maxWidth: 540),
+  builder: (c) => Theme(
+    data: hdsDarkTheme(c),
+    child: _TimeDraft(start, minutes, overnight, fixed),
+  ),
+);
+
 class _TimeDraft extends StatefulWidget {
-  const _TimeDraft(this.start, this.minutes);
+  const _TimeDraft(this.start, this.minutes, this.overnight, this.fixed);
+  final bool overnight, fixed;
   final int start, minutes;
   @override
   State<_TimeDraft> createState() => _TimeDraftState();
@@ -124,7 +107,7 @@ class _TimeDraftState extends State<_TimeDraft> {
   late int end;
   late bool custom = !presets.containsKey(minutes);
   late final input = TextEditingController(text: minutes.toString());
-  int revision = 0;
+  int revision = 0, startRevision = 0;
   @override
   void initState() {
     super.initState();
@@ -149,7 +132,7 @@ class _TimeDraftState extends State<_TimeDraft> {
     final generation = revision;
     return Expanded(
       child: _Wheel(
-        key: ValueKey((from, hours, from ? 0 : generation)),
+        key: ValueKey((from, hours, from ? startRevision : generation)),
         label: '${from ? "Start" : "End"} ${hours ? "hour" : "minute"}',
         count: hours ? 24 : 60,
         initial: hours ? value ~/ 60 : value % 60,
@@ -168,7 +151,14 @@ class _TimeDraftState extends State<_TimeDraft> {
               _link(minutes);
             } else {
               end = next;
-              minutes = (end == 0 ? 1440 : end) - start;
+              if (widget.fixed) {
+                start = (end - minutes) % 1440;
+                startRevision++;
+              } else {
+                minutes = widget.overnight
+                    ? (end - start) % 1440
+                    : (end == 0 ? 1440 : end) - start;
+              }
               custom = !presets.containsKey(minutes);
               input.text = minutes > 0 ? minutes.toString() : '';
             }
@@ -180,7 +170,9 @@ class _TimeDraftState extends State<_TimeDraft> {
 
   @override
   Widget build(BuildContext context) {
-    final valid = minutes > 0 && start + minutes <= 1440;
+    final valid =
+        minutes > 0 &&
+        (widget.overnight ? minutes < 1440 : start + minutes <= 1440);
     Widget chip(int? n, String label) {
       final selected = n == null ? custom : !custom && minutes == n;
       return Padding(
@@ -241,24 +233,32 @@ class _TimeDraftState extends State<_TimeDraft> {
               ],
             ),
             const SizedBox(height: 12),
-            const Row(
-              children: [
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      'Start time',
-                      style: TextStyle(color: hdsMuted),
+            if (widget.overnight)
+              const Row(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        'Start time',
+                        style: TextStyle(color: hdsMuted),
+                      ),
                     ),
                   ),
-                ),
-                SizedBox(width: 34),
-                Expanded(
-                  child: Center(
-                    child: Text('End time', style: TextStyle(color: hdsMuted)),
+                  SizedBox(width: 34),
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        'End time',
+                        style: TextStyle(color: hdsMuted),
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              )
+            else
+              const Center(
+                child: Text('Start time', style: TextStyle(color: hdsMuted)),
+              ),
             const SizedBox(height: 8),
             Container(
               height: 176,
@@ -281,54 +281,64 @@ class _TimeDraftState extends State<_TimeDraft> {
                     children: [
                       _wheel(true, true),
                       _wheel(true, false),
-                      const SizedBox(
-                        width: 34,
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
-                          color: homeHighlight,
+                      if (widget.overnight) ...[
+                        const SizedBox(
+                          width: 34,
+                          child: Icon(
+                            Icons.arrow_forward_rounded,
+                            color: homeHighlight,
+                          ),
                         ),
-                      ),
-                      _wheel(false, true),
-                      _wheel(false, false),
+                        _wheel(false, true),
+                        _wheel(false, false),
+                      ],
                     ],
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
-              'Duration',
-              style: TextStyle(color: hdsInk, fontWeight: FontWeight.bold),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final e in presets.entries) chip(e.key, e.value),
-                  chip(null, 'Custom'),
-                ],
+            if (!widget.fixed) ...[
+              const Text(
+                'Duration',
+                style: TextStyle(color: hdsInk, fontWeight: FontWeight.bold),
               ),
-            ),
-            if (custom) ...[
-              const SizedBox(height: 8),
-              TextField(
-                controller: input,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(4),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Custom duration (minutes)',
-                  suffixText: 'min',
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final e in presets.entries) chip(e.key, e.value),
+                    chip(null, 'Custom'),
+                  ],
                 ),
-                onChanged: (v) => setState(() => _link(int.tryParse(v) ?? 0)),
               ),
-            ],
-            const SizedBox(height: 8),
+              if (custom) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: input,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(4),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Custom duration (minutes)',
+                    suffixText: 'min',
+                  ),
+                  onChanged: (v) => setState(() => _link(int.tryParse(v) ?? 0)),
+                ),
+              ],
+              const SizedBox(height: 8),
+            ] else
+              const Text(
+                'Duration stays fixed. Move either wheel to shift the time.',
+                style: TextStyle(color: hdsMuted),
+              ),
             Text(
               valid
                   ? '$minutes min · ${_clock(start)} – ${_clock(end)}'
+                  : widget.overnight
+                  ? 'Choose 1 to 1439 minutes.'
                   : 'Choose a positive duration ending by midnight.',
               style: TextStyle(
                 fontSize: 13,

@@ -1,3 +1,6 @@
+import 'browser_google_stub.dart'
+    if (dart.library.js_interop) 'browser_google.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -235,6 +238,9 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
       : 'Enter the six-digit code.';
 
   Future<void> _googleLogin() async {
+    if (!await prepareGoogle(context) || !mounted) {
+      return;
+    }
     await _vm.authenticate(email: '', password: '', google: true);
     if (!mounted || widget.startup) {
       return;
@@ -266,6 +272,9 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter your current HDS password.')),
       );
+      return;
+    }
+    if (!await prepareGoogle(context) || !mounted) {
       return;
     }
     await _vm.linkGoogle(password);
@@ -1524,20 +1533,38 @@ class _ServerIdentityScreenState extends ConsumerState<ServerIdentityScreen> {
           ),
           if (_googleEnabled) ...[
             const SizedBox(height: 12),
-            const Text(
-              'Link Google using your current HDS password and matching Google account. An additional email code may be required for non-Gmail addresses.',
-            ),
-            TextField(
-              controller: _linkPassword,
-              enabled: !value.busy,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: _field('Current HDS password', Icons.lock_outline),
-            ),
-            OutlinedButton(
-              onPressed: value.busy ? null : _linkGoogle,
-              child: const Text('Link Google account'),
+            Card(
+              elevation: 2,
+              child: ExpansionTile(
+                leading: Image.memory(_googleLogo, width: 28, height: 28),
+                title: const Text(
+                  'Connect Google',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text('Use the same email as your HDS account'),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                children: [
+                  const Text(
+                    'Confirm your HDS password, then choose the matching Google account. Verify your email first if requested.',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _linkPassword,
+                    enabled: !value.busy,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: _field(
+                      'Current HDS password',
+                      Icons.lock_outline,
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: value.busy ? null : _linkGoogle,
+                    child: const Text('Link Google account'),
+                  ),
+                ],
+              ),
             ),
           ],
         ],

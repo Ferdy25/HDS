@@ -120,7 +120,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       return;
     }
     unawaited(_syncAudio(session));
-    if (_foreground) setState(() {});
+    if (_foreground) {
+      setState(() {});
+    }
     if (!_stopDialog && !_busy) unawaited(_readBreakRequest());
     if (session.isExpiredAt(DateTime.now()) && !_busy) {
       final vm = ref.read(focusSessionViewModelProvider);
@@ -809,75 +811,115 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                         ? 'No break fits. End the remaining session without losing completed Small Steps.'
                         : 'No break fits. Reschedule or mark this habit as failed.',
                   ),
+                  scrollable: true,
+                  insetPadding: const EdgeInsets.all(16),
+                  backgroundColor: homeGlass,
+                  actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   actions: [
-                    TextButton(
-                      onPressed: () => setState(() => _stopDialog = false),
-                      child: Text(
-                        session.isOnBreakAt(now) ? 'Continue Break' : 'Cancel',
-                      ),
-                    ),
-                    if (session.isOnBreakAt(now))
-                      FilledButton(
-                        onPressed: () {
-                          final vm = ref.read(focusSessionViewModelProvider);
-                          unawaited(_run(() => vm.resume(session)));
-                        },
-                        child: const Text('Resume Focus'),
-                      ),
-                    if (!session.highPriority && !session.isOnBreakAt(now)) ...[
-                      for (final minutes in [1, 5, 7])
-                        if (_breaks.isNotEmpty)
-                          FilledButton.tonal(
-                            onPressed:
-                                _breaks.contains(minutes) &&
-                                    _stoppedAt != null &&
-                                    _stoppedAt!
-                                        .add(Duration(minutes: minutes))
-                                        .isAfter(now)
-                                ? () {
+                    SizedBox(
+                      width: double.infinity,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (session.isOnBreakAt(now))
+                                FilledButton(
+                                  onPressed: () {
                                     final vm = ref.read(
                                       focusSessionViewModelProvider,
                                     );
-                                    unawaited(
-                                      _run(
-                                        () => vm.pause(
-                                          session,
-                                          minutes: minutes,
-                                          stoppedAt: _stoppedAt,
+                                    unawaited(_run(() => vm.resume(session)));
+                                  },
+                                  child: const Text('Resume Focus'),
+                                ),
+                              if (!session.highPriority &&
+                                  !session.isOnBreakAt(now)) ...[
+                                for (final minutes in [1, 5, 7])
+                                  if (_breaks.isNotEmpty)
+                                    FilledButton.tonal(
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(62, 46),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
                                         ),
+                                        backgroundColor: hdsSelected,
+                                        foregroundColor: homeHighlight,
                                       ),
-                                    );
-                                  }
-                                : null,
-                            child: Text('$minutes min'),
+                                      onPressed:
+                                          _breaks.contains(minutes) &&
+                                              _stoppedAt != null &&
+                                              _stoppedAt!
+                                                  .add(
+                                                    Duration(minutes: minutes),
+                                                  )
+                                                  .isAfter(now)
+                                          ? () {
+                                              final vm = ref.read(
+                                                focusSessionViewModelProvider,
+                                              );
+                                              unawaited(
+                                                _run(
+                                                  () => vm.pause(
+                                                    session,
+                                                    minutes: minutes,
+                                                    stoppedAt: _stoppedAt,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          : null,
+                                      child: Text('$minutes min'),
+                                    ),
+                                if ((session.target.snapshot['creditedMinutes']
+                                                as int? ??
+                                            0) ==
+                                        0 &&
+                                    !_breaks.any(
+                                      (m) =>
+                                          _stoppedAt != null &&
+                                          _stoppedAt!
+                                              .add(Duration(minutes: m))
+                                              .isAfter(now),
+                                    ))
+                                  FilledButton(
+                                    onPressed: () => _pickReschedule(session),
+                                    child: const Text('Reschedule'),
+                                  ),
+                              ],
+                            ],
                           ),
-                      if ((session.target.snapshot['creditedMinutes'] as int? ??
-                                  0) ==
-                              0 &&
-                          !_breaks.any(
-                            (m) =>
-                                _stoppedAt != null &&
-                                _stoppedAt!
-                                    .add(Duration(minutes: m))
-                                    .isAfter(now),
-                          ))
-                        FilledButton(
-                          onPressed: () => _pickReschedule(session),
-                          child: const Text('Reschedule'),
-                        ),
-                    ],
-                    TextButton(
-                      onPressed: () {
-                        final vm = ref.read(focusSessionViewModelProvider);
-                        unawaited(_run(() => vm.stop(session)));
-                      },
-                      child: Text(
-                        (session.target.snapshot['creditedMinutes'] as int? ??
-                                    0) >
-                                0
-                            ? 'End remaining session'
-                            : 'Fail Habit',
-                        style: const TextStyle(color: Colors.red),
+                          TextButton(
+                            onPressed: () {
+                              final vm = ref.read(
+                                focusSessionViewModelProvider,
+                              );
+                              unawaited(_run(() => vm.stop(session)));
+                            },
+                            child: Text(
+                              (session.target.snapshot['creditedMinutes']
+                                              as int? ??
+                                          0) >
+                                      0
+                                  ? 'End remaining session'
+                                  : 'Fail Habit',
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                          ),
+                          const Divider(height: 12),
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _stopDialog = false),
+                            child: Text(
+                              session.isOnBreakAt(now)
+                                  ? 'Continue Break'
+                                  : 'Cancel',
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

@@ -25,6 +25,10 @@ class HdsDatabase extends _$HdsDatabase {
   HdsDatabase({this.workspaceKey = guestWorkspaceKey})
     : super(
         driftDatabase(
+          web: DriftWebOptions(
+            sqlite3Wasm: Uri.parse("sqlite3.wasm"),
+            driftWorker: Uri.parse("drift_worker.dart.js"),
+          ),
           name: workspaceKey == guestWorkspaceKey
               ? 'hds_local_database'
               : 'hds_$workspaceKey',

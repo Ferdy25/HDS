@@ -1,3 +1,4 @@
+import '../../focus/data/focus_session_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +21,9 @@ class EditHabitScreen extends ConsumerStatefulWidget {
   final Map<String, dynamic> habit;
   final DateTime selectedDate;
 
+  final bool occurrenceOnly;
   const EditHabitScreen({
+    this.occurrenceOnly = false,
     super.key,
     required this.habit,
     required this.selectedDate,
@@ -106,7 +109,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
     _repeat = widget.habit['repeat'] ?? 'Once';
 
-    _scheduleMode = widget.habit['scheduleMode'] ?? 'Duration';
+    _scheduleMode = 'Duration';
 
     _startDate = _parseDate(widget.habit['startDate'], widget.selectedDate);
     _recurrenceStartDate = widget.habit['startDate'] == null
@@ -229,27 +232,42 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     _buildCategorySelector(),
   ];
 
-  List<Widget> _scheduleFields() => [
-    _buildRepeatSection(),
-    const SizedBox(height: 16),
-    if (_repeat == 'Once') _buildStartDateSection(),
-    if (_repeat == 'Custom') ...[
-      _buildWeekdaySelector(),
-      const SizedBox(height: 16),
-      _buildOptionalRecurrenceDate(
-        'Start Date (optional)',
-        _recurrenceStartDate,
-        true,
-      ),
-      const SizedBox(height: 12),
-      _buildOptionalRecurrenceDate('End Date (optional)', _endDate, false),
-      const SizedBox(height: 12),
-      const Text(
-        'No end date means the habit repeats on your selected days.',
-        style: TextStyle(color: hdsMuted, fontSize: 13),
-      ),
-    ],
-  ];
+  List<Widget> _scheduleFields() => widget.occurrenceOnly
+      ? [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_repeat, color: homeHighlight),
+            title: Text(_formatDate(widget.selectedDate)),
+            subtitle: const Text(
+              'This occurrence only · Repeat is fixed. Edit all occurrences to change the series.',
+            ),
+          ),
+        ]
+      : [
+          _buildRepeatSection(),
+          const SizedBox(height: 16),
+          if (_repeat == 'Once') _buildStartDateSection(),
+          if (_repeat == 'Custom') ...[
+            _buildWeekdaySelector(),
+            const SizedBox(height: 16),
+            _buildOptionalRecurrenceDate(
+              'Start Date (optional)',
+              _recurrenceStartDate,
+              true,
+            ),
+            const SizedBox(height: 12),
+            _buildOptionalRecurrenceDate(
+              'End Date (optional)',
+              _endDate,
+              false,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'No end date means the habit repeats on your selected days.',
+              style: TextStyle(color: hdsMuted, fontSize: 13),
+            ),
+          ],
+        ];
 
   List<Widget> _timeFields() => [
     HabitTimePanel(
@@ -772,6 +790,47 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   // SCHEDULE MODE
   // =========================================================
 
+  Future<int?> _protectSession(DateTime date, int start, int duration) async {
+    var choice = start;
+    while (mounted) {
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live == null || live.isExpiredAt(DateTime.now())) {
+        return choice;
+      }
+      final at = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        choice ~/ 60,
+        choice % 60,
+      );
+      if (!at.isBefore(live.endsAt) ||
+          !at.add(Duration(minutes: duration)).isAfter(live.startedAt)) {
+        return choice;
+      }
+      final next = live.endsAt;
+      final free =
+          next.hour * 60 +
+          next.minute +
+          (next.second > 0 || next.millisecond > 0 ? 1 : 0);
+      if (!DateUtils.isSameDay(next, date) || free + duration > 1440) {
+        _showMessage(
+          'This session is running. Choose another date or an earlier free time.',
+        );
+        return null;
+      }
+      _showMessage(
+        'The current session stays in place. Choose a new time for this habit.',
+      );
+      final picked = await showLinkedTime(context, free, duration, fixed: true);
+      if (!mounted || picked == null) {
+        return null;
+      }
+      choice = picked.$1;
+    }
+    return null;
+  }
+
   Future<ConflictResolutionResult?> _resolveConflict({
     required Map<String, dynamic> targetHabit,
     required int proposedStartMinutes,
@@ -780,6 +839,11 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     var currentStart = proposedStartMinutes;
 
     while (mounted) {
+      final protectedId = ref
+          .read(activeFocusSessionProvider)
+          .asData
+          ?.value
+          ?.id;
       final analysis = _conflictEngine.analyze(
         targetHabit: targetHabit,
         proposedStartMinutes: currentStart,
@@ -797,11 +861,15 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
-          return ConflictResolutionDialog(
-            targetHabit: targetHabit,
-            proposedStartMinutes: currentStart,
-            analysis: analysis,
-            dailyHabits: dailyHabits,
+          return Theme(
+            data: hdsDarkTheme(dialogContext),
+            child: ConflictResolutionDialog(
+              protectedId: protectedId,
+              targetHabit: targetHabit,
+              proposedStartMinutes: currentStart,
+              analysis: analysis,
+              dailyHabits: dailyHabits,
+            ),
           );
         },
       );
@@ -996,6 +1064,23 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           return;
         }
       }
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live != null &&
+          (live.id == widget.habit['id'] ||
+              (!widget.occurrenceOnly &&
+                  _findRecurringMasterId() == live.target.habitId))) {
+        _showMessage('Finish the running session before editing.');
+        return;
+      }
+      final safe = await _protectSession(
+        widget.selectedDate,
+        _startMinutes,
+        duration,
+      );
+      if (!mounted || safe == null) {
+        return;
+      }
+      _startTime = TimeOfDay(hour: safe ~/ 60, minute: safe % 60);
       final targetHabit = _buildDraftHabit(duration)
         ..['repeat'] = _repeat
         ..['scheduleMode'] = _scheduleMode
@@ -1011,8 +1096,42 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
       // Recurring edit applies directly to the master series.
       if (masterId != null) {
+        final others = habitStore
+            .habitsForDate(widget.selectedDate)
+            .where((h) => h['id'] != widget.habit['id'])
+            .toList();
+        var proposed = _startMinutes;
+        while (_conflictEngine
+            .detectConflicts(
+              proposedStartMinutes: proposed,
+              targetDuration: duration,
+              dailyHabits: others,
+            )
+            .isNotEmpty) {
+          _showMessage('This time overlaps another habit. Choose a free time.');
+          final next = await showLinkedTime(
+            context,
+            proposed,
+            duration,
+            fixed: true,
+          );
+          if (!mounted || next == null) {
+            return;
+          }
+          proposed = next.$1;
+        }
+        _startTime = TimeOfDay(hour: proposed ~/ 60, minute: proposed % 60);
+        targetHabit['startHour'] = _startTime.hour;
+        targetHabit['startMinute'] = _startTime.minute;
         bool success;
-        if (_repeat == 'Once') {
+        if (widget.occurrenceOnly) {
+          success = habitStore.applyRecurringEditScopeTransaction(
+            habitId: masterId,
+            scope: 'thisOccurrence',
+            selectedDate: widget.selectedDate,
+            editedHabit: targetHabit,
+          );
+        } else if (_repeat == 'Once') {
           success = habitStore.convertRecurringToOnce(
             masterId,
             occurrenceDate: widget.selectedDate,
@@ -1043,14 +1162,16 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           );
         }
         if (!success) {
-          _showMessage('Unable to save recurring habit.');
+          _showMessage(
+            'Cannot save. Check the selected date and overlapping times.',
+          );
           return;
         }
         if (!mounted) return;
         await _showSavedHabit(
           'Habit updated',
           _formatDate(
-            _repeat == 'Custom'
+            !widget.occurrenceOnly && _repeat == 'Custom'
                 ? (_recurrenceStartDate ?? widget.selectedDate)
                 : widget.selectedDate,
           ),
@@ -1084,6 +1205,26 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
       if (!mounted || result == null) return;
 
       final resolvedStart = result.selectedStartMinutes ?? _startMinutes;
+      final running = ref.read(activeFocusSessionProvider).asData?.value;
+      if (running != null) {
+        final at = DateTime(
+          widget.selectedDate.year,
+          widget.selectedDate.month,
+          widget.selectedDate.day,
+          resolvedStart ~/ 60,
+          resolvedStart % 60,
+        );
+        if (result.approvedProposals.any((p) => p.habit['id'] == running.id) ||
+            (at.isBefore(running.endsAt) &&
+                at
+                    .add(Duration(minutes: duration))
+                    .isAfter(running.startedAt))) {
+          _showMessage(
+            'The schedule changed. Choose a time outside your active session.',
+          );
+          return;
+        }
+      }
       final allowConflicts =
           result.action == ConflictResolutionAction.keepOriginal;
       final approvedProposals =

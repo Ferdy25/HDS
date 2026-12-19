@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import 'package:flutter/foundation.dart';
 
@@ -23,8 +24,7 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
     : _baseUrl = baseUrl ?? const String.fromEnvironment('HDS_API_BASE_URL');
 
   final String _baseUrl;
-  final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 12);
+  final _client = http.Client();
   static const _timeout = Duration(seconds: 12);
 
   @override
@@ -59,17 +59,19 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
       path: '/api/v1/sync/$endpoint',
       queryParameters: query,
     );
-    final request = await _client.openUrl(method, url).timeout(_timeout);
-    request.followRedirects = false;
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $access');
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    if (body != null) {
-      request.headers.contentType = ContentType.json;
-      request.write(body);
+    final request = http.Request(method, url);
+    if (!kIsWeb) {
+      request.followRedirects = false;
     }
-    final response = await request.close().timeout(_timeout);
+    request.headers['Authorization'] = 'Bearer $access';
+    request.headers['Accept'] = 'application/json';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json; charset=utf-8';
+      request.bodyBytes = utf8.encode(body);
+    }
+    final response = await _client.send(request).timeout(_timeout);
     final bytes = <int>[];
-    await for (final chunk in response.timeout(_timeout)) {
+    await for (final chunk in response.stream.timeout(_timeout)) {
       bytes.addAll(chunk);
       if (bytes.length > 2 * 1024 * 1024) {
         throw const FormatException('Sync response too large');
@@ -83,5 +85,5 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
   }
 
   @override
-  void close() => _client.close(force: true);
+  void close() => _client.close();
 }

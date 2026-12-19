@@ -29,6 +29,38 @@ class FocusLockService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private var foreground: String? = null
     private var overlay: View? = null
+    private var navigatingUntil = 0L
+    private fun leaveBlockedApp(toFocus: Boolean) {
+        if (android.os.SystemClock.uptimeMillis() < navigatingUntil) return
+        navigatingUntil = android.os.SystemClock.uptimeMillis() + 650L
+        // Keep covering the target until Android confirms a real transition.
+        // Do not expose the previous activity while Home is being drawn.
+        if (toFocus) {
+            prefs.edit().putBoolean(FocusLockPrefs.BANNER_OPEN,true).apply()
+            try {
+                startActivity(Intent(this,MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            } catch (_: Exception) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        } else {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+        handler.postDelayed({ restartTicker() },700L)
+    }
+    private fun temporaryWindow(pkg:String, name:String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        if (lower.contains("screenshot") || lower.contains("screencapture") ||
+            lower.contains("screenrecorder") || lower.contains("inputmethod") ||
+            lower.contains("headsup") || lower.contains("notificationstack") ||
+            lower.endsWith(".toast")) return true
+        if (pkg == "com.android.systemui" && overlay != null) {
+            return !(lower.contains("keyguard") || lower.contains("recents") ||
+                lower.contains("globalactions") || lower.contains("permission") ||
+                lower.contains("emergency") || lower.contains("bouncer"))
+        }
+        return false
+    }
     private var banner: LinearLayout? = null
     private var bannerTitle: TextView? = null
     private var bannerTimer: TextView? = null
@@ -173,18 +205,32 @@ class FocusLockService : AccessibilityService() {
         val explicit = if (now < prefs.getLong(FocusLockPrefs.BREAK,0L)) 0L else sessionEnd()
         return maxOf(explicit, standaloneEnd(now), autoWindow(now)?.optLong("end") ?: 0L)
     }
-    private fun restartTicker() { handler.removeCallbacks(tick); handler.postAtFrontOfQueue(tick) }
+    private fun restartTicker() { handler.removeCallbacks(tick); handler.post(tick) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!::prefs.isInitialized || event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (!::prefs.isInitialized || event == null) return
         val pkg = event.packageName?.toString() ?: return
+        // A restored task can regain input focus without another activity
+        // transition. Only consult package metadata, never view content.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            if (pkg == foreground || HdsFocusBannerVisibility.visible ||
+                !permitted() || !isEligible(pkg) ||
+                prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet())?.contains(pkg) != true ||
+                deadline() <= System.currentTimeMillis()) return
+            foreground = pkg
+            restartTicker()
+            return
+        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         // Heads-up notifications, toasts and the keyboard are not app switches.
         val window = event.className?.toString().orEmpty()
-        if (window == "android.widget.Toast" || window.contains("InputMethod") ||
-            (pkg == "com.android.systemui" && (window.contains("HeadsUp") ||
-                window.contains("NotificationStack") || window == "android.widget.FrameLayout"))) return
+        if (temporaryWindow(pkg,window)) {
+            if (overlay!=null) restartTicker()
+            return
+        }
         // Ignore only events emitted by the service's own blocking window.
         // Navigating to HDS itself always clears the overlay.
         if (pkg == packageName && !HdsFocusBannerVisibility.visible && window != MainActivity::class.java.name) return
+        if (pkg == foreground && overlay != null && overlayPackage == pkg) return
         foreground = pkg
         restartTicker()
     }
@@ -332,23 +378,34 @@ class FocusLockService : AccessibilityService() {
             root.addView(Button(this).apply {text="Break options";setOnClickListener {
                 prefs.edit().putString(FocusLockPrefs.BREAK_REQUEST_ID,prefs.getString(FocusLockPrefs.SESSION,""))
                     .putLong(FocusLockPrefs.BREAK_REQUEST_AT,System.currentTimeMillis()).commit()
-                foreground=null;hideOverlay()
-                try {startActivity(Intent(this@FocusLockService,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))} catch (_:Exception) {performGlobalAction(GLOBAL_ACTION_HOME)}
+                leaveBlockedApp(true)
             }})
         }
-        root.addView(Button(this).apply {text="Go Home";setOnClickListener {foreground=null;hideOverlay();performGlobalAction(GLOBAL_ACTION_HOME)}})
-        root.addView(Button(this).apply {text="Return to focus";setOnClickListener {
-            foreground=null;hideOverlay()
-            try {startActivity(Intent(this@FocusLockService,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))} catch (_:Exception) {performGlobalAction(GLOBAL_ACTION_HOME)}
-        }})
-        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
-        try {wm.addView(root,params);overlay=root;overlayPackage=pkg;countdown=timer} catch (_:Exception) {hideOverlay()}
+        root.addView(Button(this).apply {text="Go Home";setOnClickListener {leaveBlockedApp(false)}})
+        root.addView(Button(this).apply {text="Return to focus";setOnClickListener {leaveBlockedApp(true)}})
+        for (i in 0 until root.childCount) {
+            val button = root.getChildAt(i) as? Button ?: continue
+            button.isAllCaps = false
+            button.setTextColor(Color.WHITE)
+            button.background = GradientDrawable().apply {
+                setColor(if (i == root.childCount - 1) Color.rgb(163,69,0) else Color.rgb(58,57,60))
+                cornerRadius = dp(16).toFloat()
+            }
+            button.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(52)).apply { topMargin=dp(8) }
+        }
+        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.TRANSLUCENT)
+        val scroll=android.widget.ScrollView(this).apply {
+            isFillViewport=true
+            setBackgroundColor(Color.rgb(20,21,23))
+            addView(root)
+        }
+        try {wm.addView(scroll,params);overlay=scroll;overlayPackage=pkg;countdown=timer} catch (_:Exception) {hideOverlay()}
     }
     private fun hideOverlay() {
         overlay?.let {if (::wm.isInitialized) {try {wm.removeViewImmediate(it)} catch (_:Exception) {}}}
         overlay=null;overlayPackage=null;countdown=null
     }
-    override fun onInterrupt() {observedHigh=null;foreground=null;hideBanner();hideOverlay();intervention?.hide();handler.removeCallbacks(tick);handler.removeCallbacks(boundary);armedAt=0L}
+    override fun onInterrupt() { if (::prefs.isInitialized) restartTicker() }
     override fun onDestroy() {
         HdsFocusBannerVisibility.onChanged = null
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)

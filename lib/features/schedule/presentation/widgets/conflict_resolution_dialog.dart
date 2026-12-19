@@ -1,3 +1,4 @@
+import '../../../habits/presentation/widgets/habit_time_panel.dart';
 import '../../../home/presentation/widgets/hds_dark_theme.dart';
 
 import 'package:flutter/material.dart';
@@ -24,12 +25,14 @@ class ConflictResolutionResult {
 
 class ConflictResolutionDialog extends StatefulWidget {
   final Map<String, dynamic> targetHabit;
+  final String? protectedId;
   final int proposedStartMinutes;
   final ConflictAnalysis analysis;
   final List<Map<String, dynamic>> dailyHabits;
 
   const ConflictResolutionDialog({
     super.key,
+    this.protectedId,
     required this.targetHabit,
     required this.proposedStartMinutes,
     required this.analysis,
@@ -58,7 +61,12 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     // Filter target habit from the initial proposals.
     // The target is represented separately in the planner.
     _editableProposals = widget.analysis.proposals
-        .where((proposal) => !_isTarget(proposal.habit))
+        .where(
+          (proposal) =>
+              !_isTarget(proposal.habit) &&
+              (widget.protectedId == null ||
+                  proposal.habit["id"] != widget.protectedId),
+        )
         .map(
           (proposal) => _EditableProposal(
             proposal: proposal,
@@ -83,10 +91,6 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
         '${minute.toString().padLeft(2, '0')}';
   }
 
-  TimeOfDay toTimeOfDay(int minutes) {
-    return TimeOfDay(hour: (minutes ~/ 60) % 24, minute: minutes % 60);
-  }
-
   Color priorityColor(String priority) {
     switch (priority) {
       case 'High':
@@ -100,15 +104,14 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     }
   }
 
-  Future<int?> pickTime(int currentMinutes) async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: toTimeOfDay(currentMinutes),
+  Future<int?> pickTime(int currentMinutes, int duration) async {
+    final picked = await showLinkedTime(
+      context,
+      currentMinutes,
+      duration,
+      fixed: true,
     );
-
-    if (picked == null) return null;
-
-    return picked.hour * 60 + picked.minute;
+    return picked?.$1;
   }
 
   // --------------------------------------------------
@@ -258,7 +261,10 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     // Generate cascade proposals.
     for (final habit in uniqueAffectedHabits) {
       // Target habit is handled separately.
-      if (_isTarget(habit)) continue;
+      if (_isTarget(habit) ||
+          (widget.protectedId != null && habit["id"] == widget.protectedId)) {
+        continue;
+      }
 
       // Do not duplicate an existing proposal.
       if (_hasProposalForHabit(habit)) continue;
@@ -334,7 +340,10 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
   // --------------------------------------------------
 
   Future<void> chooseTargetTime() async {
-    final picked = await pickTime(_effectiveTargetStart);
+    final picked = await pickTime(
+      _effectiveTargetStart,
+      widget.targetHabit['duration'] as int,
+    );
 
     if (picked == null || !mounted) return;
 
@@ -566,7 +575,10 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
               padding: const EdgeInsets.only(left: 12),
               child: InkWell(
                 onTap: () async {
-                  final picked = await pickTime(item.startMinutes);
+                  final picked = await pickTime(
+                    item.startMinutes,
+                    proposal.duration,
+                  );
 
                   if (picked == null || !mounted) {
                     return;
@@ -763,6 +775,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
     final conflicts = _liveConflicts;
 
     return Dialog(
+      backgroundColor: homeGlass,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: SingleChildScrollView(
@@ -799,8 +812,9 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Choose which habits to reschedule. '
-                'New conflicts will appear as you change times.',
+                widget.protectedId == null
+                    ? 'Change the time below or review each suggested move.'
+                    : 'Your running session is fixed. Move the new habit to a free time.',
                 style: TextStyle(color: hdsMuted, fontSize: 13, height: 1.5),
               ),
               const SizedBox(height: 20),
@@ -901,7 +915,7 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
                     ),
                   ),
                   child: const Text(
-                    'Change New Habit Time',
+                    'Change habit time',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -909,22 +923,23 @@ class _ConflictResolutionDialogState extends State<ConflictResolutionDialog> {
 
               const SizedBox(height: 10),
 
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop(
-                      const ConflictResolutionResult(
-                        action: ConflictResolutionAction.keepOriginal,
-                      ),
-                    );
-                  },
-                  child: const Text(
-                    'Keep Original Schedule',
-                    style: TextStyle(color: Colors.grey),
+              if (widget.protectedId == null)
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: () {
+                      Navigator.of(context).pop(
+                        const ConflictResolutionResult(
+                          action: ConflictResolutionAction.keepOriginal,
+                        ),
+                      );
+                    },
+                    child: const Text(
+                      'Keep Original Schedule',
+                      style: TextStyle(color: Colors.grey),
+                    ),
                   ),
                 ),
-              ),
 
               Center(
                 child: TextButton(

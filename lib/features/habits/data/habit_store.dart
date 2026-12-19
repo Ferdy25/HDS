@@ -1411,6 +1411,33 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
+    // Where a field is explicitly edited for the whole series, discard
+    // only that field's dated overrides. Keep completion and exceptions.
+    final changed = updated.keys
+        .where((key) => updated[key] != master[key])
+        .toSet();
+    if (changed.any(
+      (key) => ['startHour', 'startMinute', 'duration'].contains(key),
+    )) {
+      changed.addAll([
+        'startHour',
+        'startMinute',
+        'duration',
+        'endHour',
+        'endMinute',
+        'scheduleMode',
+      ]);
+    }
+    for (final id
+        in _scheduleOverrides.keys
+            .where((key) => key.startsWith('${habitId}__'))
+            .toList()) {
+      final delta = _scheduleOverrides[id]!;
+      delta.removeWhere((key, _) => changed.contains(key));
+      if (delta.isEmpty) {
+        _scheduleOverrides.remove(id);
+      }
+    }
     recurringHabits[index] = updated;
     // Materialized occurrence caches are derived from the master. Remove stale
     // cached instances so weekday/title/time edits are reflected on reload.
@@ -1745,7 +1772,29 @@ class HabitStore extends ChangeNotifier {
               if (edited.containsKey(key)) key: edited[key],
           };
 
-          _scheduleOverrides[id] = Map<String, dynamic>.from(changes);
+          final delta = <String, dynamic>{...?_scheduleOverrides[id]};
+          for (final entry in changes.entries) {
+            if (master[entry.key] == entry.value) {
+              delta.remove(entry.key);
+            } else {
+              delta[entry.key] = entry.value;
+            }
+          }
+          // A shared flag and its scope travel together, even if the value
+          // happens to match the parent habit's default on this device.
+          for (final pair in HabitExecutionScope.keys.entries) {
+            if ((delta.containsKey(pair.key) ||
+                    delta.containsKey(pair.value)) &&
+                edited[pair.key] is bool) {
+              delta[pair.key] = edited[pair.key];
+              delta[pair.value] = HabitExecutionScope.read(edited, pair.key);
+            }
+          }
+          if (delta.isEmpty) {
+            _scheduleOverrides.remove(id);
+          } else {
+            _scheduleOverrides[id] = delta;
+          }
 
           final occurrence = habitsForDate(d)
               .firstWhere((h) => h['id']?.toString() == id);

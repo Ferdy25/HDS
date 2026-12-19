@@ -165,6 +165,26 @@ class _HabitExecutionSettingsState
           title: const Text('Device scope'),
           subtitle: const Text('Permissions and app selection remain local'),
           children: [
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Select all'),
+              subtitle: const Text('Apply all four settings to my devices'),
+              value: HabitExecutionScope.keys.keys.every(
+                (key) =>
+                    HabitExecutionScope.read(v, key) == HabitExecutionScope.all,
+              ),
+              onChanged: enabled
+                  ? (checked) => widget.onChanged(
+                      normalizeHabitSettings({
+                        ...v,
+                        for (final key in HabitExecutionScope.keys.values)
+                          key: checked == true
+                              ? HabitExecutionScope.all
+                              : HabitExecutionScope.device,
+                      }, priority),
+                    )
+                  : null,
+            ),
             scope('reminderEnabled', 'Reminder'),
             scope('focusEnabled', 'Focus'),
             scope('appLockEnabled', 'App Lock'),

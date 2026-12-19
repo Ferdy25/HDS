@@ -23,7 +23,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _busy = false;
-  static const _ink = Color(0xFF1F1F1F);
+  static const _ink = Color(0xFFF5F3F2);
   static const _purple = Color(0xFFD0B9FF);
   static const _orange = Color(0xFFFFD28A);
   static const _green = Color(0xFFA7EAB6);
@@ -165,7 +165,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _purple,
+        gradient: const LinearGradient(colors: [Color(0xFF58341E), homeGlass]),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -175,7 +175,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             children: [
               const CircleAvatar(
                 radius: 26,
-                backgroundColor: Colors.white,
+                backgroundColor: homeGlass,
                 child: Icon(Icons.person_outline, size: 30, color: _ink),
               ),
               const SizedBox(width: 12),
@@ -230,7 +230,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     margin: const EdgeInsets.only(top: 12),
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      border: Border.all(color: const Color(0xFFE4E4E4)),
+      border: Border.all(color: const Color(0xFF434246)),
       borderRadius: BorderRadius.circular(16),
     ),
     child: Column(
@@ -280,11 +280,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: ListTile(
+      tileColor: homeGlass,
       enabled: enabled && !_busy,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE4E4E4)),
+        side: const BorderSide(color: Color(0xFF434246)),
       ),
       leading: Container(
         width: 44,
@@ -293,7 +294,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           color: color,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Icon(icon, color: _ink),
+        child: Icon(icon, color: homeBackground),
       ),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(subtitle),
@@ -307,187 +308,196 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = ref.watch(profileViewModelProvider);
     final identity = ref.watch(serverIdentityProvider).asData?.value;
     final android = FocusLockPlatform.supported;
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
-          children: [
-            const Text(
-              'Profile',
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                color: _ink,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (identity != null && identity.account != null)
-              _serverCard(identity)
-            else
-              profile.when(
-                loading: () => const LinearProgressIndicator(),
-                error: (error, stack) => ListTile(
-                  title: const Text('Could not load local profile'),
-                  subtitle: const Text('Existing data has not been reset.'),
-                  trailing: TextButton(
-                    onPressed: () => ref.invalidate(profileViewModelProvider),
-                    child: const Text('Retry'),
-                  ),
+    return Theme(
+      data: hdsDarkTheme(context),
+      child: Scaffold(
+        backgroundColor: homeBackground,
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
+            children: [
+              const Text(
+                'Profile',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  color: _ink,
                 ),
-                data: (value) => Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: _purple,
-                    borderRadius: BorderRadius.circular(16),
+              ),
+              const SizedBox(height: 16),
+              if (identity != null && identity.account != null)
+                _serverCard(identity)
+              else
+                profile.when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (error, stack) => ListTile(
+                    title: const Text('Could not load local profile'),
+                    subtitle: const Text('Existing data has not been reset.'),
+                    trailing: TextButton(
+                      onPressed: () => ref.invalidate(profileViewModelProvider),
+                      child: const Text('Retry'),
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 26,
-                            backgroundColor: Colors.white,
-                            child: Icon(
-                              Icons.person_outline,
-                              size: 30,
-                              color: _ink,
+                  data: (value) => Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF58341E), homeGlass],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const CircleAvatar(
+                              radius: 26,
+                              backgroundColor: homeGlass,
+                              child: Icon(
+                                Icons.person_outline,
+                                size: 30,
+                                color: _ink,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  value.name,
-                                  style: const TextStyle(
-                                    fontSize: 21,
-                                    fontWeight: FontWeight.w700,
-                                    color: _ink,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    value.name,
+                                    style: const TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w700,
+                                      color: _ink,
+                                    ),
                                   ),
-                                ),
-                                const Text(
-                                  'Local profile • Offline',
-                                  style: TextStyle(color: _ink),
-                                ),
-                              ],
+                                  const Text(
+                                    'Local profile • Offline',
+                                    style: TextStyle(color: _ink),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
+                        ),
+                        if (value.bio.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Text(value.bio),
                         ],
-                      ),
-                      if (value.bio.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(value.bio),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () => _perform(() => _edit(value)),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Edit profile'),
+                        ),
                       ],
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _perform(() => _edit(value)),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Edit profile'),
-                      ),
-                    ],
+                    ),
+                  ),
+                ),
+              if (identity?.account == null) _guestSuggestion(),
+              if (_busy || identity?.busy == true)
+                const LinearProgressIndicator(),
+              _section('Account & data'),
+              if (identity?.account != null)
+                _tile(
+                  icon: Icons.person_outline,
+                  color: _blue,
+                  title: 'Account settings',
+                  subtitle: 'Google, identity and sign-in recovery',
+                  onTap: _openAccount,
+                ),
+              _tile(
+                icon: Icons.sync_outlined,
+                color: _green,
+                title: 'Data & Synchronization',
+                subtitle: 'Local-first • View sync status',
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => HabitSyncDialog(
+                    control: ref.read(habitSyncStatusProvider),
                   ),
                 ),
               ),
-            if (identity?.account == null) _guestSuggestion(),
-            if (_busy || identity?.busy == true)
-              const LinearProgressIndicator(),
-            _section('Discipline controls'),
-            _tile(
-              icon: Icons.lock_outline,
-              color: _orange,
-              title: 'App Lock',
-              subtitle: 'Distracting apps and Accessibility permissions',
-              enabled: android,
-              onTap: () => showFocusLockSettings(context),
-            ),
-            _tile(
-              icon: Icons.bedtime_outlined,
-              color: _purple,
-              title: 'Quiet Hours',
-              subtitle: 'Pause intervention prompts during selected hours',
-              enabled: android,
-              onTap: _quietHours,
-            ),
-            _tile(
-              icon: Icons.notifications_outlined,
-              color: _blue,
-              title: 'Notifications & Reminder',
-              subtitle: 'Request notification and exact alarm permissions',
-              enabled: android,
-              onTap: _notifications,
-            ),
-            _tile(
-              icon: Icons.shield_outlined,
-              color: _green,
-              title: 'Anti-Procrastination & Focus',
-              subtitle: 'How habit-level controls work',
-              onTap: () => _information(
-                'Discipline controls',
-                'Focus, App Lock and Anti-Procrastination are configured per habit. '
-                    'High-priority habits require Focus and App Lock. '
-                    'Choose distracting apps in App Lock. Quiet Hours suppress intervention prompts, not active Focus locks. '
-                    'Focus audio is controlled in the active Focus session.',
-              ),
-            ),
-            _section('Account & data'),
-            if (identity?.account != null)
               _tile(
-                icon: Icons.person_outline,
+                icon: Icons.security_outlined,
+                color: _pink,
+                title: 'Journal Security',
+                subtitle: 'Local encryption and device key',
+                onTap: () => _information(
+                  'Journal Security',
+                  'Creative Journal and Quick Notes use local AES-GCM encryption. '
+                      'Do not clear app data or uninstall if you need your local notes. '
+                      'Cross-device encrypted key recovery is not connected yet. '
+                      'Journal content is not intended for analytics.',
+                ),
+              ),
+              _section('Discipline controls'),
+              _tile(
+                icon: Icons.lock_outline,
+                color: _orange,
+                title: 'App Lock',
+                subtitle: 'Distracting apps and Accessibility permissions',
+                enabled: android,
+                onTap: () => showFocusLockSettings(context),
+              ),
+              _tile(
+                icon: Icons.bedtime_outlined,
+                color: _purple,
+                title: 'Quiet Hours',
+                subtitle: 'Pause intervention prompts during selected hours',
+                enabled: android,
+                onTap: _quietHours,
+              ),
+              _tile(
+                icon: Icons.notifications_outlined,
                 color: _blue,
-                title: 'Account settings',
-                subtitle: 'Connection and session recovery',
-                onTap: _openAccount,
+                title: 'Notifications & Reminder',
+                subtitle: 'Request notification and exact alarm permissions',
+                enabled: android,
+                onTap: _notifications,
               ),
-            if (identity?.account != null)
-              OutlinedButton.icon(
-                onPressed: _busy || identity?.busy == true
-                    ? null
-                    : () => _perform(_signOut),
-                icon: const Icon(Icons.logout),
-                label: const Text('Sign out'),
+              _tile(
+                icon: Icons.shield_outlined,
+                color: _green,
+                title: 'Anti-Procrastination & Focus',
+                subtitle: 'How habit-level controls work',
+                onTap: () => _information(
+                  'Discipline controls',
+                  'Focus, App Lock and Anti-Procrastination are configured per habit. '
+                      'High-priority habits require Focus and App Lock. '
+                      'Choose distracting apps in App Lock. Quiet Hours suppress intervention prompts, not active Focus locks. '
+                      'Focus audio is controlled in the active Focus session.',
+                ),
               ),
-            _tile(
-              icon: Icons.sync_outlined,
-              color: _green,
-              title: 'Data & Synchronization',
-              subtitle: 'Local-first • View sync status',
-              onTap: () => showDialog<void>(
-                context: context,
-                builder: (_) =>
-                    HabitSyncDialog(control: ref.read(habitSyncStatusProvider)),
+              _section('About'),
+              _tile(
+                icon: Icons.info_outline,
+                color: _orange,
+                title: 'About HDS',
+                subtitle: 'Hybrid Discipline System',
+                onTap: () => _information(
+                  'About HDS',
+                  'Build consistent habits using reminders, focus sessions, '
+                      'behavioral controls, progress tracking and optional creative notes.',
+                ),
               ),
-            ),
-            _tile(
-              icon: Icons.security_outlined,
-              color: _pink,
-              title: 'Journal Security',
-              subtitle: 'Local encryption and device key',
-              onTap: () => _information(
-                'Journal Security',
-                'Creative Journal and Quick Notes use local AES-GCM encryption. '
-                    'Do not clear app data or uninstall if you need your local notes. '
-                    'Cross-device encrypted key recovery is not connected yet. '
-                    'Journal content is not intended for analytics.',
-              ),
-            ),
-            _section('About'),
-            _tile(
-              icon: Icons.info_outline,
-              color: _orange,
-              title: 'About HDS',
-              subtitle: 'Hybrid Discipline System',
-              onTap: () => _information(
-                'About HDS',
-                'Build consistent habits using reminders, focus sessions, '
-                    'behavioral controls, progress tracking and optional creative notes.',
-              ),
-            ),
-          ],
+              if (identity?.account != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 18),
+                  child: OutlinedButton.icon(
+                    onPressed: _busy || identity?.busy == true
+                        ? null
+                        : () => _perform(_signOut),
+                    icon: const Icon(Icons.logout),
+                    label: const Text('Sign out'),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

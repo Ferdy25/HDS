@@ -235,7 +235,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   Widget build(BuildContext context) {
     final motion = homeReducedMotion(context)
         ? Duration.zero
-        : const Duration(milliseconds: 320);
+        : const Duration(milliseconds: 200);
     return Scaffold(
       backgroundColor: _selectedIndex != 3
           ? homeBackground
@@ -247,7 +247,10 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
             index: _selectedIndex,
             children: [
               for (var i = 0; i < _screens.length; i++)
-                TickerMode(enabled: i == _selectedIndex, child: _screens[i]),
+                TickerMode(
+                  enabled: i == _selectedIndex,
+                  child: RepaintBoundary(child: _screens[i]),
+                ),
             ],
           ),
           Positioned(

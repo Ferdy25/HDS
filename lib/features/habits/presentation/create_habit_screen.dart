@@ -1,3 +1,4 @@
+import '../../focus/data/focus_session_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -750,6 +751,47 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   // SCHEDULE MODE
   // =========================================================
 
+  Future<int?> _protectSession(DateTime date, int start, int duration) async {
+    var choice = start;
+    while (mounted) {
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live == null || live.isExpiredAt(DateTime.now())) {
+        return choice;
+      }
+      final at = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        choice ~/ 60,
+        choice % 60,
+      );
+      if (!at.isBefore(live.endsAt) ||
+          !at.add(Duration(minutes: duration)).isAfter(live.startedAt)) {
+        return choice;
+      }
+      final next = live.endsAt;
+      final free =
+          next.hour * 60 +
+          next.minute +
+          (next.second > 0 || next.millisecond > 0 ? 1 : 0);
+      if (!DateUtils.isSameDay(next, date) || free + duration > 1440) {
+        _showMessage(
+          'This session is running. Choose another date or an earlier free time.',
+        );
+        return null;
+      }
+      _showMessage(
+        'The current session stays in place. Choose a new time for this habit.',
+      );
+      final picked = await showLinkedTime(context, free, duration, fixed: true);
+      if (!mounted || picked == null) {
+        return null;
+      }
+      choice = picked.$1;
+    }
+    return null;
+  }
+
   Future<ConflictResolutionResult?> _resolveConflict({
     required Map<String, dynamic> targetHabit,
     required int proposedStartMinutes,
@@ -758,6 +800,11 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
     var currentStart = proposedStartMinutes;
 
     while (mounted) {
+      final protectedId = ref
+          .read(activeFocusSessionProvider)
+          .asData
+          ?.value
+          ?.id;
       final analysis = _conflictEngine.analyze(
         targetHabit: targetHabit,
         proposedStartMinutes: currentStart,
@@ -775,11 +822,15 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
-          return ConflictResolutionDialog(
-            targetHabit: targetHabit,
-            proposedStartMinutes: currentStart,
-            analysis: analysis,
-            dailyHabits: dailyHabits,
+          return Theme(
+            data: hdsDarkTheme(dialogContext),
+            child: ConflictResolutionDialog(
+              protectedId: protectedId,
+              targetHabit: targetHabit,
+              proposedStartMinutes: currentStart,
+              analysis: analysis,
+              dailyHabits: dailyHabits,
+            ),
           );
         },
       );
@@ -963,6 +1014,14 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
 
       final effectiveDate = _effectiveStartDate;
 
+      final safe = await _protectSession(
+        effectiveDate,
+        _startMinutes,
+        duration,
+      );
+      if (!mounted || safe == null) {
+        return;
+      }
       final targetHabit = <String, dynamic>{
         'title': title,
         'category': _category,
@@ -993,7 +1052,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
 
       final result = await _resolveConflict(
         targetHabit: targetHabit,
-        proposedStartMinutes: _startMinutes,
+        proposedStartMinutes: safe,
         dailyHabits: dailyHabits,
       );
 
@@ -1001,8 +1060,28 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         return;
       }
 
-      final resolvedStart = result.selectedStartMinutes ?? _startMinutes;
+      final resolvedStart = result.selectedStartMinutes ?? safe;
 
+      final running = ref.read(activeFocusSessionProvider).asData?.value;
+      if (running != null) {
+        final at = DateTime(
+          effectiveDate.year,
+          effectiveDate.month,
+          effectiveDate.day,
+          resolvedStart ~/ 60,
+          resolvedStart % 60,
+        );
+        if (result.approvedProposals.any((p) => p.habit['id'] == running.id) ||
+            (at.isBefore(running.endsAt) &&
+                at
+                    .add(Duration(minutes: duration))
+                    .isAfter(running.startedAt))) {
+          _showMessage(
+            'The schedule changed. Choose a time outside your active session.',
+          );
+          return;
+        }
+      }
       final allowConflicts =
           result.action == ConflictResolutionAction.keepOriginal;
 

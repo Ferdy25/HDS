@@ -171,13 +171,47 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     if (!mounted) {
       return;
     }
-    final confirmed = await showConfirmationDialog(
-      title: 'Edit ${habit['title'] ?? 'habit'}?',
-      message: 'Open the existing habit editor. Schedule edits apply to the habit globally. No changes are saved until you confirm.',
-      confirmLabel: 'Edit',
-    );
-    if (!confirmed || !mounted) {
+    final masterId = recurringMasterId(habit);
+    final repeated = habit['isOccurrence'] == true && masterId != null;
+    final scope = repeated ? await chooseRecurringScope('Edit') : 'single';
+    if (!mounted || scope == null) {
       return;
+    }
+    if (!repeated) {
+      final ok = await showConfirmationDialog(
+        title: 'Edit ${habit["title"]}?',
+        message: 'Review the details before saving.',
+        confirmLabel: 'Edit',
+      );
+      if (!mounted || !ok) {
+        return;
+      }
+    }
+    final live = ref.read(activeFocusSessionProvider).asData?.value;
+    if (live != null &&
+        (live.id == habit['id'] ||
+            (scope == 'series' && live.target.habitId == masterId))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Finish the active session before editing.'),
+        ),
+      );
+      return;
+    }
+    final draft = Map<String, dynamic>.from(habit);
+    if (scope == 'series') {
+      final master = habitStore.recurringHabits
+          .where((item) => item['id'] == masterId)
+          .firstOrNull;
+      if (master == null) {
+        return;
+      }
+      draft
+        ..clear()
+        ..addAll(master)
+        ..['id'] = habit['id']
+        ..['masterId'] = masterId
+        ..['isOccurrence'] = true;
     }
     await Navigator.push(
       context,
@@ -185,8 +219,9 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         builder: (context) => Theme(
           data: hdsDarkTheme(context),
           child: EditHabitScreen(
-            habit: habit,
+            habit: draft,
             selectedDate: widget.selectedDate,
+            occurrenceOnly: scope == "today",
           ),
         ),
       ),
@@ -356,6 +391,15 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         confirmLabel: action,
       );
       if (!confirmed || !mounted) {
+        return;
+      }
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live != null &&
+          (live.id == habit['id'] ||
+              (scope == 'series' && live.target.habitId == masterId))) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Finish the active session first.')),
+        );
         return;
       }
       if (archive) {

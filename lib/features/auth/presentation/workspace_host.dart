@@ -1,3 +1,5 @@
+import 'boot_logo.dart';
+
 import 'dart:async';
 import 'dart:math';
 
@@ -59,6 +61,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   bool _syncForeground = true;
   String? _lastSyncStatus;
   final _syncUiStatus = ValueNotifier<String>('checking');
+  final _syncDetails = ValueNotifier<String>('');
   String? _remoteApplyIssue;
   DateTime? _deviceRegisteredAt;
   int? _keepLocalGeneration;
@@ -86,7 +89,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     }
   }
 
-  Future<void> _syncOnce() async {
+  Future<void> _syncOnce({bool manual = false}) async {
     if (!kDebugMode || !_syncTest) {
       return;
     }
@@ -117,7 +120,11 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return;
     }
     _syncBusy = true;
-    _syncUiStatus.value = 'syncing';
+    if (manual ||
+        _remoteApplyIssue == null &&
+            _syncUiStatus.value != 'remote_apply_pending') {
+      _syncUiStatus.value = 'syncing';
+    }
     try {
       final session = await ref.read(identityRepositoryProvider).read();
       if (!current() ||
@@ -134,10 +141,45 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         active.db,
         HttpHabitSyncTransport(),
       );
-      final status = await delivery.run(session, isCurrent: current);
+      var status = await delivery.run(session, isCurrent: current);
+      if (manual &&
+          current() &&
+          (status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_'))) {
+        // Confirm our own mutations on the same authenticated pull feed as the other client.
+        status = await delivery.run(session, isCurrent: current);
+      }
+      if (current() &&
+          (status == 'idle' ||
+              status == 'remote_apply_pending' ||
+              status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_'))) {
+        try {
+          final snapshot = await active.db.customSelect('''
+            SELECT COALESCE((SELECT cursor FROM hds_sync_checkpoint WHERE id=1),0) AS revision,
+              (SELECT COUNT(*) FROM hds_habit_mutation_staging) AS outgoing,
+              (SELECT COUNT(*) FROM hds_sync_inbox) AS incoming
+          ''').getSingle();
+          if (current()) {
+            final id = session.account.id;
+            final shortId = id.length > 8 ? id.substring(id.length - 8) : id;
+            final time = DateTime.now().toIso8601String().substring(11, 19);
+            final rev = snapshot.read<int>('revision');
+            final pending = snapshot.read<int>('outgoing');
+            final inbox = snapshot.read<int>('incoming');
+            _syncDetails.value =
+                'Account …$shortId  ·  Revision $rev\nLast pull $time\nUpload queue $pending  ·  Waiting to apply $inbox';
+          }
+        } catch (_) {
+          if (current()) {
+            _syncDetails.value = '';
+          }
+        }
+      }
       final transport = delivery.transport;
       final registeredAt = _deviceRegisteredAt;
       if (current() &&
+          !kIsWeb &&
           transport is HttpHabitSyncTransport &&
           (status == 'idle' ||
               status == 'remote_apply_pending' ||
@@ -176,6 +218,20 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           debugPrint('[HDS-SYNC] $status');
           _lastSyncStatus = status;
         }
+        if (manual &&
+            status == 'remote_apply_pending' &&
+            _remoteApplyIssue == null) {
+          final live = await active.db
+              .customSelect(
+                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+              )
+              .get();
+          if (current() && live.isEmpty) {
+            _schedule(active.key);
+          } else if (current()) {
+            _syncUiStatus.value = 'session_running';
+          }
+        }
         if (status == 'authentication_required') {
           _verify();
         }
@@ -192,6 +248,39 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _syncBusy = false;
       if (current() && _syncUiStatus.value == 'syncing') {
         _syncUiStatus.value = 'authentication_required';
+      }
+    }
+  }
+
+  Future<void> _reopenForSync(
+    AccountWorkspace active, {
+    bool keepLocal = false,
+    bool approveSharedExecution = false,
+  }) async {
+    if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+      return;
+    }
+    try {
+      final rows = await active.db
+          .customSelect(
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+          )
+          .get();
+      if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+        return;
+      }
+      if (rows.isNotEmpty) {
+        _syncUiStatus.value = 'session_running';
+        return;
+      }
+      _schedule(
+        active.key,
+        keepLocal: keepLocal,
+        approveSharedExecution: approveSharedExecution,
+      );
+    } catch (_) {
+      if (mounted && identical(_active, active)) {
+        _syncUiStatus.value = 'local_write_pending';
       }
     }
   }
@@ -237,6 +326,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       });
       _queue = _queue.then((_) => _switch(key, generation));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _switch(String? key, int generation) async {
@@ -367,6 +457,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   Future<void> _activate(AccountWorkspace candidate, int generation) async {
     if (!_current(generation)) return;
+    _syncDetails.value = '';
     _remoteApplyIssue = null;
     _syncUiStatus.value = candidate.key == guestWorkspaceKey
         ? 'guest'
@@ -410,6 +501,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _loading = false;
       _error = null;
     });
+    if (candidate.key != guestWorkspaceKey && _remoteApplyIssue == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_current(generation)) {
+          unawaited(_syncOnce());
+        }
+      });
+    }
   }
 
   Future<void> _fail(int generation) async {
@@ -490,8 +588,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     }
   }
 
-  Widget _loadingScreen() =>
-      const Scaffold(body: Center(child: CircularProgressIndicator()));
+  Widget _loadingScreen() => const HdsBootLogo();
 
   Widget _choiceScreen() {
     const background = Color(0xFFFAFAF8);
@@ -660,7 +757,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               _syncUiStatus,
               () async {
                 if (mounted && identical(_active, active)) {
-                  await _syncOnce();
+                  await _syncOnce(manual: true);
                 }
               },
               () {
@@ -668,15 +765,18 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                     identical(_active, active) &&
                     !_loading &&
                     !_syncBusy) {
-                  _schedule(active.key);
+                  unawaited(_reopenForSync(active));
                 }
               },
+              syncDetails: active.key == guestWorkspaceKey
+                  ? null
+                  : _syncDetails,
               keepLocal: () {
                 if (mounted &&
                     identical(_active, active) &&
                     !_loading &&
                     !_syncBusy) {
-                  _schedule(active.key, keepLocal: true);
+                  unawaited(_reopenForSync(active, keepLocal: true));
                 }
               },
               approveSharedExecution: () {
@@ -685,7 +785,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                     !_loading &&
                     !_syncBusy &&
                     _syncUiStatus.value == 'remote_review_required') {
-                  _schedule(active.key, approveSharedExecution: true);
+                  unawaited(
+                    _reopenForSync(active, approveSharedExecution: true),
+                  );
                 }
               },
             ),
@@ -757,6 +859,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _generation++;
     _timer?.cancel();
     _syncTimer?.cancel();
+    _syncDetails.dispose();
     unawaited(_syncDelivery?.close());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

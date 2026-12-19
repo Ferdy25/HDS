@@ -74,7 +74,7 @@ class HabitRemoteApply {
     // V12.5: mandatory flags are derived at execution time. Preserve explicit
     // old shared booleans verbatim so remote apply never creates a sync echo.
     // New High habits and newly enabled shared execution require local review.
-    final high = !override && result['priority'] == 'High';
+    final high = result['priority'] == 'High';
     final newlyShared =
         ['focusEnabled', 'appLockEnabled', 'antiInterventionEnabled'].any(
           (key) =>
@@ -87,7 +87,7 @@ class HabitRemoteApply {
         !approveSharedExecution) {
       throw const FormatException('Execution policy requires local review');
     }
-    if (high) {
+    if (high && !override) {
       for (final key in HabitExecutionScope.keys.keys) {
         if (!remote.containsKey(HabitExecutionScope.keys[key])) {
           result[key] = true;
