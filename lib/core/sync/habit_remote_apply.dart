@@ -42,6 +42,7 @@ class HabitRemoteApply {
     Map<String, dynamic>? local, {
     bool override = false,
     bool approveSharedExecution = false,
+    bool webDataOnly = false,
   }) {
     final result = Map<String, dynamic>.from(remote);
     for (final entry in HabitExecutionScope.keys.entries) {
@@ -84,7 +85,8 @@ class HabitRemoteApply {
                       HabitExecutionScope.all),
         );
     if ((high && local?['priority'] != 'High' || newlyShared) &&
-        !approveSharedExecution) {
+        !approveSharedExecution &&
+        !webDataOnly) {
       throw const FormatException('Execution policy requires local review');
     }
     if (high && !override) {
@@ -105,10 +107,28 @@ class HabitRemoteApply {
     return result;
   }
 
+  // This table is local to a browser account. It never enters a sync payload.
+  static Future<void> _ensureReviewTable(HdsDatabase db) => db.customStatement(
+    'CREATE TABLE IF NOT EXISTS hds_web_focus_review (record_key TEXT PRIMARY KEY, habit_id TEXT NOT NULL)',
+  );
+
+  static Future<Set<String>> pendingWebFocus(HdsDatabase db) async {
+    if (db.workspaceKey == guestWorkspaceKey) {
+      return <String>{};
+    }
+    await _ensureReviewTable(db);
+    final rows = await db
+        .customSelect('SELECT DISTINCT habit_id FROM hds_web_focus_review')
+        .get();
+    return rows.map((row) => row.read<String>('habit_id')).toSet();
+  }
+
   static Future<String> apply(
     HdsDatabase db, {
     required bool Function() isCurrent,
     bool keepLocal = false,
+    bool webDataOnly = false,
+    Set<String> approvedWebIds = const <String>{},
     bool approveSharedExecution = false,
   }) async {
     if (db.workspaceKey == guestWorkspaceKey || !isCurrent()) {
@@ -117,6 +137,19 @@ class HabitRemoteApply {
     await HabitSyncDelivery.createTables(db);
     try {
       return await db.transaction(() async {
+        if (webDataOnly) {
+          await _ensureReviewTable(db);
+          // Approve the previous visible batch only, never new arrivals.
+          for (final id in approvedWebIds) {
+            await db.customStatement(
+              'DELETE FROM hds_web_focus_review WHERE habit_id = ?',
+              [id],
+            );
+          }
+          if (!isCurrent()) {
+            throw StateError('Workspace changed');
+          }
+        }
         final inbox = await db
             .customSelect('SELECT * FROM hds_sync_inbox ORDER BY cursor')
             .get();
@@ -208,7 +241,48 @@ class HabitRemoteApply {
               recordId,
               record,
               approveSharedExecution: approveSharedExecution,
+              webDataOnly: webDataOnly,
             );
+            if (webDataOnly &&
+                const {
+                  'habitsByDate',
+                  'recurringHabits',
+                  'scheduleOverrides',
+                }.contains(section)) {
+              final data = switch (section) {
+                'habitsByDate' => record?['habit'],
+                'scheduleOverrides' => record?['value'],
+                _ => record,
+              };
+              if (data is Map && data['priority'] == 'High') {
+                // Preserve an existing approval across ordinary title/time edits.
+                final previous = await db
+                    .customSelect(
+                      'SELECT payload_json FROM hds_habit_record_index WHERE record_key = ?',
+                      variables: [Variable<String>(key)],
+                    )
+                    .getSingleOrNull();
+                final old = previous == null
+                    ? null
+                    : _map(jsonDecode(previous.read<String>('payload_json')));
+                final prior = switch (section) {
+                  'habitsByDate' => old?['habit'],
+                  'scheduleOverrides' => old?['value'],
+                  _ => old,
+                };
+                if (prior is! Map || prior['priority'] != 'High') {
+                  await db.customStatement(
+                    'INSERT OR IGNORE INTO hds_web_focus_review(record_key,habit_id) VALUES (?,?)',
+                    [key, recordId],
+                  );
+                }
+              } else {
+                await db.customStatement(
+                  'DELETE FROM hds_web_focus_review WHERE record_key = ?',
+                  [key],
+                );
+              }
+            }
           }
           if (!pending && record == null) {
             await db.customStatement(
@@ -342,6 +416,7 @@ class HabitRemoteApply {
     String id,
     Map<String, dynamic>? record, {
     bool approveSharedExecution = false,
+    bool webDataOnly = false,
   }) {
     if (section == 'habitsByDate') {
       final dates = _map(snapshot[section] ?? {});
@@ -377,6 +452,7 @@ class HabitRemoteApply {
             habit,
             local,
             approveSharedExecution: approveSharedExecution,
+            webDataOnly: webDataOnly,
           ),
         );
       }
@@ -401,6 +477,7 @@ class HabitRemoteApply {
             record,
             local,
             approveSharedExecution: approveSharedExecution,
+            webDataOnly: webDataOnly,
           ),
         );
       }
@@ -418,6 +495,7 @@ class HabitRemoteApply {
         local,
         override: true,
         approveSharedExecution: approveSharedExecution,
+        webDataOnly: webDataOnly,
       );
       if (merged.isEmpty) {
         values.remove(id);

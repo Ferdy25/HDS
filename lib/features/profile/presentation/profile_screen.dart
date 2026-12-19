@@ -242,8 +242,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         const SizedBox(height: 8),
         const Text(
-          'Keep using HDS as a guest, or connect a server account. '
-          'Data transfer and cloud sync will be available in a later stage.',
+          'Guest habits stay on this device. Sign in to sync your account habits across devices.',
         ),
         const SizedBox(height: 12),
         FilledButton(

@@ -28,6 +28,12 @@ class FocusLockPlatform {
     'workspaceLease': lease,
   };
 
+  Future<bool> usageAllowed() async =>
+      await _invoke<bool>('usageAllowed') ?? false;
+  Future<void> openUsageSettings() async {
+    await _invoke<bool>('usageSettings');
+  }
+
   Future<T?> _invoke<T>(
     String method, [
     Map<String, Object?> args = const {},

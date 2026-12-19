@@ -27,18 +27,25 @@ final accountabilityStatusesProvider =
       return ref.watch(accountabilityRepositoryProvider).watchStatuses();
     }, dependencies: [accountabilityRepositoryProvider]);
 
+final pendingBrowserFocusProvider = Provider<Set<String>>(
+  (ref) => const <String>{},
+  dependencies: [],
+);
+
 final accountabilityViewModelProvider = Provider<AccountabilityViewModel>(
   (ref) {
     return AccountabilityViewModel(
       ref.watch(accountabilityRepositoryProvider),
       ref.watch(habitStorePersistenceProvider),
       platform: ref.watch(focusLockPlatformProvider),
+      pendingBrowserFocus: ref.watch(pendingBrowserFocusProvider),
     );
   },
   dependencies: [
     accountabilityRepositoryProvider,
     habitStorePersistenceProvider,
     focusLockPlatformProvider,
+    pendingBrowserFocusProvider,
   ],
 );
 
@@ -46,7 +53,15 @@ AccountabilityStatus statusFromMap(
   Map<String, dynamic> habit,
   Map<String, AccountabilityStatus> statuses,
 ) {
-  return statuses[habit['id']?.toString()] ??
+  final cached = statuses[habit['id']?.toString()];
+  // A deadline inferred locally must not mask a completed remote projection.
+  if (habit['completed'] == true &&
+      (cached == AccountabilityStatus.missed ||
+          cached == AccountabilityStatus.scheduled ||
+          cached == AccountabilityStatus.rescheduled)) {
+    return AccountabilityStatus.completed;
+  }
+  return cached ??
       (habit['completed'] == true
           ? AccountabilityStatus.completed
           : AccountabilityStatus.scheduled);
@@ -70,12 +85,18 @@ class AccountabilityViewModel {
   final HabitStorePersistence persistence;
 
   final FocusLockPlatform platform;
+  final Set<String> pendingBrowserFocus;
+
+  bool waitingForReview(Map<String, dynamic> habit) =>
+      pendingBrowserFocus.contains(habit['id']) ||
+      pendingBrowserFocus.contains(habit['masterId']);
   bool _busy = false;
 
   AccountabilityViewModel(
     this.repository,
     this.persistence, {
     this.platform = const FocusLockPlatform(),
+    this.pendingBrowserFocus = const <String>{},
   });
 
   AccountabilityTarget? _liveTarget(String id, DateTime date) {
@@ -240,7 +261,12 @@ class AccountabilityViewModel {
     final due = <AccountabilityTarget>[];
     for (final habit in persistence.store.habitsForDate(day)) {
       final id = habit['id']?.toString();
-      if (id == null || habit['priority'] != 'High') continue;
+      if (id == null ||
+          habit['priority'] != 'High' ||
+          habit['completed'] == true ||
+          waitingForReview(habit)) {
+        continue;
+      }
       final target = _liveTarget(id, day);
       if (target != null && AccountabilityPolicy.shouldAutoStart(target, now)) {
         due.add(target);

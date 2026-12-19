@@ -27,6 +27,59 @@ class FocusLockService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
     private lateinit var wm: WindowManager
+    // Compare activity times, not callback arrival order. Never read view text.
+    private var observedAt = 0L
+    private var lastCheck = 0L
+    private var pendingCheck = false
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var destroyed = false
+    private fun checkRestoredTask() {
+        val now = System.currentTimeMillis()
+        if (now >= deadline() || !permitted()) { lastCheck=0L; return }
+        if (pendingCheck || now-lastCheck in 0L..349L ||
+            HdsFocusBannerVisibility.visible ||
+            !(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive) return
+        if (observedAt > now) observedAt=0L
+        val since = if (lastCheck in 1L..now) maxOf(now-90000L,lastCheck-3000L) else now-90000L
+        lastCheck=now
+        pendingCheck=true
+        worker.execute {
+            var at=0L
+            var latest:String?=null
+            try {
+                if (hdsUsageAllowed(this)) {
+                    val manager=getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+                    val events=manager.queryEvents(since,now+1L)
+                    val row=android.app.usage.UsageEvents.Event()
+                    while (events != null && events.hasNextEvent()) {
+                        events.getNextEvent(row)
+                        if (row.eventType != android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) continue
+                        val p=row.packageName ?: continue
+                        if (p=="com.android.systemui" || transientPackage(p)) continue
+                        if (row.timeStamp >= at) { latest=p; at=row.timeStamp }
+                    }
+                }
+            } catch (_:SecurityException) { latest=null }
+              catch (_:RuntimeException) { latest=null }
+            handler.post {
+                pendingCheck=false
+                if (!destroyed && latest!=null && at>observedAt &&
+                    !HdsFocusBannerVisibility.visible && permitted() &&
+                    deadline()>System.currentTimeMillis()) {
+                    observedAt=at
+                    foreground=latest
+                    reconcile()
+                    reconcileBanner()
+                }
+            }
+        }
+    }
+    private fun transientPackage(pkg:String):Boolean {
+        val p=pkg.lowercase(Locale.ROOT)
+        return p.endsWith(".screenshot") || p.endsWith(".screencapture") ||
+            p.endsWith(".screenrecorder") || p.endsWith(".screenshotservice") ||
+            p.contains(".inputmethod.")
+    }
     private var foreground: String? = null
     private var overlay: View? = null
     private var navigatingUntil = 0L
@@ -104,6 +157,7 @@ class FocusLockService : AccessibilityService() {
         override fun run() {
             scheduleBoundary()
             observeAutoHigh()
+            checkRestoredTask()
             reconcile()
             reconcileBanner()
             handler.removeCallbacks(this)
@@ -141,7 +195,7 @@ class FocusLockService : AccessibilityService() {
         intervention = InterventionController(this,prefs,wm,protectedSet)
         prefs.registerOnSharedPreferenceChangeListener(listener)
         HdsFocusBannerVisibility.onChanged = {
-            if (HdsFocusBannerVisibility.visible) { foreground = packageName; hideOverlay(); hideBanner() }
+            if (HdsFocusBannerVisibility.visible) { foreground = packageName; observedAt=System.currentTimeMillis(); hideOverlay(); hideBanner() }
             else restartTicker()
         }
         restartTicker()
@@ -209,6 +263,8 @@ class FocusLockService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!::prefs.isInitialized || event == null) return
         val pkg = event.packageName?.toString() ?: return
+        val at=System.currentTimeMillis()-(android.os.SystemClock.uptimeMillis()-event.eventTime).coerceAtLeast(0L)
+        if (at < observedAt && observedAt <= System.currentTimeMillis()) return
         // A restored task can regain input focus without another activity
         // transition. Only consult package metadata, never view content.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
@@ -216,6 +272,7 @@ class FocusLockService : AccessibilityService() {
                 !permitted() || !isEligible(pkg) ||
                 prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet())?.contains(pkg) != true ||
                 deadline() <= System.currentTimeMillis()) return
+            observedAt=at
             foreground = pkg
             restartTicker()
             return
@@ -223,14 +280,16 @@ class FocusLockService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         // Heads-up notifications, toasts and the keyboard are not app switches.
         val window = event.className?.toString().orEmpty()
-        if (temporaryWindow(pkg,window)) {
+        if ((temporaryWindow(pkg,window) || transientPackage(pkg)) &&
+            prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet())?.contains(pkg) != true) {
             if (overlay!=null) restartTicker()
             return
         }
         // Ignore only events emitted by the service's own blocking window.
         // Navigating to HDS itself always clears the overlay.
         if (pkg == packageName && !HdsFocusBannerVisibility.visible && window != MainActivity::class.java.name) return
-        if (pkg == foreground && overlay != null && overlayPackage == pkg) return
+        observedAt=at
+        if (pkg == foreground && overlay?.isAttachedToWindow == true && overlayPackage == pkg) return
         foreground = pkg
         restartTicker()
     }
@@ -251,7 +310,7 @@ class FocusLockService : AccessibilityService() {
         val pkg = foreground
         val selected = prefs.getStringSet(FocusLockPrefs.SELECTED,emptySet()) ?: emptySet()
         if (pkg == null || pkg !in selected || !isEligible(pkg)) {hideOverlay(); return}
-        if (overlay == null || overlayPackage != pkg) showOverlay(pkg)
+        if (overlay?.isAttachedToWindow != true || overlayPackage != pkg) showOverlay(pkg)
         val seconds = if (end == Long.MAX_VALUE) 0L else ((end - now + 999L) / 1000L).coerceAtLeast(0L)
         countdown?.text = if (end == Long.MAX_VALUE) "Until stopped" else String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
     }
@@ -393,7 +452,7 @@ class FocusLockService : AccessibilityService() {
             }
             button.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(52)).apply { topMargin=dp(8) }
         }
-        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.TRANSLUCENT)
+        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.OPAQUE)
         val scroll=android.widget.ScrollView(this).apply {
             isFillViewport=true
             setBackgroundColor(Color.rgb(20,21,23))
@@ -407,8 +466,18 @@ class FocusLockService : AccessibilityService() {
     }
     override fun onInterrupt() { if (::prefs.isInitialized) restartTicker() }
     override fun onDestroy() {
+        destroyed=true
+        worker.shutdownNow()
         HdsFocusBannerVisibility.onChanged = null
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)
         handler.removeCallbacksAndMessages(null);hideBanner();hideOverlay();intervention?.hide();super.onDestroy()
     }
+}
+@Suppress("DEPRECATION")
+internal fun hdsUsageAllowed(c:Context):Boolean {
+    val ops=c.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+    return try {
+        ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(),c.packageName)==android.app.AppOpsManager.MODE_ALLOWED
+    } catch (_:SecurityException) { false }
 }

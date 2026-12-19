@@ -1,3 +1,10 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:printing/printing.dart';
+
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+import 'notebook_setup.dart';
+import 'note_canvas.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,44 +36,182 @@ class CreativeJournalHub extends StatelessWidget {
   );
 }
 
-Future<void> openNewNotebook(BuildContext context, {DateTime? date}) async {
-  var title = '';
-  final name = await showDialog<String>(
+Future<void> openJournalMenu(
+  BuildContext context, {
+  DateTime? date,
+  String folder = '',
+}) async {
+  final choice = await showModalBottomSheet<String>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setLocal) => AlertDialog(
-        title: const Text('New notebook'),
-        content: TextField(
-          autofocus: true,
-          maxLength: 100,
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(labelText: 'Notebook title'),
-          onChanged: (value) => setLocal(() => title = value),
-          onSubmitted: (value) {
-            if (value.trim().isNotEmpty) {
-              Navigator.pop(dialogContext, value.trim());
-            }
-          },
+    showDragHandle: true,
+    backgroundColor: const Color(0xff202124),
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in [
+              ('New Notebook', Icons.menu_book, 0xff89bcff),
+              ('Quick Note', Icons.sticky_note_2_outlined, 0xffffbf60),
+              ('Code Note', Icons.code, 0xff8ee4c6),
+              ('Import PDF', Icons.picture_as_pdf_outlined, 0xffff876e),
+            ])
+              ListTile(
+                leading: Icon(entry.$2, color: Color(entry.$3)),
+                title: Text(
+                  entry.$1,
+                  style: const TextStyle(color: Colors.white),
+                ),
+                onTap: () => Navigator.pop(ctx, entry.$1),
+              ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: title.trim().isEmpty
-                ? null
-                : () => Navigator.pop(dialogContext, title.trim()),
-            child: const Text('Next'),
-          ),
-        ],
       ),
     ),
   );
-  if (!context.mounted || name == null) {
+  if (!context.mounted || choice == null) {
     return;
   }
-  await _createAndOpen(context, note: false, title: name, date: date);
+  if (choice == 'Quick Note' || choice == 'Code Note') {
+    await _createAndOpen(
+      context,
+      note: true,
+      title: '',
+      code: choice == 'Code Note',
+      date: date,
+    );
+  } else if (choice == 'Import PDF') {
+    await _importPdf(context, date, folder);
+  } else {
+    await openNewNotebook(context, date: date, folder: folder);
+  }
+}
+
+Future<void> _importPdf(
+  BuildContext context,
+  DateTime? date,
+  String folder,
+) async {
+  final repo = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(creativeRepositoryProvider);
+  String? unfinished;
+  try {
+    final file = await openFile(
+      acceptedTypeGroups: [
+        const XTypeGroup(
+          label: 'PDF',
+          extensions: ['pdf'],
+          mimeTypes: ['application/pdf'],
+        ),
+      ],
+    );
+    if (file == null || !context.mounted) {
+      return;
+    }
+    final config = BookSetup()
+      ..title = file.name.replaceFirst(
+        RegExp(r'\.pdf$', caseSensitive: false),
+        '',
+      );
+    final doc = CreativeDocument.create(
+      note: false,
+      title: config.title,
+      color: config.color,
+      date: date,
+    );
+    unfinished = doc.id;
+    final pages = [config.cover(null)];
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Importing PDF pages…')));
+    await for (final page in Printing.raster(
+      await file.readAsBytes(),
+      dpi: 120,
+    )) {
+      final asset = await repo.putAsset(doc.id, await page.toPng());
+      final wide = page.width > page.height;
+      pages.add(
+        newJournalPage()..addAll({
+          'paper': 'Blank',
+          'landscape': wide,
+          'tint': 0xffffffff,
+          'elements': [
+            makeBlock(
+              'image',
+              'PDF page ${pages.length}',
+              0,
+              0,
+              wide ? 660 : 480,
+              wide ? 480 : 660,
+            )..addAll({
+              'asset': asset,
+              'locked': true,
+              'radius': 0.0,
+              'contain': true,
+            }),
+          ],
+        }),
+      );
+    }
+    if (pages.length < 2) {
+      throw StateError('No pages');
+    }
+    final imported = doc.withData({
+      ...doc.data,
+      'pages': pages,
+      'folder': folder,
+      'layout': 'Vertical',
+    });
+    await repo.save(imported);
+    unfinished = null;
+    if (context.mounted) {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              CreativeEditorScreen(document: imported, initialPage: 1),
+        ),
+      );
+    }
+  } catch (_) {
+    if (unfinished != null) {
+      await repo.removeMedia(unfinished);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'PDF import failed. Check file, storage and PDF renderer.',
+          ),
+        ),
+      );
+    }
+  }
+}
+
+Future<void> openNewNotebook(
+  BuildContext context, {
+  DateTime? date,
+  String folder = '',
+}) async {
+  final setup = await Navigator.push<BookSetup>(
+    context,
+    MaterialPageRoute(
+      builder: (c) =>
+          Theme(data: hdsDarkTheme(c), child: const NotebookSetup()),
+    ),
+  );
+  if (context.mounted && setup != null) {
+    await _createAndOpen(
+      context,
+      note: false,
+      title: setup.title,
+      date: date,
+      setup: setup,
+      folder: folder,
+    );
+  }
 }
 
 Future<void> openNewQuickNote(BuildContext context) async {
@@ -78,23 +223,42 @@ Future<void> _createAndOpen(
   required bool note,
   required String title,
   DateTime? date,
+  BookSetup? setup,
+  bool code = false,
+  String folder = "",
 }) async {
   final repository = ProviderScope.containerOf(
     context,
     listen: false,
   ).read(creativeRepositoryProvider);
-  final document = CreativeDocument.create(
+  var document = CreativeDocument.create(
     note: note,
     title: title,
-    color: note ? 0xFFFFE070 : 0xFF8B5CF6,
+    color: note ? (code ? 0xff20242d : 0xFFFFE070) : setup!.color,
     date: date,
   );
   try {
+    if (setup != null) {
+      final asset = setup.image == null
+          ? null
+          : await repository.putAsset(document.id, setup.image!);
+      document = document.withData({
+        ...document.data,
+        'pages': [setup.cover(asset), setup.page()],
+        'layout': setup.layout == 'Book' ? 'Book' : 'Vertical',
+        'folder': folder,
+      });
+    } else if (code) {
+      document = document.withData({...document.data, 'code': true});
+    }
     await repository.save(document);
     if (context.mounted) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => CreativeEditorScreen(document: document),
+          builder: (_) => CreativeEditorScreen(
+            document: document,
+            initialPage: note ? 0 : 1,
+          ),
         ),
       );
     }
@@ -269,13 +433,7 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                   separatorBuilder: (_, index) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final note = notes[index];
-                    // Presentation-only palette update; never rewrite stored note colors.
-                    final color = Color(switch (note.color) {
-                      0xFFFFE070 => 0xFFFFDB58,
-                      0xFFFFB5D5 => 0xFFF38DB0,
-                      0xFFA7EAB6 => 0xFFA1CF69,
-                      _ => note.color,
-                    });
+                    final color = Color(note.color);
                     final ink = color.computeLuminance() > .36
                         ? const Color(0xFF222222)
                         : Colors.white;
@@ -343,6 +501,15 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                               onLongPress: hideNote,
                               child: Stack(
                                 children: [
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: CustomPaint(
+                                        painter: NotePaper(
+                                          note.data['paperArt'] as int? ?? 0,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                   Positioned(
                                     top: 0,
                                     left: 0,
@@ -532,10 +699,189 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
         !day.isAfter(today);
   }
 
-  Future<void> _open(CreativeDocument document) async {
+  String _folder = '';
+  final _localFolders = <String>{};
+  List<String> _folders(List<CreativeDocument> all) => {
+    'Work',
+    'Creativity',
+    ..._localFolders,
+    for (final d in all)
+      if (!d.isNote && (d.data['folder'] ?? '') != '')
+        d.data['folder'] as String,
+  }.toList();
+  Future<void> _chooseFolder(
+    CreativeDocument doc,
+    List<CreativeDocument> all,
+  ) async {
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final f in ['', ..._folders(all)])
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(f.isEmpty ? 'No folder' : f),
+                onTap: () => Navigator.pop(ctx, f),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || value == null) {
+      return;
+    }
+    try {
+      await ref
+          .read(creativeRepositoryProvider)
+          .save(doc.withData({...doc.data, 'folder': value}));
+    } catch (_) {
+      if (mounted) {
+        _error();
+      }
+    }
+  }
+
+  Widget _bookCard(CreativeDocument doc, List<CreativeDocument> all) {
+    final cover = doc.pages.where((p) => p['cover'] == true).firstOrNull;
+    final date = doc.updatedAt;
+    return SizedBox(
+      height: _grid ? null : 228,
+      child: InkWell(
+        onTap: () => _open(doc),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: Color(doc.color),
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(12),
+                  ),
+                  border: const Border(
+                    right: BorderSide(color: Colors.white, width: 3),
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black,
+                      blurRadius: 7,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (cover != null)
+                      PagePreview(doc, cover, fit: BoxFit.cover)
+                    else
+                      Center(
+                        child: Icon(
+                          Icons.menu_book,
+                          size: 40,
+                          color: readableNoteInk(doc.color, null),
+                        ),
+                      ),
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: IconButton(
+                        tooltip: 'Favorite',
+                        onPressed: () => _action('Pin', doc, all),
+                        icon: Icon(
+                          doc.pinned ? Icons.favorite : Icons.favorite_border,
+                          color: doc.pinned
+                              ? const Color(0xffff6b62)
+                              : Colors.white,
+                          shadows: const [
+                            Shadow(color: Colors.black, blurRadius: 6),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.bottomRight,
+                      child: PopupMenuButton<String>(
+                        icon: const CircleAvatar(
+                          radius: 15,
+                          backgroundColor: Color(0xff202124),
+                          child: Icon(Icons.expand_more, color: Colors.white),
+                        ),
+                        onSelected: (v) {
+                          if (v == 'Folder') {
+                            _chooseFolder(doc, all);
+                          } else if (v == 'Edit cover') {
+                            _open(doc, cover: true);
+                          } else {
+                            _action(v, doc, all);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          for (final action in [
+                            'Edit cover',
+                            'Cover color',
+                            'Folder',
+                            'Delete',
+                          ])
+                            PopupMenuItem(value: action, child: Text(action)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              doc.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            Text(
+              '${date.day}/${date.month}/${date.year}',
+              maxLines: 1,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _open(CreativeDocument document, {bool cover = false}) async {
+    final found = _query.isEmpty
+        ? -1
+        : document.pages.indexWhere(
+            (p) => pageText(p).toLowerCase().contains(_query),
+          );
+    var initial = found >= 0
+        ? found
+        : document.pages.length > 1 && document.pages.first['cover'] == true
+        ? 1
+        : 0;
+    if (cover) {
+      initial = document.pages.indexWhere((p) => p['cover'] == true);
+      if (initial < 0) {
+        final setup = BookSetup()..title = document.title;
+        document = document.withData({
+          ...document.data,
+          'pages': [setup.cover(null), ...document.pages],
+        });
+        await ref.read(creativeRepositoryProvider).save(document);
+        if (!mounted) {
+          return;
+        }
+        initial = 0;
+      }
+    }
+
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => CreativeEditorScreen(document: document),
+        builder: (_) =>
+            CreativeEditorScreen(document: document, initialPage: initial),
       ),
     );
   }
@@ -561,7 +907,7 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
       if (widget.notes) {
         await openNewQuickNote(context);
       } else {
-        await openNewNotebook(context, date: widget.date);
+        await openJournalMenu(context, date: widget.date, folder: _folder);
       }
     } finally {
       if (mounted) {
@@ -639,7 +985,7 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
     ].where((s) => s.isNotEmpty).join('\n');
     (page['elements'] as List).add({
       'id': journalId(),
-      'type': 'sticky',
+      'type': note.data['code'] == true ? 'code' : 'sticky',
       'text': body,
       'x': 35.0,
       'y': 40.0,
@@ -732,6 +1078,9 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
   }
 
   Widget _card(CreativeDocument doc, List<CreativeDocument> all) {
+    if (!doc.isNote) {
+      return _bookCard(doc, all);
+    }
     final color = Color(doc.color);
     final ink = readableNoteInk(doc.color, null);
     return Material(
@@ -864,6 +1213,17 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                 onPressed: () => setState(() => _grid = !_grid),
                 icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
               ),
+              if (widget.notes)
+                IconButton(
+                  tooltip: 'Code Note',
+                  icon: const Icon(Icons.code),
+                  onPressed: () => _createAndOpen(
+                    context,
+                    note: true,
+                    title: '',
+                    code: true,
+                  ),
+                ),
               IconButton.filled(
                 tooltip: widget.notes ? 'New quick note' : 'New notebook',
                 style: IconButton.styleFrom(
@@ -876,6 +1236,55 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
             ],
           ),
         ),
+        if (!widget.notes)
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final f in [
+                        '',
+                        ..._folders(library.asData?.value ?? []),
+                      ])
+                        TextButton(
+                          onPressed: () => setState(() => _folder = f),
+                          child: Text(
+                            f.isEmpty ? 'All' : f,
+                            style: TextStyle(
+                              color: _folder == f
+                                  ? const Color(0xffffb155)
+                                  : Colors.white,
+                              decoration: _folder == f
+                                  ? TextDecoration.underline
+                                  : null,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'New folder',
+                icon: const Icon(Icons.create_new_folder_outlined),
+                onPressed: () async {
+                  final name = await journalTextDialog(
+                    context,
+                    'New folder',
+                    '',
+                  );
+                  if (mounted && name != null && name.trim().isNotEmpty) {
+                    setState(() {
+                      _folder = name.trim();
+                      _localFolders.add(_folder);
+                    });
+                  }
+                },
+              ),
+            ],
+          ),
         Expanded(
           child: library.when(
             loading: () => const Center(child: CircularProgressIndicator()),
@@ -903,10 +1312,10 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                   .where(
                     (doc) =>
                         doc.isNote == widget.notes &&
-                        _inRange(doc.updatedAt) &&
-                        ('${doc.title} ${doc.isNote ? doc.body : ''}')
-                            .toLowerCase()
-                            .contains(_query),
+                        (_query.isNotEmpty || _inRange(doc.updatedAt)) &&
+                        (_folder.isEmpty || doc.data['folder'] == _folder) &&
+                        (_query.isEmpty ||
+                            documentText(doc).toLowerCase().contains(_query)),
                   )
                   .toList();
               final legacy = widget.notes
@@ -915,7 +1324,10 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                         .where(
                           (row) =>
                               !isCreativeId(row.id) &&
-                              _inRange(row.journalDate),
+                              _folder.isEmpty &&
+                              (_query.isEmpty
+                                  ? _inRange(row.journalDate)
+                                  : row.content.toLowerCase().contains(_query)),
                         )
                         .toList();
               if (documents.isEmpty && legacy.isEmpty) {
@@ -956,8 +1368,8 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                       padding: const EdgeInsets.all(12),
                       sliver: SliverGrid.builder(
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          childAspectRatio: widget.notes ? .80 : .70,
+                          crossAxisCount: widget.notes ? 2 : 3,
+                          childAspectRatio: widget.notes ? .80 : .56,
                           crossAxisSpacing: 12,
                           mainAxisSpacing: 12,
                         ),

@@ -39,8 +39,13 @@ class StyledNoteController extends TextEditingController {
     : super(text: body) {
     load(data);
   }
+  bool codeMode = false;
+  bool darkCode = false;
   List<int> formats = [];
   void load(Map<String, dynamic> data) {
+    codeMode = data['code'] == true;
+    darkCode =
+        Color(data['color'] as int? ?? 0xffffffff).computeLuminance() < .28;
     formats = (data['paragraphs'] as List? ?? const [])
         .whereType<int>()
         .toList();
@@ -109,6 +114,9 @@ class StyledNoteController extends TextEditingController {
         style: style,
         withComposing: withComposing,
       );
+    }
+    if (codeMode) {
+      return syntaxSpan(text, style ?? const TextStyle(), darkCode);
     }
     final lines = text.split('\n');
     return TextSpan(
@@ -287,4 +295,37 @@ class NotePaper extends CustomPainter {
 
   @override
   bool shouldRepaint(NotePaper oldDelegate) => oldDelegate.theme != theme;
+}
+
+final _tokens = RegExp(
+  r'''(//[^\n]*|#[^\n]*|--[ \t][^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b(?:class|const|let|def|import|from|return|print|for|in|if|else|while|function|final|var|void|int|bool|String|double|as|async|await|new|public|private|static|true|false|null|None|try|catch|except|throw|break|continue|switch|case|default|fun|val|select|where|insert|into|join|group|by|order|update|and|or|not|extends|enum|export|type|func|struct|package)\b)|(\b\d+(?:\.\d+)?\b)|([a-z_]\w*(?=\())''',
+  caseSensitive: false,
+);
+TextSpan syntaxSpan(String source, TextStyle style, bool dark) {
+  final palette = dark
+      ? const [0xffb2bdcd, 0xff91ebad, 0xffffb46c, 0xff80c9ff, 0xffd9afff]
+      : const [0xff46535f, 0xff005522, 0xff812003, 0xff053488, 0xff53218c];
+  final spans = <TextSpan>[];
+  var start = 0;
+  for (final m in _tokens.allMatches(source)) {
+    if (m.start > start) {
+      spans.add(TextSpan(text: source.substring(start, m.start)));
+    }
+    final group = List.generate(
+      5,
+      (i) => i,
+    ).firstWhere((i) => m.group(i + 1) != null);
+    spans.add(
+      TextSpan(
+        text: m.group(0),
+        style: TextStyle(color: Color(palette[group])),
+      ),
+    );
+    start = m.end;
+  }
+  spans.add(TextSpan(text: source.substring(start)));
+  return TextSpan(
+    style: style.copyWith(fontFamily: 'monospace'),
+    children: spans,
+  );
 }

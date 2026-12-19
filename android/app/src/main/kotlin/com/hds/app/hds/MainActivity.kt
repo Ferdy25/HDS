@@ -184,6 +184,12 @@ class MainActivity : FlutterActivity() {
                         FocusLockPrefs.importGuest(this)
                         result.success(null)
                     }
+                    "usageAllowed" -> result.success(hdsUsageAllowed(this))
+                    "usageSettings" -> {
+                        check(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
+                        startActivity(android.content.Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        result.success(true)
+                    }
                     "hasConsent" -> result.success(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                     "acceptConsent" -> {
                         check(prefs.edit().putBoolean(FocusLockPrefs.CONSENT,true).commit())

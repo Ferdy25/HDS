@@ -24,6 +24,10 @@ Future<void> _serve(HttpRequest req, HttpClient api) async {
     res.headers.set('cache-control', 'no-store');
     res.headers.set('x-content-type-options', 'nosniff');
     res.headers.set('x-frame-options', 'DENY');
+    if (req.uri.path == '/' || req.uri.path == '/index.html') {
+      res.headers.set('Referrer-Policy', 'no-referrer-when-downgrade');
+      res.headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    }
     if (req.headers.value('host') != 'localhost:8731' ||
         (origin != null && origin != _origin) ||
         path.any(
