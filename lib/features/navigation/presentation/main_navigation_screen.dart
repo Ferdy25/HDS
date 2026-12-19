@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import '../../../core/providers/database_providers.dart';
 
@@ -101,76 +100,87 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
       isScrollControlled: true,
       backgroundColor: homeBackground,
       showDragHandle: true,
+      elevation: 16,
+      clipBehavior: Clip.antiAlias,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (sheetContext) => Theme(
         data: hdsDarkTheme(sheetContext),
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Create New',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: hdsInk,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.topRight,
+              radius: 1.22,
+              colors: [Color(0xFF49301D), homeBackground],
+            ),
+          ),
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Create New',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: hdsInk,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    _CreateMenuItem(
-                      icon: Icons.check_circle_outline_rounded,
-                      title: 'Create Habit',
-                      subtitle: 'Build a new habit',
-                      onTap: _openCreateHabit,
-                    ),
-                    const SizedBox(height: 4),
-                    _CreateMenuItem(
-                      icon: Icons.edit_note_rounded,
-                      title: 'Daily Journal',
-                      subtitle: 'Write about your day',
-                      onTap: _openJournal,
-                    ),
-                    const SizedBox(height: 12),
-                    const Divider(height: 1),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _QuickTool(
-                          icon: Icons.lock_outline,
-                          label: 'App Lock',
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            _openStandalone(true);
-                          },
-                        ),
-                        _QuickTool(
-                          icon: Icons.bedtime_outlined,
-                          label: 'Quiet Hours',
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            unawaited(showQuietHoursSettings(context));
-                          },
-                        ),
-                        _QuickTool(
-                          icon: Icons.timer_outlined,
-                          label: 'Focus Timer',
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            _openStandalone(false);
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      _CreateMenuItem(
+                        icon: Icons.check_circle_outline_rounded,
+                        title: 'Create Habit',
+                        subtitle: 'Build a new habit',
+                        onTap: _openCreateHabit,
+                      ),
+                      const SizedBox(height: 4),
+                      _CreateMenuItem(
+                        icon: Icons.edit_note_rounded,
+                        title: 'Daily Journal',
+                        subtitle: 'Write about your day',
+                        onTap: _openJournal,
+                      ),
+                      const SizedBox(height: 12),
+                      const Divider(height: 1),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _QuickTool(
+                            icon: Icons.lock_outline,
+                            label: 'App Lock',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              _openStandalone(true);
+                            },
+                          ),
+                          _QuickTool(
+                            icon: Icons.bedtime_outlined,
+                            label: 'Quiet Hours',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              unawaited(showQuietHoursSettings(context));
+                            },
+                          ),
+                          _QuickTool(
+                            icon: Icons.timer_outlined,
+                            label: 'Focus Timer',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              _openStandalone(false);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -227,7 +237,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
         ? Duration.zero
         : const Duration(milliseconds: 320);
     return Scaffold(
-      backgroundColor: _selectedIndex == 0
+      backgroundColor: _selectedIndex != 3
           ? homeBackground
           : Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
@@ -263,12 +273,13 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                 children: [
                   ClipRRect(
                     borderRadius: BorderRadius.circular(38),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                    child: RepaintBoundary(
                       child: Container(
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
-                          color: const Color(0xF029282A),
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF3D3733), homeGlass],
+                          ),
                           borderRadius: BorderRadius.circular(38),
                           border: Border.all(color: const Color(0xFF505052)),
                         ),
@@ -311,8 +322,8 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                                 ),
                                 const Expanded(child: SizedBox(height: 52)),
                                 _navItem(
-                                  icon: Icons.history_rounded,
-                                  label: 'History',
+                                  icon: Icons.auto_stories_outlined,
+                                  label: 'Library',
                                   index: 2,
                                 ),
                                 _navItem(
@@ -376,8 +387,22 @@ class _CreateMenuItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF3C3633), homeGlass],
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0xFF09090A),
+              blurRadius: 7,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             Container(
@@ -401,6 +426,7 @@ class _CreateMenuItem extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
+                      color: hdsInk,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
@@ -434,7 +460,9 @@ class _QuickTool extends StatelessWidget {
   Widget build(BuildContext context) => Tooltip(
     message: label,
     child: Material(
-      color: homeGlass,
+      color: hdsField,
+      elevation: 7,
+      shadowColor: Colors.black,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),

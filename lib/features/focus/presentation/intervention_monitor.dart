@@ -26,6 +26,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   late final FocusLockPlatform _platform;
   Timer? _timer;
   bool _busy = false;
+  bool _queued = false;
   bool _nativeMissing = false;
   String? _last;
   VoidCallback? _removeStoreListener;
@@ -56,7 +57,11 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   }
 
   Future<void> _sync() async {
-    if (!mounted || _busy || _nativeMissing || !FocusLockPlatform.supported) {
+    if (_busy) {
+      _queued = true;
+      return;
+    }
+    if (!mounted || _nativeMissing || !FocusLockPlatform.supported) {
       return;
     }
     _busy = true;
@@ -81,14 +86,15 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
               !store.recurringHabits.any((m) => m['id'] == h['masterId'])) {
             continue;
           }
-          if (store.executionSettingsFor(h)['antiInterventionEnabled'] !=
-              true) {
-            continue;
-          }
-          if (!AccountabilityPolicy.isPending(statusFromMap(h, statuses))) {
-            continue;
-          }
           final t = AccountabilityTarget.fromHabit(h, day);
+          final status = statusFromMap(h, statuses);
+          final pending = AccountabilityPolicy.isPending(status);
+          // Keep the native schedule through the pending -> active handoff.
+          // Terminal or cancelled occurrences must never be re-armed.
+          if (!pending &&
+              !(t.highPriority && status == AccountabilityStatus.inProgress)) {
+            continue;
+          }
           final start = t.startAt, end = t.endAt;
           if (start == null || end == null) continue;
           final window = <String, Object>{
@@ -98,7 +104,12 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
             'start': start.millisecondsSinceEpoch,
             'end': end.millisecondsSinceEpoch,
           };
-          if (end.isAfter(now)) windows.add(window);
+          if (pending &&
+              end.isAfter(now) &&
+              store.executionSettingsFor(h)['antiInterventionEnabled'] ==
+                  true) {
+            windows.add(window);
+          }
           if (t.highPriority &&
               end.isAfter(now.subtract(const Duration(seconds: 3)))) {
             autoHigh.add(window);
@@ -145,6 +156,10 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
       _last = null;
     } finally {
       _busy = false;
+      if (_queued && mounted) {
+        _queued = false;
+        scheduleMicrotask(_sync);
+      }
     }
   }
 

@@ -74,7 +74,7 @@ class HabitStorePersistence {
   void _onStoreChanged() {
     if (_hydrating || _closing) return;
 
-    final payload = jsonEncode(store.exportPersistenceSnapshot());
+    final payload = jsonEncode(store.compactPersistenceSnapshot());
 
     _writeQueue = _writeQueue
         .catchError((Object error, StackTrace stack) {
@@ -117,7 +117,7 @@ class HabitStorePersistence {
             throw StateError('Habit projection rejected');
           }
 
-          await _saveSnapshot(jsonEncode(store.exportPersistenceSnapshot()));
+          await _saveSnapshot(jsonEncode(store.compactPersistenceSnapshot()));
         });
       } catch (_) {
         store.restorePersistenceSnapshot(before);

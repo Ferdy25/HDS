@@ -38,11 +38,43 @@ class FocusLockService : AccessibilityService() {
     private var overlayPackage: String? = null
     private var protectedSet = emptySet<String>()
     private var intervention: InterventionController? = null
+    // Schedule separately from UI updates. Repeated window events must not
+    // postpone enforcement when the user stays in an already open app.
+    private var armedAt = 0L
+    private val boundary = Runnable {
+        armedAt = 0L
+        restartTicker()
+    }
+    private fun scheduleBoundary() {
+        val now = System.currentTimeMillis()
+        var next = Long.MAX_VALUE
+        fun consider(at: Long) {
+            if (at > now && at < next) next = at
+        }
+        if (permitted()) {
+            val rows = try { JSONArray(prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]")) } catch (_:Exception) { JSONArray() }
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                consider(row.optLong("start"))
+                consider(row.optLong("end"))
+            }
+            consider(sessionEnd())
+            consider(prefs.getLong(FocusLockPrefs.BREAK,0L))
+            consider(prefs.getLong(FocusLockPrefs.STANDALONE_START,0L))
+            consider(prefs.getLong(FocusLockPrefs.STANDALONE_END,0L))
+        }
+        if (next == armedAt) return
+        handler.removeCallbacks(boundary)
+        armedAt = next
+        if (next != Long.MAX_VALUE) handler.postDelayed(boundary, (next - System.currentTimeMillis()).coerceAtLeast(0L))
+    }
     private val tick = object : Runnable {
         override fun run() {
+            scheduleBoundary()
             observeAutoHigh()
             reconcile()
             reconcileBanner()
+            handler.removeCallbacks(this)
             if (deadline() > System.currentTimeMillis() || bannerDeadline() > System.currentTimeMillis()) handler.postDelayed(this,500L)
             else if (prefs.getString(InterventionPrefs.WINDOWS,"[]") != "[]" ||
                 prefs.getString(FocusLockPrefs.AUTO_HIGH,"[]") != "[]" ||
@@ -62,7 +94,7 @@ class FocusLockService : AccessibilityService() {
             intervention?.hide()
             intervention = InterventionController(this,prefs,wm,protectedSet)
         }
-        handler.post { restartTicker() }
+        restartTicker()
     }
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -77,7 +109,7 @@ class FocusLockService : AccessibilityService() {
         intervention = InterventionController(this,prefs,wm,protectedSet)
         prefs.registerOnSharedPreferenceChangeListener(listener)
         HdsFocusBannerVisibility.onChanged = {
-            if (HdsFocusBannerVisibility.visible) hideBanner()
+            if (HdsFocusBannerVisibility.visible) { foreground = packageName; hideOverlay(); hideBanner() }
             else restartTicker()
         }
         restartTicker()
@@ -141,13 +173,18 @@ class FocusLockService : AccessibilityService() {
         val explicit = if (now < prefs.getLong(FocusLockPrefs.BREAK,0L)) 0L else sessionEnd()
         return maxOf(explicit, standaloneEnd(now), autoWindow(now)?.optLong("end") ?: 0L)
     }
-    private fun restartTicker() { handler.removeCallbacks(tick); handler.post(tick) }
+    private fun restartTicker() { handler.removeCallbacks(tick); handler.postAtFrontOfQueue(tick) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!::prefs.isInitialized || event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // Heads-up notifications, toasts and the keyboard are not app switches.
+        val window = event.className?.toString().orEmpty()
+        if (window == "android.widget.Toast" || window.contains("InputMethod") ||
+            (pkg == "com.android.systemui" && (window.contains("HeadsUp") ||
+                window.contains("NotificationStack") || window == "android.widget.FrameLayout"))) return
         // Ignore only events emitted by the service's own blocking window.
         // Navigating to HDS itself always clears the overlay.
-        if ((overlay != null || intervention?.visible == true || banner != null) && pkg == packageName && event.className?.toString() != MainActivity::class.java.name) return
+        if (pkg == packageName && !HdsFocusBannerVisibility.visible && window != MainActivity::class.java.name) return
         foreground = pkg
         restartTicker()
     }
@@ -193,10 +230,10 @@ class FocusLockService : AccessibilityService() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(15),dp(8),dp(15),dp(8))
                 background = GradientDrawable().apply {
-                    setColor(Color.rgb(41,40,42))
+                    colors = intArrayOf(Color.rgb(70,47,32),Color.rgb(37,36,39))
                     cornerRadius = dp(19).toFloat()
                 }
-                elevation = 0f
+                elevation = dp(8).toFloat()
                 isClickable = true
                 contentDescription = "Return to Focus Session"
                 setOnClickListener {
@@ -218,7 +255,7 @@ class FocusLockService : AccessibilityService() {
             val timer = TextView(this).apply { textSize=18f; setTextColor(Color.rgb(255,174,85)); setTypeface(null,android.graphics.Typeface.BOLD) }
             labels.addView(title); labels.addView(timer)
             root.addView(labels,LinearLayout.LayoutParams(0,WindowManager.LayoutParams.WRAP_CONTENT,1f))
-            val arrow = TextView(this).apply { text="›"; textSize=22f; setTextColor(Color.rgb(255,174,85)); setPadding(dp(10),0,0,0) }
+            val arrow = TextView(this).apply { text="⌃"; textSize=23f; gravity=Gravity.CENTER; minWidth=dp(44); minHeight=dp(44); contentDescription="Minimize focus timer"; setTextColor(Color.rgb(255,174,85)); setPadding(dp(10),0,0,0) }
             root.addView(arrow)
             val width = minOf(dp(290),resources.displayMetrics.widthPixels-dp(24)).coerceAtLeast(dp(120))
             val params = WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,
@@ -229,16 +266,29 @@ class FocusLockService : AccessibilityService() {
                 title.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
                 indicator.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
                 arrow.visibility = if (bannerCollapsed) View.GONE else View.VISIBLE
-                params.width = if (bannerCollapsed) minOf(dp(128),width) else width
+                root.contentDescription = if (bannerCollapsed) "Expand focus timer" else "Return to Focus Session"
+                params.width = if (bannerCollapsed) WindowManager.LayoutParams.WRAP_CONTENT else width
+                labels.layoutParams = LinearLayout.LayoutParams(if (bannerCollapsed) WindowManager.LayoutParams.WRAP_CONTENT else 0, WindowManager.LayoutParams.WRAP_CONTENT, if (bannerCollapsed) 0f else 1f)
                 params.gravity = Gravity.TOP or (if (bannerCollapsed) Gravity.END else Gravity.CENTER_HORIZONTAL)
                 params.x = if (bannerCollapsed) dp(10) else 0
                 timer.textSize = if (bannerCollapsed) 14f else 18f
                 if (update) {
                     try { wm.updateViewLayout(root,params) } catch (_:Exception) {}
-                    root.alpha = 0.75f
-                    root.animate().alpha(1f).setDuration(160L).start()
+                    root.scaleX = 0.94f
+                    root.animate().scaleX(1f).setDuration(160L).start()
                 }
             }
+            root.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                    if (bannerCollapsed && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) {
+                        bannerCollapsed = false
+                        applyCollapsed(true)
+                        return true
+                    }
+                    return super.performAccessibilityAction(host, action, args)
+                }
+            }
+            arrow.setOnClickListener { bannerCollapsed = true; applyCollapsed(true) }
             var downY = 0f
             root.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
@@ -298,7 +348,7 @@ class FocusLockService : AccessibilityService() {
         overlay?.let {if (::wm.isInitialized) {try {wm.removeViewImmediate(it)} catch (_:Exception) {}}}
         overlay=null;overlayPackage=null;countdown=null
     }
-    override fun onInterrupt() {observedHigh=null;foreground=null;hideBanner();hideOverlay();intervention?.hide();handler.removeCallbacks(tick)}
+    override fun onInterrupt() {observedHigh=null;foreground=null;hideBanner();hideOverlay();intervention?.hide();handler.removeCallbacks(tick);handler.removeCallbacks(boundary);armedAt=0L}
     override fun onDestroy() {
         HdsFocusBannerVisibility.onChanged = null
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)

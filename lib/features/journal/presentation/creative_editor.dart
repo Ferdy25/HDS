@@ -1,3 +1,5 @@
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -183,6 +185,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_closing) {
+      return;
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       unawaited(_vm.flush());
@@ -1144,14 +1149,160 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     );
   }
 
+  Future<void> _deleteNote() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete note?'),
+        content: const Text('The note and its revisions will be removed.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true || _closing) {
+      return;
+    }
+    setState(() => _closing = true);
+    final ok = await _vm.deleteNote();
+    if (!mounted) {
+      return;
+    }
+    if (!ok) {
+      setState(() => _closing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Delete failed. Your note is still open.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Navigator.pop(context);
+      }
+    });
+  }
+
+  void _list(String mode) {
+    final text = _body.text;
+    final selection = _body.selection;
+    final start = selection.isValid ? selection.start : 0;
+    final end = selection.isValid ? selection.end : text.length;
+    final first = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
+    final last = text.indexOf(
+      '\n',
+      end > start && text[end - 1] == '\n' ? end - 1 : end,
+    );
+    final stop = last < 0 ? text.length : last;
+    final block = formatNoteLines(text.substring(first, stop), mode);
+    final updated = text.replaceRange(first, stop, block);
+    if (updated.characters.length > 10000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Note limit is 10,000 characters.')),
+      );
+      return;
+    }
+    _body.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection(
+        baseOffset: selection.isValid && selection.isCollapsed
+            ? first + block.length
+            : first,
+        extentOffset: first + block.length,
+      ),
+    );
+    if (updated != text) {
+      _vm.change((data) => data['body'] = updated);
+    }
+  }
+
+  Future<void> _pickInk(CreativeDocument doc, Color current) async {
+    final color = await quickJournalColor(
+      context,
+      current.toARGB32(),
+      title: 'Font color',
+      paper: doc.color,
+    );
+    if (mounted && color != null) {
+      _vm.change((d) => d['fontColor'] = color);
+    }
+  }
+
   Widget _note(CreativeDocument doc) {
     final tasks = (doc.data['tasks'] as List? ?? const []).cast<JournalMap>();
-    final noteInk = Color(doc.color).computeLuminance() > .36
-        ? _ink
-        : Colors.white;
+    final noteInk = readableNoteInk(doc.color, doc.data['fontColor'] as int?);
+    final alignment = switch (doc.data['alignment']) {
+      'center' => TextAlign.center,
+      'right' => TextAlign.right,
+      _ => TextAlign.left,
+    };
+    Widget align(String value, IconData icon) => IconButton(
+      tooltip: 'Align $value',
+      icon: Icon(icon),
+      color: alignment.name == value ? const Color(0xFFFFAE55) : Colors.white,
+      onPressed: () => _vm.change((d) => d['alignment'] = value),
+    );
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF29282A),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Font color',
+                onPressed: () => _pickInk(doc, noteInk),
+                icon: const Icon(
+                  Icons.format_color_text,
+                  color: Color(0xFFFFAE55),
+                ),
+              ),
+              align('left', Icons.format_align_left),
+              align('center', Icons.format_align_center),
+              align('right', Icons.format_align_right),
+              IconButton(
+                tooltip: 'Plain text',
+                onPressed: () => _list('plain'),
+                icon: const Icon(Icons.notes, color: Colors.white),
+              ),
+              IconButton(
+                tooltip: 'Dash list',
+                onPressed: () => _list('dash'),
+                icon: const Icon(Icons.remove, color: Colors.white),
+              ),
+              IconButton(
+                tooltip: 'Bulleted list',
+                onPressed: () => _list('bullet'),
+                icon: const Icon(
+                  Icons.format_list_bulleted,
+                  color: Colors.white,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Numbered list',
+                onPressed: () => _list('number'),
+                icon: const Icon(
+                  Icons.format_list_numbered,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1162,22 +1313,34 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             children: [
               TextField(
                 controller: _title,
+                textAlign: alignment,
+                cursorColor: noteInk,
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 22,
                   color: noteInk,
                 ),
-                decoration: const InputDecoration(hintText: 'Title (optional)'),
+                decoration: InputDecoration(
+                  filled: false,
+                  hintText: 'Title (optional)',
+                  hintStyle: TextStyle(color: noteInk),
+                  counterStyle: TextStyle(color: noteInk),
+                ),
                 maxLength: 100,
                 onChanged: (value) => _vm.change((d) => d['title'] = value),
               ),
               TextField(
                 controller: _body,
+                textAlign: alignment,
+                cursorColor: noteInk,
                 maxLines: null,
                 minLines: 5,
                 maxLength: 10000,
                 style: TextStyle(color: noteInk, fontSize: 16),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  filled: false,
+                  hintStyle: TextStyle(color: noteInk),
+                  counterStyle: TextStyle(color: noteInk),
                   hintText: 'Write anything…',
                   border: InputBorder.none,
                 ),
@@ -1252,7 +1415,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               icon: const Icon(Icons.palette),
               label: const Text('Color'),
               onPressed: () async {
-                final color = await journalColorDialog(context, doc.color);
+                final color = await quickJournalColor(
+                  context,
+                  doc.color,
+                  title: doc.isNote ? 'Note color' : 'Cover color',
+                );
                 if (mounted && color != null) {
                   _vm.change((d) => d['color'] = color);
                 }
@@ -1262,6 +1429,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               icon: Icon(doc.pinned ? Icons.push_pin : Icons.push_pin_outlined),
               label: Text(doc.pinned ? 'Unpin' : 'Pin'),
               onPressed: () => _vm.change((d) => d['pinned'] = !doc.pinned),
+            ),
+            OutlinedButton.icon(
+              onPressed: _deleteNote,
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Delete'),
             ),
           ],
         ),
@@ -1285,10 +1457,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       child: AbsorbPointer(
         absorbing: _closing,
         child: Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: doc.isNote ? const Color(0xFF141517) : Colors.white,
           appBar: AppBar(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
+            backgroundColor: const Color(0xFF29282A),
+            foregroundColor: Colors.white,
+            surfaceTintColor: const Color(0xFF29282A),
             elevation: 0,
             leading: IconButton(
               tooltip: 'Save and close',
@@ -1335,6 +1508,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     : null,
                 icon: const Icon(Icons.redo),
               ),
+              if (doc.isNote)
+                IconButton(
+                  tooltip: 'Delete note',
+                  onPressed: _deleteNote,
+                  icon: const Icon(Icons.delete_outline),
+                ),
               PopupMenuButton<String>(
                 onSelected: (action) async {
                   if (action == 'Revisions') {
@@ -1352,7 +1531,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                       _syncNoteControllers();
                     }
                   } else if (action == 'Cover') {
-                    final color = await journalColorDialog(context, doc.color);
+                    final color = await quickJournalColor(
+                      context,
+                      doc.color,
+                      title: doc.isNote ? 'Note color' : 'Cover color',
+                    );
                     if (mounted && color != null) {
                       _vm.change((d) => d['color'] = color);
                     }
@@ -1381,7 +1564,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           body: SafeArea(
             top: false,
             child: doc.isNote
-                ? _note(doc)
+                ? Theme(
+                    data: hdsDarkTheme(context),
+                    child: Material(color: homeBackground, child: _note(doc)),
+                  )
                 : Column(
                     children: [
                       _strip([
@@ -1758,4 +1944,149 @@ class _ShapePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ShapePainter oldDelegate) =>
       shape != oldDelegate.shape || color != oldDelegate.color;
+}
+
+String formatNoteLines(String text, String mode) {
+  var index = 0;
+  final prefix = RegExp(r'^(?:[-•] |\d+\. )');
+  return text
+      .split('\n')
+      .map((line) {
+        final plain = line.replaceFirst(prefix, '');
+        index++;
+        return switch (mode) {
+          'number' => '$index. $plain',
+          'dash' => '- $plain',
+          'bullet' => '• $plain',
+          _ => plain,
+        };
+      })
+      .join('\n');
+}
+
+double _contrast(int paper, int ink) {
+  final a = Color(paper).computeLuminance();
+  final b = Color(ink).computeLuminance();
+  return (math.max(a, b) + .05) / (math.min(a, b) + .05);
+}
+
+Color readableNoteInk(int paper, int? preferred) {
+  if (preferred != null && _contrast(paper, preferred) >= 4.5) {
+    return Color(preferred);
+  }
+  return _contrast(paper, 0xFF000000) >= 4.5 ? Colors.black : Colors.white;
+}
+
+Future<int?> quickJournalColor(
+  BuildContext context,
+  int initial, {
+  required String title,
+  int? paper,
+}) async {
+  const colors = [
+    0xFF000000,
+    0xFF172661,
+    0xFF651A30,
+    0xFF084432,
+    0xFF452356,
+    0xFF762F07,
+    ...journalColors,
+    0xFFB5DEFF,
+    0xFFFFDEA6,
+    0xFF30343A,
+  ];
+  return showModalBottomSheet<int>(
+    context: context,
+    backgroundColor: homeGlass,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                color: hdsInk,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            if (paper != null)
+              const Text(
+                'Readable colors for this note',
+                style: TextStyle(color: hdsMuted),
+              ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final value in colors)
+                  if (paper == null || _contrast(paper, value) >= 4.5)
+                    Semantics(
+                      button: true,
+                      selected: initial == value,
+                      label: 'Color ${value.toRadixString(16).substring(2)}',
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(sheet, value),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Color(value),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: initial == value ? homeOrange : hdsMuted,
+                              width: initial == value ? 3 : 1,
+                            ),
+                          ),
+                          child: initial == value
+                              ? Icon(
+                                  Icons.check,
+                                  color: readableNoteInk(value, null),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+            TextButton(
+              onPressed: () async {
+                final picked = await journalColorDialog(sheet, initial);
+                if (!sheet.mounted || picked == null) {
+                  return;
+                }
+                if (paper != null && _contrast(paper, picked) < 4.5) {
+                  await showDialog<void>(
+                    context: sheet,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Low contrast'),
+                      content: const Text(
+                        'Choose a lighter or darker font color.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(c),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(sheet, picked);
+              },
+              child: const Text(
+                'Custom color',
+                style: TextStyle(color: homeHighlight),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

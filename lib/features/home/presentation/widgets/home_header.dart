@@ -5,8 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../reminder/data/habit_reminder_service.dart';
 
 class HomeHeader extends ConsumerWidget {
-  const HomeHeader({super.key, required this.onCalendarPressed});
+  const HomeHeader({
+    super.key,
+    required this.onCalendarPressed,
+    this.onTodayPressed,
+  });
   final VoidCallback onCalendarPressed;
+  final VoidCallback? onTodayPressed;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
@@ -44,6 +49,7 @@ class HomeHeader extends ConsumerWidget {
           ),
         ),
         Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
@@ -82,17 +88,32 @@ class HomeHeader extends ConsumerWidget {
                 }
               },
             ),
-            IconButton(
-              tooltip: 'Open calendar',
-              onPressed: onCalendarPressed,
-              icon: const Icon(
-                Icons.calendar_month_outlined,
-                color: Colors.white,
-                size: 20,
-              ),
-              style: IconButton.styleFrom(
-                backgroundColor: const Color(0xFF29282A),
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: onTodayPressed,
+                  child: const Text(
+                    'Today',
+                    style: TextStyle(
+                      color: Color(0xFFFFAE55),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Open calendar',
+                  onPressed: onCalendarPressed,
+                  icon: const Icon(
+                    Icons.calendar_month_outlined,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFF29282A),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

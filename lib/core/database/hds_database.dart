@@ -57,6 +57,10 @@ class HdsDatabase extends _$HdsDatabase {
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
+      // Limits recycled journals only. Do not change durability, clear data
+      // or force truncation while a reader is active.
+      await customSelect('PRAGMA journal_size_limit = 1048576').get();
+      await customSelect('PRAGMA wal_autocheckpoint = 256').get();
     },
   );
 }

@@ -15,177 +15,227 @@ class WeeklyDateSelector extends StatefulWidget {
   State<WeeklyDateSelector> createState() => _WeeklyDateSelectorState();
 }
 
-class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
+class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
+    with SingleTickerProviderStateMixin {
   late DateTime _center = widget.selectedDate;
-  double _dragDistance = 0;
-  DateTime _day(int offset) =>
-      DateTime(_center.year, _center.month, _center.day + offset);
-  bool _same(DateTime a, DateTime b) => DateUtils.isSameDay(a, b);
+  late final AnimationController _slide = AnimationController(
+    vsync: this,
+    lowerBound: -1,
+    upperBound: 1,
+    value: 0,
+  );
+  DateTime _day(int n) =>
+      DateTime(_center.year, _center.month, _center.day + n);
+  DateTime _limit(DateTime value) => value.isBefore(DateTime(2020))
+      ? DateTime(2020)
+      : value.isAfter(DateTime(2100))
+      ? DateTime(2100)
+      : value;
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant WeeklyDateSelector oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_same(oldWidget.selectedDate, widget.selectedDate) &&
-        (_same(widget.selectedDate, DateTime.now()) ||
-            !List.generate(
-              5,
-              (i) => _day(i - 2),
-            ).any((d) => _same(d, widget.selectedDate)))) {
-      _center = widget.selectedDate;
+    final date = widget.selectedDate;
+    if (!DateUtils.isSameDay(date, oldWidget.selectedDate) &&
+        (DateUtils.isSameDay(date, DateTime.now()) ||
+            date.isBefore(_day(-2)) ||
+            date.isAfter(_day(2)))) {
+      _slide.value = 0;
+      _center = date;
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _move(int step) async {
+    final next = _limit(_day(step * 5));
+    if (next == _center) {
+      step = 0;
+    }
+    if (!homeReducedMotion(context)) {
+      await _slide.animateTo(
+        -step.toDouble(),
+        duration: const Duration(milliseconds: 230),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _slide.value = 0;
+      _center = next;
+    });
+    if (step != 0) {
+      widget.onDateSelected(next);
+    }
+  }
+
+  Widget _group(int page) {
     final local = MaterialLocalizations.of(context);
-    final selected = List.generate(
-      5,
-      (i) => _day(i - 2),
-    ).indexWhere((d) => _same(d, widget.selectedDate));
-    final motion = homeReducedMotion(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 320);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: (_) => _dragDistance = 0,
-      onHorizontalDragUpdate: (details) => _dragDistance += details.delta.dx,
-      onHorizontalDragCancel: () => _dragDistance = 0,
-      onHorizontalDragEnd: (details) {
-        final velocity = details.primaryVelocity ?? 0;
-        final distance = _dragDistance;
-        _dragDistance = 0;
-        if (distance.abs() < 28 && velocity.abs() < 120) {
-          return;
-        }
-        final direction = distance.abs() >= 28 ? distance : velocity;
-        final candidate = _day(direction < 0 ? 5 : -5);
-        final first = DateTime(2020);
-        final last = DateTime(2100);
-        final next = candidate.isBefore(first)
-            ? first
-            : candidate.isAfter(last)
-            ? last
-            : candidate;
-        if (_same(next, _center)) {
-          return;
-        }
-        setState(() => _center = next);
-        widget.onDateSelected(next);
-      },
-      child: Container(
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF35373B), homeGlass],
-          ),
-          border: Border.all(color: const Color(0xFF454547)),
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final cell = constraints.maxWidth / 5;
-            return Stack(
-              children: [
-                if (selected >= 0)
-                  AnimatedPositioned(
-                    duration: motion,
-                    curve: Curves.easeInOutCubic,
-                    left: cell * selected + 3,
-                    width: cell - 6,
-                    top: 0,
-                    bottom: 0,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(15),
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [homeHighlight, Color(0xFFB75100)],
-                        ),
-                        border: Border.all(color: homeHighlight),
-                      ),
+    return Row(
+      children: List.generate(5, (index) {
+        final date = _day(page * 5 + index - 2);
+        final selected = DateUtils.isSameDay(widget.selectedDate, date);
+        final label = Localizations.localeOf(context).languageCode == 'en'
+            ? const [
+                'Mon',
+                'Tue',
+                'Wed',
+                'Thu',
+                'Fri',
+                'Sat',
+                'Sun',
+              ][date.weekday - 1]
+            : local.narrowWeekdays[date.weekday % 7];
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 6),
+            child: Semantics(
+              button: true,
+              selected: selected,
+              label: local.formatFullDate(date),
+              child: GestureDetector(
+                onTap: _limit(date) != date
+                    ? null
+                    : () => widget.onDateSelected(date),
+                child: AnimatedContainer(
+                  duration: homeReducedMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(15),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: selected
+                          ? const [Color(0xFFFFAB45), Color(0xFFC65300)]
+                          : const [Color(0xFF3B393B), Color(0xFF252426)],
                     ),
+                    border: Border.all(
+                      color: selected ? homeHighlight : const Color(0xFF484649),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0xFF09090B),
+                        blurRadius: 4,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
                   ),
-                Row(
-                  children: List.generate(5, (i) {
-                    final date = _day(i - 2);
-                    final day = local.narrowWeekdays[(date.weekday % 7)];
-                    // MaterialLocalizations supplies localized full dates; short weekday labels are derived using its weekday ordering.
-                    final weekday = local
-                        .formatMediumDate(date)
-                        .split(RegExp(r'[, ]'))
-                        .first;
-                    final weekdayLabel =
-                        Localizations.localeOf(context).languageCode == 'en'
-                        ? const [
-                            'Mon',
-                            'Tue',
-                            'Wed',
-                            'Thu',
-                            'Fri',
-                            'Sat',
-                            'Sun',
-                          ][date.weekday - 1]
-                        : (weekday.length <= 4 ? weekday : day);
-                    return Expanded(
-                      child: Semantics(
-                        selected: i == selected,
-                        label: local.formatFullDate(date),
-                        button: true,
-                        child: InkWell(
-                          onTap:
-                              date.isBefore(DateTime(2020)) ||
-                                  date.isAfter(DateTime(2100))
-                              ? null
-                              : () {
-                                  if (_same(date, DateTime.now())) {
-                                    setState(() => _center = date);
-                                  }
-                                  widget.onDateSelected(date);
-                                },
-                          borderRadius: BorderRadius.circular(15),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 5,
-                              horizontal: 1,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  weekdayLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: i == selected
-                                        ? Colors.white
-                                        : const Color(0xFFC4C4C4),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                                Text(
-                                  '${date.day}',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
+                  alignment: Alignment.center,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: selected
+                                ? const Color(0xFF25160B)
+                                : const Color(0xFFD1CFCF),
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                    );
-                  }),
+                        Text(
+                          '${date.day}',
+                          style: TextStyle(
+                            color: selected
+                                ? const Color(0xFF201309)
+                                : Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
+
+  Widget _arrow(int step) => SizedBox(
+    width: 30,
+    height: 54,
+    child: IconButton(
+      padding: EdgeInsets.zero,
+      tooltip: step < 0 ? 'Previous five days' : 'Next five days',
+      icon: Icon(
+        step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+        color: homeHighlight,
+      ),
+      onPressed: () => _move(step),
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 72,
+    child: LayoutBuilder(
+      builder: (context, c) {
+        final width = (c.maxWidth - 60).clamp(1.0, double.infinity);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _slide.stop(),
+          onHorizontalDragUpdate: (d) {
+            _slide.value += d.delta.dx / width;
+          },
+          onHorizontalDragCancel: () => _move(0),
+          onHorizontalDragEnd: (d) {
+            final speed = d.primaryVelocity ?? 0;
+            _move(
+              speed.abs() > 360
+                  ? -speed.sign.toInt()
+                  : _slide.value.abs() * width >= 28
+                  ? -_slide.value.sign.toInt()
+                  : 0,
+            );
+          },
+          child: Row(
+            children: [
+              _arrow(-1),
+              Expanded(
+                child: ClipRect(
+                  child: AnimatedBuilder(
+                    animation: _slide,
+                    child: RepaintBoundary(child: _group(0)),
+                    builder: (context, child) => Stack(
+                      fit: StackFit.expand,
+                      clipBehavior: Clip.none,
+                      children: [
+                        Transform.translate(
+                          offset: Offset(_slide.value * width, 0),
+                          child: child,
+                        ),
+                        if (_slide.value != 0)
+                          Transform.translate(
+                            offset: Offset(
+                              (_slide.value - _slide.value.sign) * width,
+                              0,
+                            ),
+                            child: IgnorePointer(
+                              child: _group(-_slide.value.sign.toInt()),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              _arrow(1),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }

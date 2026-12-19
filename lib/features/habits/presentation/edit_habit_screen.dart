@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'widgets/habit_palette.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 import '../../focus/data/focus_lock_platform.dart';
-import 'widgets/habit_wheel_time_picker.dart';
+import 'widgets/habit_time_panel.dart';
 
 import 'package:flutter/material.dart';
 
@@ -56,7 +56,6 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   final ScheduleConflictEngine _conflictEngine = ScheduleConflictEngine();
 
   bool _isSaving = false;
-  bool _customDuration = false;
 
   final List<String> _categories = [
     'Health',
@@ -168,7 +167,9 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
   int get _startMinutes => _startTime.hour * 60 + _startTime.minute;
 
-  int get _endMinutes => _endTime.hour * 60 + _endTime.minute;
+  int get _endMinutes => _endTime.hour == 0 && _endTime.minute == 0
+      ? 1440
+      : _endTime.hour * 60 + _endTime.minute;
 
   int? get _duration {
     if (_scheduleMode == 'Duration') {
@@ -251,101 +252,18 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   ];
 
   List<Widget> _timeFields() => [
-    _buildLabel('Schedule Mode'),
-    _buildScheduleModeSelector(),
-
-    const SizedBox(height: 20),
-
-    _buildLabel('Start Time'),
-    _buildTimeSelector(
-      time: _startTime,
-      onTap: _selectStartTime,
-      icon: Icons.access_time_rounded,
+    HabitTimePanel(
+      start: _startMinutes,
+      minutes: _duration ?? 1,
+      mode: _scheduleMode,
+      onApply: (start, minutes, mode) => setState(() {
+        _startTime = TimeOfDay(hour: start ~/ 60, minute: start % 60);
+        final end = start + minutes;
+        _endTime = TimeOfDay(hour: (end ~/ 60) % 24, minute: end % 60);
+        _durationController.text = minutes.toString();
+        _scheduleMode = mode;
+      }),
     ),
-
-    const SizedBox(height: 20),
-
-    if (_scheduleMode == 'Duration') ...[
-      _buildLabel('Duration'),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final minutes in [1, 15, 30, 45, 60, 90])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(
-                    minutes == 60
-                        ? '1h'
-                        : minutes == 90
-                        ? '1.5h'
-                        : '${minutes}m',
-                  ),
-                  selected: !_customDuration && _duration == minutes,
-                  onSelected: (_) => setState(() {
-                    _customDuration = false;
-                    _durationController.text = '$minutes';
-                    final end = _startMinutes + minutes;
-                    _endTime = TimeOfDay(
-                      hour: (end ~/ 60) % 24,
-                      minute: end % 60,
-                    );
-                  }),
-                ),
-              ),
-            ChoiceChip(
-              label: const Text('Custom'),
-              selected:
-                  _customDuration ||
-                  ![1, 15, 30, 45, 60, 90].contains(_duration),
-              onSelected: (_) => setState(() => _customDuration = true),
-            ),
-          ],
-        ),
-      ),
-      if (_customDuration || ![1, 15, 30, 45, 60, 90].contains(_duration)) ...[
-        const SizedBox(height: 8),
-        _buildField(
-          child: TextField(
-            controller: _durationController,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              hintText: '60',
-              border: InputBorder.none,
-            ),
-            onChanged: (_) {
-              setState(() {
-                final duration = int.tryParse(_durationController.text);
-
-                if (duration != null &&
-                    duration > 0 &&
-                    _startMinutes + duration <= 1440) {
-                  final total = _startMinutes + duration;
-
-                  _endTime = TimeOfDay(
-                    hour: (total ~/ 60) % 24,
-                    minute: total % 60,
-                  );
-                }
-              });
-            },
-          ),
-        ),
-      ],
-    ] else ...[
-      _buildLabel('End Time'),
-      _buildTimeSelector(
-        time: _endTime,
-        onTap: _selectEndTime,
-        icon: Icons.flag_rounded,
-      ),
-
-      const SizedBox(height: 12),
-
-      _buildDurationPreview(),
-    ],
-    const SizedBox(height: 16),
     _buildValidationMessages(),
   ];
 
@@ -852,182 +770,6 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
 
   // =========================================================
   // SCHEDULE MODE
-  // =========================================================
-
-  Widget _buildScheduleModeSelector() {
-    return Row(
-      children: [
-        _buildModeOption('Duration'),
-
-        const SizedBox(width: 12),
-
-        _buildModeOption('End Time'),
-      ],
-    );
-  }
-
-  Widget _buildModeOption(String mode) {
-    final selected = _scheduleMode == mode;
-
-    return Expanded(
-      child: InkWell(
-        onTap: () {
-          setState(() {
-            if (mode == _scheduleMode) return;
-
-            if (mode == 'End Time') {
-              final duration = int.tryParse(_durationController.text);
-
-              if (duration != null && duration > 0) {
-                final end = _startMinutes + duration;
-
-                if (end <= 1440) {
-                  _endTime = TimeOfDay(
-                    hour: (end ~/ 60) % 24,
-                    minute: end % 60,
-                  );
-                }
-              }
-
-              _scheduleMode = 'End Time';
-            } else {
-              final difference = _endMinutes - _startMinutes;
-
-              if (difference > 0) {
-                _durationController.text = difference.toString();
-              }
-
-              _scheduleMode = 'Duration';
-            }
-          });
-        },
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            color: selected ? hdsSelected : hdsField,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected ? primaryColor : hdsLine,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Text(
-            mode,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: selected ? primaryColor : hdsMuted,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDurationPreview() {
-    final duration = _duration;
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: hdsSelected,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.timelapse_rounded, color: primaryColor),
-
-          const SizedBox(width: 10),
-
-          Expanded(
-            child: Text(
-              duration == null
-                  ? 'Invalid end time'
-                  : 'Duration: $duration minutes',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // =========================================================
-  // TIME
-  // =========================================================
-
-  Widget _buildTimeSelector({
-    required TimeOfDay time,
-    required VoidCallback onTap,
-    required IconData icon,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: _buildField(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Row(
-            children: [
-              Icon(icon, color: primaryColor),
-
-              const SizedBox(width: 12),
-
-              Text(
-                '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
-              ),
-
-              const Spacer(),
-
-              const Icon(Icons.chevron_right_rounded, color: Colors.grey),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _selectStartTime() async {
-    final picked = await showHabitWheelTimePicker(
-      context: context,
-      initialTime: _startTime,
-    );
-
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _startTime = picked;
-
-      if (_scheduleMode == 'Duration') {
-        final duration = int.tryParse(_durationController.text);
-
-        if (duration != null && duration > 0) {
-          final end = _startMinutes + duration;
-
-          if (end <= 1440) {
-            _endTime = TimeOfDay(hour: (end ~/ 60) % 24, minute: end % 60);
-          }
-        }
-      }
-    });
-  }
-
-  Future<void> _selectEndTime() async {
-    final picked = await showHabitWheelTimePicker(
-      context: context,
-      initialTime: _endTime,
-    );
-
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _endTime = picked;
-    });
-  }
-
-  // =========================================================
-  // CONFLICT RESOLUTION
   // =========================================================
 
   Future<ConflictResolutionResult?> _resolveConflict({

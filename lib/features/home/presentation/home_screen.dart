@@ -92,7 +92,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        HomeHeader(onCalendarPressed: _pickDate),
+                        HomeHeader(
+                          onCalendarPressed: _pickDate,
+                          onTodayPressed: dateContext.resetToToday,
+                        ),
                         const SizedBox(height: 6),
                         WeeklyDateSelector(
                           selectedDate: selectedDate,
@@ -117,14 +120,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 ),
                               ),
                             ),
-                            if (!today)
-                              TextButton(
-                                onPressed: dateContext.resetToToday,
-                                child: const Text(
-                                  'Today',
-                                  style: TextStyle(color: homeHighlight),
-                                ),
-                              ),
                           ],
                         ),
                         TodayHabitSection(selectedDate: selectedDate),

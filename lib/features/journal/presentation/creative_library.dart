@@ -681,6 +681,26 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
     CreativeDocument doc,
     List<CreativeDocument> all,
   ) async {
+    if (action == 'Cover color' && !doc.isNote) {
+      final chosen = await quickJournalColor(
+        context,
+        doc.color,
+        title: 'Cover color',
+      );
+      if (!mounted || chosen == null) {
+        return;
+      }
+      try {
+        await ref
+            .read(creativeRepositoryProvider)
+            .save(doc.withData(copyJournalMap(doc.data)..['color'] = chosen));
+      } catch (_) {
+        if (mounted) {
+          _error();
+        }
+      }
+      return;
+    }
     if (action == 'Delete') {
       await _delete(doc);
       return;
@@ -713,11 +733,12 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
 
   Widget _card(CreativeDocument doc, List<CreativeDocument> all) {
     final color = Color(doc.color);
-    final ink = color.computeLuminance() > .36
-        ? const Color(0xFF222222)
-        : Colors.white;
+    final ink = readableNoteInk(doc.color, null);
     return Material(
       color: color,
+      elevation: 8,
+      shadowColor: Colors.black,
+      surfaceTintColor: color,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -741,6 +762,11 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                     icon: Icon(Icons.more_vert, color: ink),
                     onSelected: (value) => _action(value, doc, all),
                     itemBuilder: (_) => [
+                      if (!doc.isNote)
+                        const PopupMenuItem(
+                          value: 'Cover color',
+                          child: Text('Cover color'),
+                        ),
                       PopupMenuItem(
                         value: 'Pin',
                         child: Text(doc.pinned ? 'Unpin' : 'Pin'),
@@ -902,7 +928,7 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                             ? Icons.sticky_note_2_outlined
                             : Icons.menu_book_outlined,
                         size: 54,
-                        color: const Color(0xFF8B5CF6),
+                        color: const Color(0xFFFFAE55),
                       ),
                       const SizedBox(height: 12),
                       Text(

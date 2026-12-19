@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../domain/habit_execution_policy.dart';
 
 import 'dart:math';
@@ -2011,6 +2013,38 @@ class HabitStore extends ChangeNotifier {
       _occurrenceExceptions[deletedId] = 'deleted';
     }
     notifyListeners();
+  }
+
+  // Only omit a day when a clean store would produce the exact same rows,
+  // in the same order. Keep every mixed day, override and local-only field.
+  Map<String, dynamic> compactPersistenceSnapshot() {
+    final snapshot = exportPersistenceSnapshot();
+    final compact = <String, List<Map<String, dynamic>>>{};
+    final replay = HabitStore(seed: false)
+      ..restorePersistenceSnapshot({
+        ...snapshot,
+        'habitsByDate': <String, dynamic>{},
+      });
+    for (final entry in habitsByDate.entries) {
+      final rows = entry.value;
+      if (rows.isEmpty) {
+        continue;
+      }
+      if (rows.every((r) => r['isOccurrence'] == true)) {
+        final date = DateTime.tryParse(entry.key);
+        if (date != null && dateKey(date) == entry.key) {
+          final expected = replay.habitsForDate(date);
+          final identicalRows = jsonEncode(expected) == jsonEncode(rows);
+          replay.habitsByDate.remove(entry.key);
+          if (identicalRows) {
+            continue;
+          }
+        }
+      }
+      compact[entry.key] = rows;
+    }
+    replay.dispose();
+    return {...snapshot, 'habitsByDate': compact};
   }
 
   /// DB-2 Stage 1 snapshot export. JSON-compatible representation of store state.
