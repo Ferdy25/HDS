@@ -1,3 +1,5 @@
+import '../../habits/domain/habit_execution_policy.dart';
+
 enum AccountabilityStatus {
   scheduled,
   inProgress,
@@ -19,6 +21,7 @@ enum AccountabilityAction {
   cancelSession,
   completeDirect,
   pauseFocus,
+  resumeFocus,
   rescheduleFocus,
 }
 
@@ -61,12 +64,10 @@ class AccountabilityTarget {
         ])
           key: habit[key],
         'priority': habit['priority'] == 'High' ? 'High' : 'Low',
-        'antiInterventionEnabled':
-            habit['priority'] == 'High' || habit['focusEnabled'] == true,
-        if (habit['priority'] == 'High') ...{
-          'focusEnabled': true,
-          'appLockEnabled': true,
-        },
+        ...HabitExecutionPolicy.effective(
+          habit,
+          habit['priority'] == 'High' ? 'High' : 'Low',
+        ),
       },
     );
   }
@@ -109,6 +110,12 @@ class AccountabilityPolicy {
       s == AccountabilityStatus.recovery;
   static bool isDue(AccountabilityTarget t, DateTime now) =>
       t.endAt != null && !now.isBefore(t.endAt!);
+  static bool shouldAutoStart(AccountabilityTarget t, DateTime now) =>
+      t.highPriority &&
+      t.startAt != null &&
+      t.endAt != null &&
+      !now.isBefore(t.startAt!) &&
+      now.isBefore(t.endAt!);
   static bool canRecover(AccountabilityTarget t, DateTime now) =>
       t.endAt != null &&
       !now.isBefore(t.endAt!) &&
@@ -163,7 +170,8 @@ class AccountabilityPolicy {
           : null,
     AccountabilityAction.cancelSession =>
       isActive(current) ? AccountabilityStatus.failed : null,
-    AccountabilityAction.pauseFocus => isActive(current) ? current : null,
+    AccountabilityAction.pauseFocus ||
+    AccountabilityAction.resumeFocus => isActive(current) ? current : null,
     AccountabilityAction.rescheduleFocus =>
       isActive(current) ? AccountabilityStatus.rescheduled : null,
   };
@@ -182,5 +190,6 @@ abstract class AccountabilityRepository {
     Future<void> Function()? writeProjection,
     DateTime? breakUntil,
     DateTime? pausedAt,
+    DateTime? verifiedNativeEnd,
   });
 }

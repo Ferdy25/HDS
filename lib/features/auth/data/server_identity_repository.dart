@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,6 +9,12 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../domain/server_identity.dart';
 
 Uri identityApiBase(String configured, {required bool debug}) {
+  if (kIsWeb &&
+      debug &&
+      Uri.base.host == 'localhost' &&
+      Uri.base.port == 8731) {
+    return Uri.parse(Uri.base.origin);
+  }
   final raw = configured.isEmpty && debug ? 'http://10.0.2.2:8080' : configured;
   final uri = Uri.tryParse(raw);
   if (uri == null ||
@@ -33,7 +40,10 @@ Uri identityApiBase(String configured, {required bool debug}) {
 }
 
 class ServerIdentityRepository
-    implements IdentityRepository, AdvancedIdentityRepository {
+    implements
+        IdentityRepository,
+        AdvancedIdentityRepository,
+        RegistrationFlowRepository {
   ServerIdentityRepository({FlutterSecureStorage? storage, String? baseUrl})
     : _storage =
           storage ??
@@ -70,23 +80,26 @@ class ServerIdentityRepository
     String? access,
   }) async {
     final base = identityApiBase(_baseUrl, debug: kDebugMode);
-    final client = HttpClient()..connectionTimeout = _deadline;
+    final client = http.Client();
     try {
-      final request = await client
-          .openUrl(method, base.replace(path: '/api/v1/auth/$endpoint'))
-          .timeout(_deadline);
-      request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final request = http.Request(
+        method,
+        base.replace(path: '/api/v1/auth/$endpoint'),
+      );
+      if (!kIsWeb) {
+        request.followRedirects = false;
+      }
+      request.headers['Accept'] = 'application/json';
       if (access != null) {
-        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $access');
+        request.headers['Authorization'] = 'Bearer $access';
       }
       if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+        request.headers['Content-Type'] = 'application/json; charset=utf-8';
+        request.bodyBytes = utf8.encode(jsonEncode(body));
       }
-      final response = await request.close().timeout(_deadline);
+      final response = await client.send(request).timeout(_deadline);
       final bytes = <int>[];
-      await for (final chunk in response.timeout(_deadline)) {
+      await for (final chunk in response.stream.timeout(_deadline)) {
         bytes.addAll(chunk);
         if (bytes.length > 65536) {
           throw const IdentityFailure('Unexpected server response.');
@@ -168,7 +181,7 @@ class ServerIdentityRepository
       // Never expose request bodies, tokens, or transport internals in UI logs.
       throw const IdentityFailure('Cannot reach the HDS server.');
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -272,6 +285,34 @@ class ServerIdentityRepository
   );
 
   @override
+  Future<void> checkRegistrationCode(String email, String code) async {
+    await _request(
+      'POST',
+      'register/check',
+      body: {'email': email.trim(), 'code': code.trim()},
+    );
+  }
+
+  @override
+  Future<void> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  ) async {
+    await _request(
+      'POST',
+      'register/account',
+      body: {
+        'email': email.trim(),
+        'password': password,
+        'display_name': name.trim(),
+        'code': code.trim(),
+      },
+    );
+  }
+
+  @override
   Future<void> verifyEmail(String access, String code) async {
     await _request(
       'POST',
@@ -290,6 +331,7 @@ class ServerIdentityRepository
     );
   }
 
+  static String? browserToken;
   static Future<void>? _googleInitialization;
   Future<String> _googleToken() async {
     const clientId = String.fromEnvironment('HDS_GOOGLE_CLIENT_ID');
@@ -297,6 +339,14 @@ class ServerIdentityRepository
       throw const IdentityFailure(
         'Google Sign-In is not configured in this build.',
       );
+    }
+    if (kIsWeb) {
+      final token = browserToken;
+      browserToken = null;
+      if (token == null || token.isEmpty) {
+        throw const IdentityFailure('Sign in with the Google button.');
+      }
+      return token;
     }
     final google = GoogleSignIn.instance;
     try {

@@ -207,6 +207,10 @@ func (s *service) requestCode(purpose string) http.HandlerFunc {
 
 // Caller must commit the transaction on invalid attempts as well as on success.
 func (s *service) consumeCode(ctx context.Context, tx *sql.Tx, purpose, email, accountID, code string) (bool, error) {
+    return s.checkCode(ctx, tx, purpose, email, accountID, code, true)
+}
+
+func (s *service) checkCode(ctx context.Context, tx *sql.Tx, purpose, email, accountID, code string, consume bool) (bool, error) {
 	if !validCode(code) {
 		return false, nil
 	}
@@ -225,9 +229,37 @@ func (s *service) consumeCode(ctx context.Context, tx *sql.Tx, purpose, email, a
 		return false, nil
 	}
 	ok := hmac.Equal([]byte(hash), []byte(codeDigest(s.key, purpose, email, code)))
-	_, err = tx.ExecContext(ctx, `UPDATE auth_email_codes SET attempts=attempts+1,consumed_at=CASE WHEN $3 THEN now() ELSE consumed_at END WHERE purpose=$1 AND email=$2`, purpose, email, ok)
+    if ok && !consume { return true, nil }
+    _, err = tx.ExecContext(ctx, `UPDATE auth_email_codes SET attempts=attempts+1,consumed_at=CASE WHEN $3 THEN now() ELSE consumed_at END WHERE purpose=$1 AND email=$2`, purpose, email, ok)
 	return ok, err
 }
+// Preview a registration OTP without consuming it. Final registration still
+// revalidates and consumes it atomically with account creation.
+func (s *service) checkRegistrationCode(w http.ResponseWriter, r *http.Request) {
+ var in struct { Email string `json:"email"`; Code string `json:"code"` }
+ if !decode(w, r, &in) { return }
+ email, ok := registrationEmail(in.Email)
+ if !ok || !validCode(in.Code) { fail(w, 400, "invalid_code"); return }
+ ctx := r.Context()
+ tx, err := s.db.BeginTx(ctx, nil)
+ if err != nil { s.internal(w, "register_preview_begin"); return }
+ defer tx.Rollback()
+ ok, err = s.checkCode(ctx, tx, "register", email, "", in.Code, false)
+ if err != nil { s.internal(w, "register_preview_code"); return }
+ if !ok {
+  if tx.Commit() != nil { s.internal(w, "register_preview_commit"); return }
+  fail(w, 400, "invalid_code"); return
+ }
+ // Do not disclose whether an email is registered before proof of ownership.
+ var exists bool
+ key := gmailRegistrationKey(email)
+ err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE email=$1 OR ($2<>'' AND lower(split_part(email,'@',2)) IN ('gmail.com','googlemail.com') AND replace(split_part(lower(split_part(email,'@',1)),'+',1),'.','') || '@gmail.com' = $2))`, email, key).Scan(&exists)
+ if err != nil { s.internal(w, "register_preview_account"); return }
+ if tx.Commit() != nil { s.internal(w, "register_preview_commit"); return }
+ if exists { fail(w, 409, "registration_unavailable"); return }
+ reply(w, 200, map[string]string{"status":"verified"})
+}
+
 func (s *service) verifyEmail(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.identity(w, r)
 	if !ok {

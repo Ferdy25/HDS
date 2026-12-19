@@ -391,6 +391,40 @@ void main() {
     expect(container.read(guestEntryProvider).asData?.value, isTrue);
   });
 
+  testWidgets(
+    'responsive entry starts collapsed and registration advances from name',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final container = _container(_FakeRepository());
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: StartupIdentityGate(child: Text('Workspace ready')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNothing);
+      await tester.ensureVisible(find.text('Login with another method'));
+      await tester.tap(find.text('Login with another method'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNWidgets(2));
+      await tester.ensureVisible(find.text('Register'));
+      await tester.tap(find.text('Register'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 1 of 4'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), 'Test Name');
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 2 of 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('fresh install starts on credentials rather than Home', (
     tester,
   ) async {
@@ -404,7 +438,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Welcome back!'), findsOneWidget);
     expect(find.text('Workspace ready'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -423,7 +457,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Workspace ready'), findsOneWidget);
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Welcome back!'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -445,7 +479,7 @@ void main() {
     await container.read(serverIdentityProvider.notifier).logout();
     await tester.pumpAndSettle();
     expect(find.text('Workspace ready'), findsOneWidget);
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Welcome back!'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

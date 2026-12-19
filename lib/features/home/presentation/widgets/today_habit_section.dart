@@ -1,4 +1,6 @@
+import 'hds_dark_theme.dart' show hdsDarkTheme;
 import '../../../habits/presentation/widgets/habit_palette.dart';
+import 'liquid_fill_container.dart';
 import '../../../focus/data/focus_session_providers.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,9 +45,9 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     if (mounted) setState(() {});
   }
 
-  Color getCategoryColor(String category) => HabitPalette.foreground(category);
   IconData getCategoryIcon(String category) => switch (category) {
-    'Health' => Icons.directions_run,
+    'Health' => Icons.fitness_center,
+    'Daily Routine' => Icons.track_changes,
     'Work' || 'Productivity' => Icons.computer,
     'Personal Growth' => Icons.menu_book_outlined,
     'Learning' => Icons.school_outlined,
@@ -65,13 +67,163 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         '${time.minute.toString().padLeft(2, '0')}';
   }
 
+  Future<T?> _modal<T>(Widget Function(BuildContext) builder) {
+    final reduced = homeReducedMotion(context);
+    return showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: const Color(0x8C000000),
+      transitionDuration: reduced
+          ? Duration.zero
+          : const Duration(milliseconds: 225),
+      pageBuilder: (dialogContext, animation, secondary) => SafeArea(
+        child: Center(
+          child: Dialog(
+            backgroundColor: const Color(0xFF25272A),
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 16,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 390),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: builder(dialogContext),
+              ),
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (context, animation, secondary, child) =>
+          FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: .96, end: 1).animate(
+                CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+              ),
+              child: child,
+            ),
+          ),
+    );
+  }
+
+  Color _actionColor(String action) => switch (action) {
+    'Delete' => const Color(0xFFC51D25),
+    'Edit' => const Color(0xFF76B5F4),
+    _ => homeOrange,
+  };
+  IconData _actionIcon(String action) => switch (action) {
+    'Delete' => Icons.delete_outline,
+    'Edit' => Icons.edit_outlined,
+    _ => Icons.archive_outlined,
+  };
+  Widget _heading(String action, String title, String message) => Column(
+    children: [
+      CircleAvatar(
+        backgroundColor: const Color(0xFF393A3D),
+        foregroundColor: _actionColor(action),
+        child: Icon(_actionIcon(action)),
+      ),
+      const SizedBox(height: 9),
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: Color(0xFFD0D0D0), fontSize: 13),
+      ),
+    ],
+  );
+  Widget _button(
+    String label,
+    Color background,
+    VoidCallback onPressed, {
+    Color ink = Colors.white,
+  }) => SizedBox(
+    width: double.infinity,
+    child: FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: background,
+        foregroundColor: ink,
+        minimumSize: const Size(0, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+      ),
+      onPressed: onPressed,
+      child: Text(label, textAlign: TextAlign.center),
+    ),
+  );
+
   Future<void> handleEditHabit(Map<String, dynamic> habit) async {
-    if (!mounted) return;
-    Navigator.push(
+    if (!mounted) {
+      return;
+    }
+    final masterId = recurringMasterId(habit);
+    final repeated = habit['isOccurrence'] == true && masterId != null;
+    final scope = repeated ? await chooseRecurringScope('Edit') : 'single';
+    if (!mounted || scope == null) {
+      return;
+    }
+    if (!repeated) {
+      final ok = await showConfirmationDialog(
+        title: 'Edit ${habit["title"]}?',
+        message: 'Review the details before saving.',
+        confirmLabel: 'Edit',
+      );
+      if (!mounted || !ok) {
+        return;
+      }
+    }
+    final live = ref.read(activeFocusSessionProvider).asData?.value;
+    if (live != null &&
+        (live.id == habit['id'] ||
+            (scope == 'series' && live.target.habitId == masterId))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Finish the active session before editing.'),
+        ),
+      );
+      return;
+    }
+    final draft = Map<String, dynamic>.from(habit);
+    if (scope == 'series') {
+      final master = habitStore.recurringHabits
+          .where((item) => item['id'] == masterId)
+          .firstOrNull;
+      if (master == null) {
+        return;
+      }
+      draft
+        ..clear()
+        ..addAll(master)
+        ..['id'] = habit['id']
+        ..['masterId'] = masterId
+        ..['isOccurrence'] = true;
+    }
+    await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) =>
-            EditHabitScreen(habit: habit, selectedDate: widget.selectedDate),
+        builder: (context) => Theme(
+          data: hdsDarkTheme(context),
+          child: EditHabitScreen(
+            habit: draft,
+            selectedDate: widget.selectedDate,
+            occurrenceOnly: scope == "today",
+          ),
+        ),
       ),
     );
   }
@@ -81,51 +233,114 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     required String message,
     required String confirmLabel,
   }) async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(confirmLabel),
-            ),
-          ],
-        );
-      },
+    final result = await _modal<bool>(
+      (c) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _heading(confirmLabel, title, message),
+          const SizedBox(height: 20),
+          _button(
+            confirmLabel == 'Edit' ? 'Continue to edit' : '$confirmLabel habit',
+            _actionColor(confirmLabel),
+            () => Navigator.pop(c, true),
+            ink: confirmLabel == 'Delete'
+                ? Colors.white
+                : const Color(0xFF141517),
+          ),
+          const SizedBox(height: 8),
+          _button(
+            'Cancel',
+            const Color(0xFF393A3D),
+            () => Navigator.pop(c, false),
+          ),
+        ],
+      ),
     );
-
     return result ?? false;
   }
 
   Future<String?> chooseRecurringScope(String action) async {
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$action recurring habit'),
-        content: const Text(
-          'Choose whether this action applies to this occurrence only or the entire recurring habit.',
+    var scope = 'today';
+    return _modal<String>(
+      (c) => StatefulBuilder(
+        builder: (context, setLocal) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _heading(
+              action,
+              '$action habit',
+              'Which occurrence do you want to ${action.toLowerCase()}?',
+            ),
+            const SizedBox(height: 12),
+            for (final option in ['today', 'series']) ...[
+              Material(
+                color: scope == option
+                    ? const Color(0xFF414143)
+                    : const Color(0xFF303134),
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setLocal(() => scope = option),
+                  child: Semantics(
+                    selected: scope == option,
+                    button: true,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          Icon(
+                            scope == option
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            color: scope == option
+                                ? _actionColor(action)
+                                : const Color(0xFFA5A5A5),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  option == 'today'
+                                      ? 'Today only'
+                                      : 'All occurrences',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  option == 'today'
+                                      ? 'Only the selected occurrence'
+                                      : 'Entire habit series',
+                                  style: const TextStyle(
+                                    color: Color(0xFFD0D0D0),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            _button(
+              'Continue',
+              _actionColor(action),
+              () => Navigator.pop(c, scope),
+              ink: action == 'Delete' ? Colors.white : const Color(0xFF141517),
+            ),
+            const SizedBox(height: 5),
+            _button('Cancel', const Color(0xFF393A3D), () => Navigator.pop(c)),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, null),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, 'today'),
-            child: const Text('Today only'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, 'series'),
-            child: const Text('Entire series'),
-          ),
-        ],
       ),
     );
   }
@@ -141,91 +356,92 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     return null;
   }
 
-  Future<void> archiveHabit(Map<String, dynamic> habit) async {
-    final masterId = recurringMasterId(habit);
-    final isRecurringOccurrence =
-        habit['isOccurrence'] == true && masterId != null;
-    final scope = isRecurringOccurrence
-        ? await chooseRecurringScope('Archive')
-        : 'today';
-    if (scope == null || !mounted) return;
+  bool _actionBusy = false;
+  Future<void> archiveHabit(Map<String, dynamic> habit) =>
+      _mutateHabit(habit, archive: true);
+  Future<void> deleteHabit(Map<String, dynamic> habit) =>
+      _mutateHabit(habit, archive: false);
 
-    final label = scope == 'series'
-        ? 'the entire recurring habit'
-        : 'this occurrence';
-    final confirmed = await showConfirmationDialog(
-      title: 'Archive Habit',
-      message: 'Archive "$label" for "${habit['title']}"?',
-      confirmLabel: 'Archive',
-    );
-    if (!confirmed || !mounted) return;
-
-    if (scope == 'series' && masterId != null) {
-      habitStore.archiveRecurringHabit(masterId);
-    } else {
-      habitStore.archiveHabit(habit, widget.selectedDate);
+  Future<void> _mutateHabit(
+    Map<String, dynamic> habit, {
+    required bool archive,
+  }) async {
+    if (_actionBusy || !mounted) {
+      return;
     }
-    if (mounted) {
+    _actionBusy = true;
+    final date = widget.selectedDate;
+    final persistence = ref.read(habitStorePersistenceProvider);
+    final action = archive ? 'Archive' : 'Delete';
+    try {
+      final masterId = recurringMasterId(habit);
+      final recurring = habit['isOccurrence'] == true && masterId != null;
+      final scope = recurring ? await chooseRecurringScope(action) : 'today';
+      if (scope == null || !mounted) {
+        return;
+      }
+      final title = habit['title']?.toString() ?? 'Habit';
+      final label = scope == 'series'
+          ? 'all occurrences'
+          : 'the selected occurrence (${MaterialLocalizations.of(context).formatMediumDate(date)})';
+      final confirmed = await showConfirmationDialog(
+        title: '$action $title?',
+        message:
+            '$action $label. ${archive ? 'Archived habits are available from Home.' : 'Review this action before confirming. This cannot be undone.'}',
+        confirmLabel: action,
+      );
+      if (!confirmed || !mounted) {
+        return;
+      }
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live != null &&
+          (live.id == habit['id'] ||
+              (scope == 'series' && live.target.habitId == masterId))) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Finish the active session first.')),
+        );
+        return;
+      }
+      if (archive) {
+        if (scope == 'series' && masterId != null) {
+          habitStore.archiveRecurringHabit(masterId);
+        } else {
+          habitStore.archiveHabit(habit, date);
+        }
+      } else {
+        if (scope == 'series' && masterId != null) {
+          habitStore.deleteRecurringHabit(masterId);
+        } else {
+          habitStore.deleteHabit(habit, date: date);
+        }
+      }
+      await persistence.flush();
+      if (habitStore.habitsForDate(date).any((h) => h['id'] == habit['id'])) {
+        throw StateError(
+          'Habit operation did not remove the selected occurrence',
+        );
+      }
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          backgroundColor: HabitPalette.green,
-          content: Text('${habit['title'] ?? 'Habit'} archived.'),
+          content: Text('$title ${archive ? 'archived' : 'deleted'}.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
-    }
-  }
-
-  Future<void> deleteHabit(Map<String, dynamic> habit) async {
-    final masterId = recurringMasterId(habit);
-    final isRecurringOccurrence =
-        habit['isOccurrence'] == true && masterId != null;
-    final scope = isRecurringOccurrence
-        ? await chooseRecurringScope('Delete')
-        : 'today';
-    if (scope == null || !mounted) return;
-
-    final label = scope == 'series'
-        ? 'the entire recurring habit and its series data'
-        : 'this occurrence';
-    final confirmed = await showConfirmationDialog(
-      title: 'Delete Habit',
-      message:
-          'Permanently delete $label for "${habit['title']}"? This cannot be undone.',
-      confirmLabel: 'Delete',
-    );
-    if (!confirmed || !mounted) return;
-
-    if (scope == 'series' && masterId != null) {
-      habitStore.deleteRecurringHabit(masterId);
-    } else {
-      habitStore.deleteHabit(habit, date: widget.selectedDate);
-    }
-    if (mounted) {
-      await showDialog<void>(
-        context: context,
-        builder: (c) => AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          elevation: 0,
-          icon: const Icon(
-            Icons.check_circle_outline,
-            color: HabitPalette.green,
-            size: 36,
-          ),
-          title: const Text('Habit deleted', textAlign: TextAlign.center),
-          content: Text(
-            habit['title']?.toString() ?? 'Habit',
-            textAlign: TextAlign.center,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('OK'),
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Unable to confirm that the change was saved. Reopen this workspace before trying again.',
             ),
-          ],
-        ),
-      );
+          ),
+        );
+      }
+    } finally {
+      _actionBusy = false;
     }
   }
 
@@ -240,34 +456,95 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
       backgroundColor: Colors.transparent,
       padding: EdgeInsets.zero,
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
           color: backgroundColor,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(12),
         ),
         alignment: Alignment.center,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: Colors.white, size: 21),
-            const SizedBox(height: 5),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 3),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white, size: 18),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Future<void> _accessibleActions(Map<String, dynamic> habit) async {
+    final action = await _modal<String>(
+      (c) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _heading(
+            'Edit',
+            habit['title']?.toString() ?? 'Habit',
+            'Habit actions',
+          ),
+          const SizedBox(height: 12),
+          for (final action in ['Edit', 'Archive', 'Delete']) ...[
+            _button(
+              action,
+              _actionColor(action),
+              () => Navigator.pop(c, action),
+              ink: action == 'Delete' ? Colors.white : const Color(0xFF141517),
+            ),
+            const SizedBox(height: 8),
+          ],
+          _button('Cancel', const Color(0xFF393A3D), () => Navigator.pop(c)),
+        ],
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    switch (action) {
+      case 'Edit':
+        await handleEditHabit(habit);
+        break;
+      case 'Archive':
+        await archiveHabit(habit);
+        break;
+      case 'Delete':
+        await deleteHabit(habit);
+        break;
+      default:
+        break;
+    }
+  }
+
+  Color _liquid(String category) => switch (category) {
+    'Work' => const Color(0xFF245E85),
+    'Personal Growth' => const Color(0xFF226747),
+    'Daily Routine' || 'Learning' => const Color(0xFF604095),
+    'Health' => const Color(0xFF27654F),
+    _ => HabitPalette.foreground(category),
+  };
+  Color _categoryIconColor(String category) => switch (category) {
+    'Work' => const Color(0xFF76B5F4),
+    'Personal Growth' || 'Health' => const Color(0xFFBCE5C9),
+    'Daily Routine' || 'Learning' => const Color(0xFFC9B8F4),
+    _ => HabitPalette.fill(category),
+  };
+
   Widget buildHabitCard({
     required Map<String, dynamic> habit,
     required bool isLast,
+    required WidgetRef ref,
   }) {
     final statuses =
         ref.watch(accountabilityStatusesProvider).asData?.value ??
@@ -279,12 +556,6 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         const <String, dynamic>{};
     final planned = habit['duration'] as int? ?? 0;
     final actual = snapshot['actualDurationMinutes'] as int? ?? 0;
-    final done =
-        status == AccountabilityStatus.completed ||
-        (AccountabilityPolicy.isActive(status) && actual > 0);
-    final completed =
-        done &&
-        (snapshot['completionType'] != 'small_step' || actual >= planned);
     final running = ref.watch(activeFocusSessionProvider).asData?.value;
     final live = running != null && running.id == id;
     final now = live
@@ -294,297 +565,276 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     final measured = live
         ? actual + running.progressAt(now) * running.durationMinutes
         : actual.toDouble();
-    final fraction = completed
+    final active = AccountabilityPolicy.isActive(status);
+    final completed = status == AccountabilityStatus.completed;
+    final failed = status == AccountabilityStatus.failed;
+    final missed = status == AccountabilityStatus.missed;
+    final skipped = status == AccountabilityStatus.skipped;
+    final light = failed || missed || skipped;
+    final category = habit['category']?.toString() ?? 'Other';
+    final color = _liquid(category);
+    final ink = failed
+        ? const Color(0xFFC51D25)
+        : light
+        ? const Color(0xFF252525)
+        : completed
+        ? const Color(0xFFA5A5A5)
+        : Colors.white;
+    final double? fraction = completed
         ? 1.0
-        : planned > 0
-        ? (measured / planned).clamp(0.0, 1.0).toDouble()
-        : 0.0;
-    final failed = status == AccountabilityStatus.failed,
-        missed = status == AccountabilityStatus.missed;
-    final category = habit['category']?.toString() ?? 'Other',
-        color = getCategoryColor(habit['category']?.toString() ?? 'Other');
-    final fill = failed
-        ? HabitPalette.failed
-        : missed
-        ? Colors.white
-        : HabitPalette.fill(category);
-    final showSplit = !failed && !missed && fraction > 0;
-    final high = habit['priority'] == 'High';
+        : light
+        ? 0.0
+        : planned <= 0
+        ? null
+        : active
+        ? (1 - measured / planned).clamp(0.0, 1.0).toDouble()
+        : 1.0;
+    final statusLabel = completed
+        ? 'Done'
+        : active
+        ? 'Active'
+        : AccountabilityPolicy.isPending(status)
+        ? 'Pending'
+        : accountabilityLabel(status);
+    final priorityLabel = habit['priority'] == 'High' ? 'High' : 'Low';
+    final timeLabel = active ? ' remaining' : '';
+    final fractionLabel = fraction == null
+        ? ''
+        : ', ${(fraction * 100).round()} percent$timeLabel';
+    final habitTitle = habit['title']?.toString() ?? 'Habit';
     final start = TimeOfDay(
       hour: habit['startHour'] as int,
       minute: habit['startMinute'] as int,
     );
-    final duration = habit['duration'] as int;
-    final end = calculateEndTime(start, duration);
-    final textColor = failed ? HabitPalette.failedInk : HabitPalette.ink;
+    final end = calculateEndTime(start, planned);
+    final timingInk = failed ? const Color(0xFFFF777B) : Colors.white;
+    final nodeColor = failed
+        ? const Color(0xFFC51D25)
+        : completed
+        ? const Color(0xFF6FB787)
+        : active
+        ? homeOrange
+        : missed || skipped
+        ? const Color(0xFFA5A5A5)
+        : _categoryIconColor(category);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          SizedBox(
-            width: 17,
-            height: 72,
-            child: Stack(
-              alignment: Alignment.topCenter,
-              children: [
-                if (!isLast)
-                  Positioned(
-                    top: 15,
-                    bottom: 0,
-                    child: Container(
-                      width: 2,
-                      color: failed ? HabitPalette.failedInk : color,
-                    ),
-                  ),
-                Positioned(
-                  top: 10,
-                  child: Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: completed ? HabitPalette.muted : Colors.white,
-                      border: Border.all(
-                        color: failed ? HabitPalette.failedInk : color,
-                        width: 2,
+          if (!isLast)
+            Positioned(
+              left: 55,
+              top: 25,
+              bottom: -24,
+              width: 2,
+              child: CustomPaint(painter: _TimelineDashPainter()),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 45,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        formatTime(start),
+                        style: TextStyle(
+                          color: timingInk,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
+                      Text(
+                        formatTime(end),
+                        style: TextStyle(
+                          color: failed ? timingInk : const Color(0xFFB9B9B9),
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 49,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 9),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    formatTime(start),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                      color: HabitPalette.ink,
-                    ),
-                  ),
-                  Text(
-                    '– ${formatTime(end)}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: HabitPalette.muted,
-                    ),
-                  ),
-                ],
               ),
-            ),
-          ),
-          Expanded(
-            child: Slidable(
-              key: ValueKey(habit['id']),
-              closeOnScroll: true,
-              startActionPane: ActionPane(
-                motion: const DrawerMotion(),
-                extentRatio: .25,
-                children: [
-                  buildActionButton(
-                    backgroundColor: const Color(0xFF175A91),
-                    icon: Icons.edit,
-                    label: 'Edit',
-                    onPressed: () => handleEditHabit(habit),
-                  ),
-                ],
-              ),
-              endActionPane: ActionPane(
-                motion: const DrawerMotion(),
-                extentRatio: .50,
-                children: [
-                  buildActionButton(
-                    backgroundColor: HabitPalette.accent,
-                    icon: Icons.archive_outlined,
-                    label: 'Archive',
-                    onPressed: () => archiveHabit(habit),
-                  ),
-                  buildActionButton(
-                    backgroundColor: HabitPalette.failedInk,
-                    icon: Icons.delete_outline,
-                    label: 'Delete',
-                    onPressed: () => deleteHabit(habit),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+              SizedBox(
+                width: 22,
+                height: 59,
                 child: Stack(
+                  alignment: Alignment.topCenter,
                   children: [
-                    Positioned.fill(
-                      child: Row(
-                        children: [
-                          if (!showSplit || fraction < 1)
-                            Expanded(
-                              flex: showSplit
-                                  ? ((1 - fraction) * 1000)
-                                        .round()
-                                        .clamp(1, 1000)
-                                        .toInt()
-                                  : 1000,
-                              child: ColoredBox(color: fill),
-                            ),
-                          if (showSplit)
-                            Expanded(
-                              flex: (fraction * 1000)
-                                  .round()
-                                  .clamp(1, 1000)
-                                  .toInt(),
-                              child: const ColoredBox(
-                                color: HabitPalette.completed,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        onTap: () => showHabitActionMenu(
-                          context,
-                          ref,
-                          habit,
-                          widget.selectedDate,
+                    Positioned(
+                      top: 17,
+                      child: Container(
+                        width: 17,
+                        height: 17,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: active || completed || failed
+                              ? nodeColor
+                              : homeBackground,
+                          border: Border.all(color: nodeColor, width: 1.4),
                         ),
-                        child: Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: missed
-                                  ? HabitPalette.line
-                                  : failed
-                                  ? HabitPalette.failedInk
-                                  : color,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                getCategoryIcon(category),
-                                color: failed
-                                    ? HabitPalette.failedInk
-                                    : completed
-                                    ? HabitPalette.muted
-                                    : color,
-                                size: 25,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      habit['title']?.toString() ?? 'Habit',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: textColor,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        decoration: completed
-                                            ? TextDecoration.lineThrough
-                                            : null,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      children: [
-                                        Text(
-                                          '$category · $duration min',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: textColor,
-                                          ),
-                                        ),
-                                        Text(
-                                          high ? 'High' : 'Low',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: failed
-                                                ? HabitPalette.failedInk
-                                                : high
-                                                ? const Color(0xFF9F2029)
-                                                : const Color(0xFF166837),
-                                          ),
-                                        ),
-                                        if (failed ||
-                                            missed ||
-                                            status ==
-                                                AccountabilityStatus.skipped)
-                                          Text(
-                                            accountabilityLabel(status),
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: textColor,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    if (!completed && fraction > 0) ...[
-                                      const SizedBox(height: 7),
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(3),
-                                        child: LinearProgressIndicator(
-                                          value: fraction,
-                                          minHeight: 9,
-                                          color: failed
-                                              ? HabitPalette.failedInk
-                                              : color,
-                                          backgroundColor: const Color(
-                                            0xFFFFFFFF,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${(fraction * 100).round()}% · ${measured.floor().clamp(0, planned)}/$planned min',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: textColor,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Icon(
-                                failed
-                                    ? Icons.cancel_outlined
-                                    : done
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_box_outline_blank_rounded,
-                                color: failed
-                                    ? HabitPalette.failedInk
-                                    : done
-                                    ? HabitPalette.green
-                                    : HabitPalette.muted,
-                                size: 24,
-                              ),
-                            ],
-                          ),
-                        ),
+                        child: completed
+                            ? const Icon(
+                                Icons.check,
+                                size: 12,
+                                color: Color(0xFF174B2A),
+                              )
+                            : failed
+                            ? const Icon(
+                                Icons.close,
+                                size: 12,
+                                color: Colors.white,
+                              )
+                            : null,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _HomeSwipeRow(
+                  key: ValueKey(id),
+                  startActionPane: ActionPane(
+                    motion: const DrawerMotion(),
+                    extentRatio: .29,
+                    children: [
+                      buildActionButton(
+                        backgroundColor: const Color(0xFF245E85),
+                        icon: Icons.edit,
+                        label: 'Edit',
+                        onPressed: () => handleEditHabit(habit),
+                      ),
+                    ],
+                  ),
+                  endActionPane: ActionPane(
+                    motion: const DrawerMotion(),
+                    extentRatio: .58,
+                    children: [
+                      buildActionButton(
+                        backgroundColor: const Color(0xFF9E4100),
+                        icon: Icons.archive_outlined,
+                        label: 'Archive',
+                        onPressed: () => archiveHabit(habit),
+                      ),
+                      buildActionButton(
+                        backgroundColor: const Color(0xFFC51D25),
+                        icon: Icons.delete_outline,
+                        label: 'Delete',
+                        onPressed: () => deleteHabit(habit),
+                      ),
+                    ],
+                  ),
+                  child: LiquidFillContainer(
+                    fraction: light || completed ? 0 : fraction ?? 1,
+                    track: completed
+                        ? const Color(0xFF343536)
+                        : light
+                        ? Colors.white
+                        : const Color(0xFF242C38),
+                    fill: color,
+                    highlight: Color.lerp(color, Colors.white, .07),
+                    animateWave: active && fraction != null,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () => showHabitActionMenu(
+                          context,
+                          this.ref,
+                          habit,
+                          widget.selectedDate,
+                        ),
+                        onLongPress: () => _accessibleActions(habit),
+                        child: Semantics(
+                          label:
+                              '$habitTitle, $category, $statusLabel, $planned minutes, $priorityLabel priority$fractionLabel',
+                          onLongPress: () => _accessibleActions(habit),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 59),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 17,
+                                  backgroundColor: failed
+                                      ? const Color(0xFFF8D6D9)
+                                      : completed
+                                      ? const Color(0xFF4A5750)
+                                      : _categoryIconColor(category),
+                                  child: Icon(
+                                    failed
+                                        ? Icons.track_changes
+                                        : getCategoryIcon(category),
+                                    size: 20,
+                                    color: failed
+                                        ? ink
+                                        : completed
+                                        ? const Color(0xFFB9C8BD)
+                                        : color,
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        habit['title']?.toString() ?? 'Habit',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: ink,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          decoration: completed
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                          decorationColor: ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '$category · $statusLabel',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: ink,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (fraction != null) ...[
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${(fraction * 100).round()}%',
+                                    style: TextStyle(
+                                      color: ink,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -609,37 +859,103 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         margin: const EdgeInsets.symmetric(vertical: 12),
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: homeGlass,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade200),
         ),
-        child: Column(
+        child: const Column(
           children: [
-            Icon(
-              Icons.event_note_rounded,
-              size: 36,
-              color: Colors.grey.shade400,
-            ),
-            const SizedBox(height: 10),
+            Icon(Icons.event_note_rounded, size: 36, color: Color(0xFFB7B7B7)),
+            SizedBox(height: 10),
             Text(
               'No habits scheduled for this day.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+              style: TextStyle(color: Color(0xFFD0D0D0), fontSize: 13),
             ),
           ],
         ),
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ...List.generate(sortedHabits.length, (index) {
-          return buildHabitCard(
-            habit: sortedHabits[index],
-            isLast: index == sortedHabits.length - 1,
-          );
-        }),
-      ],
+    return SlidableAutoCloseBehavior(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ...List.generate(sortedHabits.length, (index) {
+            return Consumer(
+              key: ValueKey(sortedHabits[index]['id']),
+              builder: (context, ref, _) => buildHabitCard(
+                habit: sortedHabits[index],
+                isLast: index == sortedHabits.length - 1,
+                ref: ref,
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
+}
+
+class _TimelineDashPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF777779)
+      ..strokeWidth = 1.4;
+    for (double y = 0; y < size.height; y += 7) {
+      canvas.drawLine(
+        Offset(size.width / 2, y),
+        Offset(size.width / 2, (y + 4).clamp(0.0, size.height).toDouble()),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelineDashPainter oldDelegate) => false;
+}
+
+// Non-destructive reveal with outside-tap closure, independent of habit actions.
+class _HomeSwipeRow extends StatefulWidget {
+  const _HomeSwipeRow({
+    super.key,
+    required this.startActionPane,
+    required this.endActionPane,
+    required this.child,
+  });
+  final ActionPane startActionPane;
+  final ActionPane endActionPane;
+  final Widget child;
+  @override
+  State<_HomeSwipeRow> createState() => _HomeSwipeRowState();
+}
+
+class _HomeSwipeRowState extends State<_HomeSwipeRow>
+    with SingleTickerProviderStateMixin {
+  late final SlidableController _controller = SlidableController(this);
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TapRegion(
+    onTapOutside: (_) {
+      if (_controller.ratio != 0) {
+        _controller.close(
+          duration: homeReducedMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 230),
+        );
+      }
+    },
+    child: Slidable(
+      controller: _controller,
+      groupTag: 'hds-home-habits',
+      closeOnScroll: true,
+      startActionPane: widget.startActionPane,
+      endActionPane: widget.endActionPane,
+      child: widget.child,
+    ),
+  );
 }

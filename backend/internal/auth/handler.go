@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"hds.local/backend/internal/syncapi"
 )
 
 type service struct {
@@ -68,6 +69,8 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux := http.NewServeMux()
 	mux.Handle("/", base)
 	mux.HandleFunc("POST /api/v1/auth/register", s.limited(s.register))
+    mux.HandleFunc("POST /api/v1/auth/register/check", s.limited(s.checkRegistrationCode))
+    mux.HandleFunc("POST /api/v1/auth/register/account", s.limited(s.register))
 	mux.HandleFunc("POST /api/v1/auth/register/code", s.limited(s.requestCode("register")))
 	mux.HandleFunc("POST /api/v1/auth/email/code", s.limited(s.requestCode("verify")))
 	mux.HandleFunc("POST /api/v1/auth/email/verify", s.limited(s.verifyEmail))
@@ -80,6 +83,13 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.me)
 	mux.HandleFunc("PATCH /api/v1/auth/me", s.updateProfile)
+	syncapi.Mount(mux, db, func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		c, ok := s.identity(w, r)
+		if !ok {
+			return "", false
+		}
+		return c.Subject, true
+	}, logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
 			w.Header().Set("Cache-Control", "no-store")
@@ -267,9 +277,14 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "register_insert")
 		return
 	}
-	response, err := s.issue(ctx, tx, a)
-	if err != nil {
-		s.internal(w, "register_session")
+    if r.URL.Path == "/api/v1/auth/register/account" {
+        if err = tx.Commit(); err != nil { s.internal(w, "register_commit"); return }
+        reply(w, 201, map[string]string{"status":"registered"})
+        return
+    }
+    response, err := s.issue(ctx, tx, a)
+    if err != nil {
+        s.internal(w, "register_session")
 		return
 	}
 	if tx.Commit() != nil {

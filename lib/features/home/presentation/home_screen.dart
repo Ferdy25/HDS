@@ -1,4 +1,6 @@
+import '../../../core/sync/habit_sync_status.dart';
 import '../../../core/providers/database_providers.dart';
+import 'widgets/liquid_fill_container.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,105 +49,180 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _tile({
-    required IconData icon,
-    required String title,
-    String? subtitle,
-    required VoidCallback onTap,
-    Color color = const Color(0xFF1F1F1F),
-  }) => Material(
-    color: Colors.white,
-    borderRadius: BorderRadius.circular(14),
-    child: InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Icon(icon, color: color, size: 23),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                    ),
-                  ),
-                  if (subtitle != null)
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF515151),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, size: 18),
-          ],
-        ),
-      ),
-    ),
-  );
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFFFFFFF),
-    body: SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(13, 10, 13, 80),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const HomeHeader(),
-            const SizedBox(height: 6),
-            WeeklyDateSelector(
-              selectedDate: selectedDate,
-              onDateSelected: dateContext.selectDate,
-            ),
-            const SizedBox(height: 10),
-            DailyProgressCard(selectedDate: selectedDate),
-            const SizedBox(height: 8),
-            const HomeQuickNotesBoard(),
-            const SizedBox(height: 6),
+  Future<void> _pickDate() async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'Select a day',
+    );
+    if (mounted && selected != null) {
+      dateContext.selectDate(selected);
+    }
+  }
 
-            const SizedBox(height: 6),
-            const RecommendationSection(),
-            const SizedBox(height: 6),
-            _tile(
-              icon: Icons.archive_outlined,
-              title: 'Archived Habits',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ArchiveScreen()),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Today’s Activities (${habitStore.habitsForDate(selectedDate).length})',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF1F1F1F),
+  @override
+  Widget build(BuildContext context) {
+    final sync = ref.watch(habitSyncStatusProvider);
+    final today = DateUtils.isSameDay(selectedDate, DateTime.now());
+    return Scaffold(
+      backgroundColor: homeBackground,
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(1.1, -.95),
+            radius: 1.45,
+            colors: [Color(0xFF513019), homeBackground, Color(0xFF181411)],
+            stops: [0, .52, 1],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  constraints.maxWidth < 350 ? 12 : 14,
+                  6,
+                  constraints.maxWidth < 350 ? 12 : 14,
+                  14,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 620),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        HomeHeader(
+                          onCalendarPressed: _pickDate,
+                          onTodayPressed: today
+                              ? null
+                              : dateContext.resetToToday,
+                        ),
+                        const SizedBox(height: 6),
+                        WeeklyDateSelector(
+                          selectedDate: selectedDate,
+                          onDateSelected: dateContext.selectDate,
+                        ),
+                        const SizedBox(height: 9),
+                        if (sync != null)
+                          ValueListenableBuilder<String>(
+                            valueListenable: sync.status,
+                            builder: (context, status, child) {
+                              if (!const {
+                                'remote_apply_pending',
+                                'remote_review_required',
+                                'remote_apply_failed',
+                                'remote_record_invalid',
+                                'version_conflict_pending',
+                                'mutation_blocked',
+                                'remote_policy_incompatible',
+                                'local_identity_blocked',
+                                'authentication_required',
+                              }.contains(status)) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Material(
+                                  color: const Color(0xFF38291E),
+                                  borderRadius: BorderRadius.circular(15),
+                                  child: ListTile(
+                                    leading: const Icon(
+                                      Icons.sync_problem,
+                                      color: homeHighlight,
+                                    ),
+                                    title: Text(
+                                      habitSyncLabel(status),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    trailing: const Icon(
+                                      Icons.chevron_right,
+                                      color: homeHighlight,
+                                    ),
+                                    onTap: () => showDialog<void>(
+                                      context: context,
+                                      builder: (_) =>
+                                          HabitSyncDialog(control: sync),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        DailyProgressCard(selectedDate: selectedDate),
+                        const SizedBox(height: 4),
+                        const HomeQuickNotesBoard(),
+                        const SizedBox(height: 10),
+                        const RecommendationSection(),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                "${today ? 'Today’s' : MaterialLocalizations.of(context).formatShortDate(selectedDate)} Activities (${habitStore.habitsForDate(selectedDate).length})",
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        TodayHabitSection(selectedDate: selectedDate),
+                        InkWell(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ArchiveScreen(),
+                            ),
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.archive_outlined,
+                                  color: Color(0xFFCACACA),
+                                  size: 17,
+                                ),
+                                SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    'Archived Habits',
+                                    style: TextStyle(
+                                      color: Color(0xFFD0D0D0),
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right,
+                                  color: Color(0xFFCACACA),
+                                  size: 19,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                const Icon(Icons.format_list_bulleted, size: 19),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TodayHabitSection(selectedDate: selectedDate),
-          ],
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

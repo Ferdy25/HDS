@@ -1,3 +1,5 @@
+import '../../../focus/data/focus_lock_platform.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/database/habit_store_persistence.dart';
@@ -30,11 +32,13 @@ final accountabilityViewModelProvider = Provider<AccountabilityViewModel>(
     return AccountabilityViewModel(
       ref.watch(accountabilityRepositoryProvider),
       ref.watch(habitStorePersistenceProvider),
+      platform: ref.watch(focusLockPlatformProvider),
     );
   },
   dependencies: [
     accountabilityRepositoryProvider,
     habitStorePersistenceProvider,
+    focusLockPlatformProvider,
   ],
 );
 
@@ -65,9 +69,14 @@ class AccountabilityViewModel {
   final AccountabilityRepository repository;
   final HabitStorePersistence persistence;
 
+  final FocusLockPlatform platform;
   bool _busy = false;
 
-  AccountabilityViewModel(this.repository, this.persistence);
+  AccountabilityViewModel(
+    this.repository,
+    this.persistence, {
+    this.platform = const FocusLockPlatform(),
+  });
 
   AccountabilityTarget? _liveTarget(String id, DateTime date) {
     final store = persistence.store;
@@ -112,6 +121,11 @@ class AccountabilityViewModel {
         current = await repository.readStatus(live);
       }
 
+      if (live.highPriority &&
+          (action == AccountabilityAction.start ||
+              action == AccountabilityAction.recover)) {
+        return 'High priority starts automatically at its scheduled time.';
+      }
       if (action == AccountabilityAction.start) {
         if (current == AccountabilityStatus.missed) {
           if (!AccountabilityPolicy.canRecover(live, now)) {
@@ -179,6 +193,38 @@ class AccountabilityViewModel {
         return success ? null : 'Unable to complete habit.';
       }
 
+      if (action == AccountabilityAction.start ||
+          action == AccountabilityAction.recover) {
+        final settings = persistence.store.executionSettingsFor(live.snapshot);
+        // The timer may start early, but may not occupy a scheduled High session.
+        final finish = now.add(
+          Duration(minutes: AccountabilityPolicy.focusDuration(live.snapshot)),
+        );
+        final statuses = await repository.watchStatuses().first;
+        for (final habit in persistence.store.habitsForDate(now)) {
+          if (habit['id'] == live.occurrenceId ||
+              habit['priority'] != 'High' ||
+              (habit['isOccurrence'] == true &&
+                  !persistence.store.recurringHabits.any(
+                    (m) => m['id'] == habit['masterId'],
+                  )) ||
+              !AccountabilityPolicy.isPending(statusFromMap(habit, statuses))) {
+            continue;
+          }
+          final other = AccountabilityTarget.fromHabit(habit, now);
+          if (other.startAt != null &&
+              other.endAt != null &&
+              other.endAt!.isAfter(now) &&
+              other.startAt!.isBefore(finish)) {
+            return 'This session would overlap a High priority habit.';
+          }
+        }
+        if (FocusLockPlatform.supported && settings['appLockEnabled'] == true) {
+          final problem = await platform.readinessProblem();
+          if (problem != null) return problem;
+        }
+      }
+
       final success = await repository.transition(live, action);
 
       return success ? null : 'Habit status has changed.';
@@ -187,12 +233,105 @@ class AccountabilityViewModel {
     }
   }
 
+  Future<void> autoStartHigh() async {
+    if (_busy) return;
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    final due = <AccountabilityTarget>[];
+    for (final habit in persistence.store.habitsForDate(day)) {
+      final id = habit['id']?.toString();
+      if (id == null || habit['priority'] != 'High') continue;
+      final target = _liveTarget(id, day);
+      if (target != null && AccountabilityPolicy.shouldAutoStart(target, now)) {
+        due.add(target);
+      }
+    }
+    if (due.isEmpty) return;
+    due.sort((a, b) => a.startAt!.compareTo(b.startAt!));
+    _busy = true;
+    try {
+      for (final target in due) {
+        if (!AccountabilityPolicy.isPending(
+          await repository.readStatus(target),
+        )) {
+          continue;
+        }
+        if (FocusLockPlatform.supported &&
+            await platform.readinessProblem() != null) {
+          return;
+        }
+        if (await repository.transition(target, AccountabilityAction.start)) {
+          return;
+        }
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _applyNativeHighCompletions() async {
+    if (!FocusLockPlatform.supported) return;
+    final reports = await platform.autoHighCompleted();
+    final acknowledged = <String>[];
+    for (final report in reports.whereType<Map>()) {
+      final id = report['id'];
+      final start = report['start'];
+      final end = report['end'];
+      if (id is! String || start is! int || end is! int || end <= start) {
+        continue;
+      }
+      final plannedStart = DateTime.fromMillisecondsSinceEpoch(start);
+      final plannedEnd = DateTime.fromMillisecondsSinceEpoch(end);
+      final target = _liveTarget(id, plannedStart);
+      if (target == null ||
+          !target.highPriority ||
+          target.startAt != plannedStart ||
+          target.endAt != plannedEnd) {
+        acknowledged.add(id);
+        continue;
+      }
+      final status = await repository.readStatus(target);
+      if (!AccountabilityPolicy.isPending(status)) {
+        acknowledged.add(id);
+        continue;
+      }
+      final statuses = await repository.watchStatuses().first;
+      if (statuses.values.any(AccountabilityPolicy.isActive)) break;
+      if (!await repository.transition(
+        target,
+        AccountabilityAction.start,
+        verifiedNativeEnd: plannedEnd,
+      )) {
+        continue;
+      }
+      final saved = await persistence.commitProjection(
+        write: (save) => repository.transition(
+          target,
+          AccountabilityAction.complete,
+          writeProjection: save,
+        ),
+        apply: () => persistence.store.applyAccountabilityProjection(
+          target.occurrenceId,
+          target.date,
+          completed: true,
+        ),
+      );
+      if (saved) acknowledged.add(id);
+    }
+    await platform.acknowledgeAutoHigh(acknowledged);
+  }
+
   Future<void> reconcile() async {
     if (_busy) return;
 
     _busy = true;
 
     try {
+      try {
+        await _applyNativeHighCompletions();
+      } catch (_) {
+        /* Native report unavailable: retain normal local reconciliation. */
+      }
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
 
@@ -218,6 +357,11 @@ class AccountabilityViewModel {
             continue;
           }
 
+          if (target.highPriority &&
+              target.endAt != null &&
+              now.difference(target.endAt!) < const Duration(seconds: 3)) {
+            continue;
+          }
           await repository.transition(target, AccountabilityAction.markMissed);
         }
 

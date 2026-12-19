@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../../core/providers/database_providers.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,13 @@ import 'habit_outcome_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../../home/presentation/home_screen.dart';
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+import '../../focus/presentation/standalone_tool_screen.dart';
+import '../../focus/presentation/focus_session_host.dart'
+    show FocusSessionIsland;
+import '../../focus/data/standalone_session_repository.dart';
+import '../../focus/data/focus_session_providers.dart';
+import '../../focus/domain/standalone_session.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/presentation/create_habit_screen.dart';
 
@@ -24,8 +33,6 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   late final DateContextStore dateContext = ref.read(workspaceDateProvider);
 
   int _selectedIndex = 0;
-
-  static const Color primaryColor = Color(0xFFC44F00);
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -63,7 +70,10 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => CreateHabitScreen(selectedDate: selectedDate),
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: CreateHabitScreen(selectedDate: selectedDate),
+        ),
       ),
     );
   }
@@ -73,44 +83,110 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     await openNewNotebook(context, date: dateContext.selectedDate);
   }
 
+  void _openStandalone(bool appLock) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: StandaloneToolScreen(appLock: appLock),
+        ),
+      ),
+    );
+  }
+
   void _showCreateMenu() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      backgroundColor: homeBackground,
+      showDragHandle: true,
+      elevation: 16,
+      clipBehavior: Clip.antiAlias,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Create New',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 20),
-                _CreateMenuItem(
-                  icon: Icons.check_circle_outline_rounded,
-                  title: 'Create Habit',
-                  subtitle: 'Build a new habit',
-                  onTap: _openCreateHabit,
-                ),
-                const SizedBox(height: 12),
-                _CreateMenuItem(
-                  icon: Icons.edit_note_rounded,
-                  title: 'Daily Journal',
-                  subtitle: 'Write about your day',
-                  onTap: _openJournal,
-                ),
-              ],
+      builder: (sheetContext) => Theme(
+        data: hdsDarkTheme(sheetContext),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.topRight,
+              radius: 1.22,
+              colors: [Color(0xFF49301D), homeBackground],
             ),
           ),
-        );
-      },
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Create New',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: hdsInk,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _CreateMenuItem(
+                        icon: Icons.check_circle_outline_rounded,
+                        title: 'Create Habit',
+                        subtitle: 'Build a new habit',
+                        onTap: _openCreateHabit,
+                      ),
+                      const SizedBox(height: 4),
+                      _CreateMenuItem(
+                        icon: Icons.edit_note_rounded,
+                        title: 'Daily Journal',
+                        subtitle: 'Write about your day',
+                        onTap: _openJournal,
+                      ),
+                      const SizedBox(height: 12),
+                      const Divider(height: 1),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _QuickTool(
+                            icon: Icons.lock_outline,
+                            label: 'App Lock',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              _openStandalone(true);
+                            },
+                          ),
+                          _QuickTool(
+                            icon: Icons.bedtime_outlined,
+                            label: 'Quiet Hours',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              unawaited(showQuietHoursSettings(context));
+                            },
+                          ),
+                          _QuickTool(
+                            icon: Icons.timer_outlined,
+                            label: 'Focus Timer',
+                            onTap: () {
+                              Navigator.pop(sheetContext);
+                              _openStandalone(false);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -119,39 +195,37 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     required String label,
     required int index,
   }) {
-    final bool selected = _selectedIndex == index;
-
+    final selected = _selectedIndex == index;
     return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            _selectedIndex = index;
-          });
-        },
-        behavior: HitTestBehavior.opaque,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 21,
-              color: selected
-                  ? const Color(0xFFC44F00)
-                  : const Color(0xFF515151),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: InkWell(
+          onTap: () => setState(() => _selectedIndex = index),
+          borderRadius: BorderRadius.circular(30),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 1),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 20, color: Colors.white),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Colors.white,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 9,
-                color: selected
-                    ? const Color(0xFFC44F00)
-                    : const Color(0xFF515151),
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -159,78 +233,138 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final motion = homeReducedMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
     return Scaffold(
-      body: IndexedStack(index: _selectedIndex, children: _screens),
+      backgroundColor: _selectedIndex != 3
+          ? homeBackground
+          : Theme.of(context).scaffoldBackgroundColor,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          IndexedStack(
+            index: _selectedIndex,
+            children: [
+              for (var i = 0; i < _screens.length; i++)
+                TickerMode(
+                  enabled: i == _selectedIndex,
+                  child: RepaintBoundary(child: _screens[i]),
+                ),
+            ],
+          ),
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 2,
+            left: 10,
+            right: 10,
+            child: _StandaloneIsland(onOpen: () => _openStandalone(false)),
+          ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-          child: SizedBox(
-            height: 64,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(40),
-                  ),
-                  child: Row(
-                    children: [
-                      _navItem(
-                        icon: Icons.home_rounded,
-                        label: 'Home',
-                        index: 0,
-                      ),
-
-                      _navItem(
-                        icon: Icons.bar_chart_rounded,
-                        label: 'Analytics',
-                        index: 1,
-                      ),
-
-                      const Expanded(child: SizedBox()),
-
-                      _navItem(
-                        icon: Icons.history_rounded,
-                        label: 'History',
-                        index: 2,
-                      ),
-
-                      _navItem(
-                        icon: Icons.person_outline_rounded,
-                        label: 'Profile',
-                        index: 3,
-                      ),
-                    ],
-                  ),
-                ),
-
-                Positioned(
-                  top: -24,
-                  child: GestureDetector(
-                    onTap: _showCreateMenu,
-                    child: Container(
-                      width: 62,
-                      height: 62,
-                      decoration: BoxDecoration(
-                        color: primaryColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 4),
-                      ),
-                      child: const Icon(
-                        Icons.add_rounded,
-                        color: Colors.white,
-                        size: 32,
+          padding: const EdgeInsets.fromLTRB(12, 3, 12, 5),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cell = (constraints.maxWidth - 8) / 5;
+              final slot = _selectedIndex < 2
+                  ? _selectedIndex
+                  : _selectedIndex + 1;
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(38),
+                    child: RepaintBoundary(
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF3D3733), homeGlass],
+                          ),
+                          borderRadius: BorderRadius.circular(38),
+                          border: Border.all(color: const Color(0xFF505052)),
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            AnimatedPositioned(
+                              duration: motion,
+                              curve: Curves.easeInOutCubic,
+                              left: cell * slot + 2,
+                              width: cell - 4,
+                              top: 1,
+                              bottom: 1,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(30),
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xFFD66B06),
+                                      Color(0xFFA84600),
+                                    ],
+                                  ),
+                                  border: Border.all(color: homeHighlight),
+                                ),
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                _navItem(
+                                  icon: Icons.home_outlined,
+                                  label: 'Home',
+                                  index: 0,
+                                ),
+                                _navItem(
+                                  icon: Icons.bar_chart_rounded,
+                                  label: 'Analytics',
+                                  index: 1,
+                                ),
+                                const Expanded(child: SizedBox(height: 52)),
+                                _navItem(
+                                  icon: Icons.auto_stories_outlined,
+                                  label: 'Library',
+                                  index: 2,
+                                ),
+                                _navItem(
+                                  icon: Icons.person_outline_rounded,
+                                  label: 'Profile',
+                                  index: 3,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Material(
+                    color: homeOrange,
+                    shape: const CircleBorder(
+                      side: BorderSide(color: homeHighlight),
+                    ),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _showCreateMenu,
+                      child: const SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: Icon(
+                            Icons.add_rounded,
+                            color: Color(0xFF252525),
+                            size: 30,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -256,18 +390,36 @@ class _CreateMenuItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF3C3633), homeGlass],
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0xFF09090A),
+              blurRadius: 7,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             Container(
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: const Color(0xFFD0B9FF),
+                gradient: const LinearGradient(
+                  colors: [hdsSelected, homeGlass],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, color: const Color(0xFFC44F00)),
+              child: Icon(icon, color: homeHighlight),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -277,6 +429,7 @@ class _CreateMenuItem extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
+                      color: hdsInk,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
@@ -284,15 +437,67 @@ class _CreateMenuItem extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: const TextStyle(color: Colors.grey, fontSize: 13),
+                    style: const TextStyle(color: hdsMuted, fontSize: 13),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+            const Icon(Icons.chevron_right_rounded, color: hdsMuted),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _QuickTool extends StatelessWidget {
+  const _QuickTool({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: label,
+    child: Material(
+      color: hdsField,
+      elevation: 7,
+      shadowColor: Colors.black,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: SizedBox(
+          width: 54,
+          height: 54,
+          child: Icon(icon, color: homeHighlight, size: 26),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Only this small subtree listens to the second clock; the home page and nav
+/// do not repaint for a standalone timer. Habit Focus always takes precedence.
+class _StandaloneIsland extends ConsumerWidget {
+  const _StandaloneIsland({required this.onOpen});
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final habit = ref.watch(activeFocusSessionProvider).asData?.value;
+    final standalone = ref.watch(standaloneFocusProvider).asData?.value;
+    if (habit != null || standalone == null) return const SizedBox.shrink();
+    final now =
+        ref.watch(focusProgressClockProvider).asData?.value ?? DateTime.now();
+    if (!standalone.activeAt(now)) return const SizedBox.shrink();
+    return FocusSessionIsland(
+      title: 'Focus Timer',
+      time: StandaloneSession.format(standalone.displayAt(now)),
+      onBreak: false,
+      onOpen: onOpen,
     );
   }
 }

@@ -26,13 +26,21 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   late final FocusLockPlatform _platform;
   Timer? _timer;
   bool _busy = false;
+  bool _queued = false;
   bool _nativeMissing = false;
   String? _last;
+  VoidCallback? _removeStoreListener;
   @override
   void initState() {
     super.initState();
     _platform = ref.read(focusLockPlatformProvider);
     WidgetsBinding.instance.addObserver(this);
+    final store = ref.read(accountabilityViewModelProvider).persistence.store;
+    void changed() => Timer.run(() {
+      if (mounted) unawaited(_sync());
+    });
+    store.addListener(changed);
+    _removeStoreListener = () => store.removeListener(changed);
     _timer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(_sync()),
@@ -49,7 +57,11 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
   }
 
   Future<void> _sync() async {
-    if (!mounted || _busy || _nativeMissing || !FocusLockPlatform.supported) {
+    if (_busy) {
+      _queued = true;
+      return;
+    }
+    if (!mounted || _nativeMissing || !FocusLockPlatform.supported) {
       return;
     }
     _busy = true;
@@ -64,6 +76,7 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
       final today = DateTime(now.year, now.month, now.day);
       final store = vm.persistence.store;
       final windows = <Map<String, Object>>[];
+      final autoHigh = <Map<String, Object>>[];
       for (final day in [
         today,
         DateTime(today.year, today.month, today.day + 1),
@@ -73,29 +86,41 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
               !store.recurringHabits.any((m) => m['id'] == h['masterId'])) {
             continue;
           }
-          if (store.executionSettingsFor(h)['antiInterventionEnabled'] !=
-              true) {
-            continue;
-          }
-          if (!AccountabilityPolicy.isPending(statusFromMap(h, statuses))) {
-            continue;
-          }
           final t = AccountabilityTarget.fromHabit(h, day);
+          final status = statusFromMap(h, statuses);
+          final pending = AccountabilityPolicy.isPending(status);
+          // Keep the native schedule through the pending -> active handoff.
+          // Terminal or cancelled occurrences must never be re-armed.
+          if (!pending &&
+              !(t.highPriority && status == AccountabilityStatus.inProgress)) {
+            continue;
+          }
           final start = t.startAt, end = t.endAt;
-          if (start == null || end == null || !end.isAfter(now)) continue;
-          windows.add({
+          if (start == null || end == null) continue;
+          final window = <String, Object>{
             'id': t.occurrenceId,
             'habitId': t.habitId,
             'title': t.snapshot['title']?.toString() ?? 'Habit',
             'start': start.millisecondsSinceEpoch,
             'end': end.millisecondsSinceEpoch,
-          });
+          };
+          if (pending &&
+              end.isAfter(now) &&
+              store.executionSettingsFor(h)['antiInterventionEnabled'] ==
+                  true) {
+            windows.add(window);
+          }
+          if (t.highPriority &&
+              end.isAfter(now.subtract(const Duration(seconds: 3)))) {
+            autoHigh.add(window);
+          }
         }
       }
       windows.sort((a, b) => (a['start'] as int).compareTo(b['start'] as int));
       final running = active.value?.endsAt.millisecondsSinceEpoch ?? 0;
-      final fingerprint = jsonEncode([running, windows]);
+      final fingerprint = jsonEncode([running, windows, autoHigh]);
       if (_last != fingerprint) {
+        await _platform.syncAutoHigh(autoHigh);
         await _platform.syncIntervention(windows, running);
         _last = fingerprint;
       }
@@ -131,12 +156,17 @@ class _InterventionMonitorState extends ConsumerState<InterventionMonitor>
       _last = null;
     } finally {
       _busy = false;
+      if (_queued && mounted) {
+        _queued = false;
+        scheduleMicrotask(_sync);
+      }
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _removeStoreListener?.call();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

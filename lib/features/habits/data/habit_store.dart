@@ -1,6 +1,13 @@
+import 'dart:convert';
+
+import '../domain/habit_execution_policy.dart';
+
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../schedule/data/schedule_conflict_engine.dart';
+import '../domain/habit_execution_scope.dart';
 
 class HabitStore extends ChangeNotifier {
   HabitStore({bool seed = true}) {
@@ -94,16 +101,18 @@ class HabitStore extends ChangeNotifier {
   /// deleted = deleted occurrence
   final Map<String, String> _occurrenceExceptions = {};
 
-  static int _idCounter = 0;
+  static final _idRandom = Random.secure();
 
   // =========================================================
   // ID & DATE HELPERS
   // =========================================================
 
   String _generateId() {
-    _idCounter++;
-
-    return 'habit-${DateTime.now().microsecondsSinceEpoch}-$_idCounter';
+    final suffix = List.generate(
+      16,
+      (_) => _idRandom.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    return 'habit-$suffix';
   }
 
   String dateKey(DateTime date) {
@@ -598,6 +607,7 @@ class HabitStore extends ChangeNotifier {
       'focusEnabled',
       'appLockEnabled',
       'antiInterventionEnabled',
+      ...HabitExecutionScope.keys.values,
     ]) {
       if (targetHabit.containsKey(field)) {
         editedTarget[field] = targetHabit[field];
@@ -635,6 +645,7 @@ class HabitStore extends ChangeNotifier {
           'focusEnabled',
           'appLockEnabled',
           'antiInterventionEnabled',
+          ...HabitExecutionScope.keys.values,
         ])
           if (editedTarget.containsKey(key)) key: editedTarget[key],
       };
@@ -843,14 +854,15 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['reminderEnabled'] != false;
+          return master['priority'] == 'High' ||
+              master['reminderEnabled'] != false;
         }
       }
 
       return false;
     }
 
-    return habit['reminderEnabled'] != false;
+    return habit['priority'] == 'High' || habit['reminderEnabled'] != false;
   }
 
   bool setHabitReminderEnabled(
@@ -865,6 +877,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (habit['priority'] == 'High' && !enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -898,14 +911,14 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['focusEnabled'] == true;
+          return true;
         }
       }
 
       return false;
     }
 
-    return habit['focusEnabled'] == true;
+    return true;
   }
 
   bool setHabitFocusEnabled(String occurrenceId, DateTime date, bool enabled) {
@@ -916,6 +929,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (!enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -949,14 +963,15 @@ class HabitStore extends ChangeNotifier {
 
       for (final master in recurringHabits) {
         if (master['id']?.toString() == masterId) {
-          return master['appLockEnabled'] == true;
+          return master['priority'] == 'High' ||
+              master['appLockEnabled'] == true;
         }
       }
 
       return false;
     }
 
-    return habit['appLockEnabled'] == true;
+    return habit['priority'] == 'High' || habit['appLockEnabled'] == true;
   }
 
   bool setHabitAppLockEnabled(
@@ -971,6 +986,7 @@ class HabitStore extends ChangeNotifier {
     if (index == -1) return false;
 
     final habit = day[index];
+    if (habit['priority'] == 'High' && !enabled) return false;
 
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId']?.toString();
@@ -1009,14 +1025,10 @@ class HabitStore extends ChangeNotifier {
       }
     }
     source.addAll(habit);
-    final high = source['priority'] == 'High';
-    final focus = high || source['focusEnabled'] == true;
-    return {
-      'reminderEnabled': source['reminderEnabled'] != false,
-      'focusEnabled': focus,
-      'appLockEnabled': high || (focus && source['appLockEnabled'] == true),
-      'antiInterventionEnabled': focus,
-    };
+    return HabitExecutionPolicy.effective(
+      source,
+      source['priority']?.toString() ?? 'Low',
+    );
   }
 
   bool setExecutionSettings(
@@ -1037,6 +1049,9 @@ class HabitStore extends ChangeNotifier {
         'antiInterventionEnabled',
       ])
         if (values.containsKey(key)) key: values[key] == true,
+      for (final entry in HabitExecutionScope.keys.entries)
+        if (values.containsKey(entry.value))
+          entry.value: HabitExecutionScope.read(values, entry.key),
     };
     if (habit['isOccurrence'] == true) {
       final masterId = habit['masterId'];
@@ -1396,6 +1411,33 @@ class HabitStore extends ChangeNotifier {
       return false;
     }
 
+    // Where a field is explicitly edited for the whole series, discard
+    // only that field's dated overrides. Keep completion and exceptions.
+    final changed = updated.keys
+        .where((key) => updated[key] != master[key])
+        .toSet();
+    if (changed.any(
+      (key) => ['startHour', 'startMinute', 'duration'].contains(key),
+    )) {
+      changed.addAll([
+        'startHour',
+        'startMinute',
+        'duration',
+        'endHour',
+        'endMinute',
+        'scheduleMode',
+      ]);
+    }
+    for (final id
+        in _scheduleOverrides.keys
+            .where((key) => key.startsWith('${habitId}__'))
+            .toList()) {
+      final delta = _scheduleOverrides[id]!;
+      delta.removeWhere((key, _) => changed.contains(key));
+      if (delta.isEmpty) {
+        _scheduleOverrides.remove(id);
+      }
+    }
     recurringHabits[index] = updated;
     // Materialized occurrence caches are derived from the master. Remove stale
     // cached instances so weekday/title/time edits are reflected on reload.
@@ -1694,6 +1736,7 @@ class HabitStore extends ChangeNotifier {
               'focusEnabled',
               'appLockEnabled',
               'antiInterventionEnabled',
+              ...HabitExecutionScope.keys.values,
             ])
               if (edited.containsKey(key)) key: edited[key],
           });
@@ -1724,11 +1767,34 @@ class HabitStore extends ChangeNotifier {
               'focusEnabled',
               'appLockEnabled',
               'antiInterventionEnabled',
+              ...HabitExecutionScope.keys.values,
             ])
               if (edited.containsKey(key)) key: edited[key],
           };
 
-          _scheduleOverrides[id] = Map<String, dynamic>.from(changes);
+          final delta = <String, dynamic>{...?_scheduleOverrides[id]};
+          for (final entry in changes.entries) {
+            if (master[entry.key] == entry.value) {
+              delta.remove(entry.key);
+            } else {
+              delta[entry.key] = entry.value;
+            }
+          }
+          // A shared flag and its scope travel together, even if the value
+          // happens to match the parent habit's default on this device.
+          for (final pair in HabitExecutionScope.keys.entries) {
+            if ((delta.containsKey(pair.key) ||
+                    delta.containsKey(pair.value)) &&
+                edited[pair.key] is bool) {
+              delta[pair.key] = edited[pair.key];
+              delta[pair.value] = HabitExecutionScope.read(edited, pair.key);
+            }
+          }
+          if (delta.isEmpty) {
+            _scheduleOverrides.remove(id);
+          } else {
+            _scheduleOverrides[id] = delta;
+          }
 
           final occurrence = habitsForDate(d)
               .firstWhere((h) => h['id']?.toString() == id);
@@ -1996,6 +2062,38 @@ class HabitStore extends ChangeNotifier {
       _occurrenceExceptions[deletedId] = 'deleted';
     }
     notifyListeners();
+  }
+
+  // Only omit a day when a clean store would produce the exact same rows,
+  // in the same order. Keep every mixed day, override and local-only field.
+  Map<String, dynamic> compactPersistenceSnapshot() {
+    final snapshot = exportPersistenceSnapshot();
+    final compact = <String, List<Map<String, dynamic>>>{};
+    final replay = HabitStore(seed: false)
+      ..restorePersistenceSnapshot({
+        ...snapshot,
+        'habitsByDate': <String, dynamic>{},
+      });
+    for (final entry in habitsByDate.entries) {
+      final rows = entry.value;
+      if (rows.isEmpty) {
+        continue;
+      }
+      if (rows.every((r) => r['isOccurrence'] == true)) {
+        final date = DateTime.tryParse(entry.key);
+        if (date != null && dateKey(date) == entry.key) {
+          final expected = replay.habitsForDate(date);
+          final identicalRows = jsonEncode(expected) == jsonEncode(rows);
+          replay.habitsByDate.remove(entry.key);
+          if (identicalRows) {
+            continue;
+          }
+        }
+      }
+      compact[entry.key] = rows;
+    }
+    replay.dispose();
+    return {...snapshot, 'habitsByDate': compact};
   }
 
   /// DB-2 Stage 1 snapshot export. JSON-compatible representation of store state.

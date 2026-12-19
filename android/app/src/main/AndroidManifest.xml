@@ -6,9 +6,9 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
 
     <application
-        android:label="hds"
+        android:label="HDS"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/hds_book">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -18,6 +18,7 @@ class AccountabilityMonitor extends ConsumerStatefulWidget {
 class _AccountabilityMonitorState extends ConsumerState<AccountabilityMonitor>
     with WidgetsBindingObserver {
   Timer? _timer;
+  Timer? _startTimer;
 
   @override
   void initState() {
@@ -29,6 +30,10 @@ class _AccountabilityMonitorState extends ConsumerState<AccountabilityMonitor>
       if (mounted) unawaited(_tick());
     });
 
+    _startTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(_autoStart()),
+    );
     _timer = Timer.periodic(
       const Duration(seconds: 30),
       (_) => unawaited(_tick()),
@@ -39,9 +44,19 @@ class _AccountabilityMonitorState extends ConsumerState<AccountabilityMonitor>
     if (!mounted) return;
 
     try {
-      await ref.read(accountabilityViewModelProvider).reconcile();
+      await ref.read(accountabilityViewModelProvider).autoStartHigh();
+      if (mounted) await ref.read(accountabilityViewModelProvider).reconcile();
     } catch (error) {
       debugPrint('Accountability reconciliation failed: $error');
+    }
+  }
+
+  Future<void> _autoStart() async {
+    if (!mounted) return;
+    try {
+      await ref.read(accountabilityViewModelProvider).autoStartHigh();
+    } catch (error) {
+      debugPrint('Automatic focus start: $error');
     }
   }
 
@@ -55,6 +70,7 @@ class _AccountabilityMonitorState extends ConsumerState<AccountabilityMonitor>
   @override
   void dispose() {
     _timer?.cancel();
+    _startTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

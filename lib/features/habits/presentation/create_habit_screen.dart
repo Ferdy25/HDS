@@ -1,9 +1,12 @@
+import '../../focus/data/focus_session_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'widgets/habit_palette.dart';
-import 'widgets/habit_wheel_time_picker.dart';
+import '../../home/presentation/widgets/hds_dark_theme.dart';
+import '../../focus/data/focus_lock_platform.dart';
+import 'widgets/habit_time_panel.dart';
 
 import 'package:flutter/material.dart';
 
@@ -28,7 +31,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
       .read(habitStorePersistenceProvider)
       .store;
 
-  static const Color primaryColor = HabitPalette.accent;
+  static const Color primaryColor = homeOrange;
 
   final TextEditingController _titleController = TextEditingController();
 
@@ -126,7 +129,9 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
 
   int get _startMinutes => _startTime.hour * 60 + _startTime.minute;
 
-  int get _endMinutes => _endTime.hour * 60 + _endTime.minute;
+  int get _endMinutes => _endTime.hour == 0 && _endTime.minute == 0
+      ? 1440
+      : _endTime.hour * 60 + _endTime.minute;
 
   int? get _duration {
     if (_scheduleMode == 'Duration') {
@@ -189,7 +194,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
       style: TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,
-        color: HabitPalette.ink,
+        color: hdsInk,
       ),
     ),
     const SizedBox(height: 8),
@@ -200,7 +205,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         style: const TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w600,
-          color: HabitPalette.ink,
+          color: hdsInk,
         ),
         decoration: const InputDecoration(
           hintText: 'e.g. Read 10 pages',
@@ -230,67 +235,24 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
       const SizedBox(height: 12),
       const Text(
         'No end date means the habit repeats on your selected days.',
-        style: TextStyle(color: HabitPalette.muted, fontSize: 13),
+        style: TextStyle(color: hdsMuted, fontSize: 13),
       ),
     ],
   ];
 
   List<Widget> _timeFields() => [
-    _buildLabel('Schedule Mode'),
-    _buildScheduleModeSelector(),
-
-    const SizedBox(height: 20),
-
-    _buildLabel('Start Time'),
-    _buildTimeSelector(
-      time: _startTime,
-      onTap: _selectStartTime,
-      icon: Icons.access_time_rounded,
+    HabitTimePanel(
+      start: _startMinutes,
+      minutes: _duration ?? 1,
+      mode: _scheduleMode,
+      onApply: (start, minutes, mode) => setState(() {
+        _startTime = TimeOfDay(hour: start ~/ 60, minute: start % 60);
+        final end = start + minutes;
+        _endTime = TimeOfDay(hour: (end ~/ 60) % 24, minute: end % 60);
+        _durationController.text = minutes.toString();
+        _scheduleMode = mode;
+      }),
     ),
-
-    const SizedBox(height: 20),
-
-    if (_scheduleMode == 'Duration') ...[
-      _buildLabel('Duration (minutes)'),
-      _buildField(
-        child: TextField(
-          controller: _durationController,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            hintText: '60',
-            border: InputBorder.none,
-          ),
-          onChanged: (_) {
-            setState(() {
-              final duration = int.tryParse(_durationController.text);
-
-              if (duration != null &&
-                  duration > 0 &&
-                  _startMinutes + duration <= 1440) {
-                final total = _startMinutes + duration;
-
-                _endTime = TimeOfDay(
-                  hour: (total ~/ 60) % 24,
-                  minute: total % 60,
-                );
-              }
-            });
-          },
-        ),
-      ),
-    ] else ...[
-      _buildLabel('End Time'),
-      _buildTimeSelector(
-        time: _endTime,
-        onTap: _selectEndTime,
-        icon: Icons.flag_rounded,
-      ),
-
-      const SizedBox(height: 12),
-
-      _buildDurationPreview(),
-    ],
-    const SizedBox(height: 16),
     _buildValidationMessages(),
   ];
 
@@ -316,17 +278,19 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   ];
 
   Future<void> _showSavedHabit(String action, String date) async {
+    final persistence = ref.read(habitStorePersistenceProvider);
+    await persistence.flush();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: homeGlass,
         elevation: 0,
-        surfaceTintColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         icon: const Icon(
           Icons.check_circle_outline,
-          color: HabitPalette.green,
+          color: Color(0xFF8FD9A6),
           size: 38,
         ),
         title: Text(action, textAlign: TextAlign.center),
@@ -339,260 +303,93 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w600,
-                color: HabitPalette.ink,
+                color: hdsInk,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               date,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: HabitPalette.muted),
+              style: const TextStyle(fontSize: 14, color: hdsMuted),
             ),
           ],
         ),
         actions: [
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: HabitPalette.accent,
+              backgroundColor: homeOrange,
               elevation: 0,
             ),
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('OK'),
+            child: const Text('Done'),
           ),
         ],
       ),
     );
   }
 
-  int _wizardStep = 0;
-  static const _wizardTitles = [
-    'Habit & category',
-    'Schedule',
-    'Time & duration',
-    'Priority & settings',
-    'Review',
-  ];
-
-  void _nextWizardStep() {
-    if (_isSaving) return;
-    if (_wizardStep == 0 && _titleController.text.trim().isEmpty) {
-      _showMessage('Enter a habit title.');
-      return;
-    }
-    if (_wizardStep == 1 && _repeat == 'Custom') {
-      if (_selectedWeekdays.isEmpty) {
-        _showMessage('Select at least one day.');
-        return;
-      }
-      if (_endDate != null && _effectiveStartDate.isAfter(_endDate!)) {
-        _showMessage('No selected weekday falls inside this date range.');
-        return;
-      }
-    }
-    if (_wizardStep == 2 &&
-        (_duration == null || _duration! <= 0 || _crossesMidnight)) {
-      _showMessage('Choose a valid time and duration within the same day.');
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    if (_wizardStep < 4) setState(() => _wizardStep++);
-  }
-
-  void _previousWizardStep() {
-    if (_isSaving || _wizardStep == 0) return;
-    FocusScope.of(context).unfocus();
-    setState(() => _wizardStep--);
-  }
-
-  String _summaryDate() => _repeat == 'Once'
-      ? _formatDate(_effectiveStartDate)
-      : '${_formatDate(_effectiveStartDate)}${_endDate == null ? '' : ' – ${_formatDate(_endDate!)}'}';
-  List<Widget> _reviewFields() {
-    final values = normalizeHabitSettings(_executionSettings, _priority);
-    return [
-      Text(
-        _titleController.text.trim(),
-        style: const TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-          color: HabitPalette.ink,
-        ),
-      ),
-      const SizedBox(height: 14),
-      for (final entry in <(String, String)>[
-        ('Category', _category),
-        ('Repeat', _repeat),
-        ('Date', _summaryDate()),
-        if (_repeat == 'Custom')
-          (
-            'Days',
-            (List<int>.from(
-              _selectedWeekdays,
-            )..sort()).map((d) => _weekdayLabels[d - 1]).join(', '),
-          ),
-        ('Start time', _startTime.format(context)),
-        ('Duration', '${_duration ?? 0} min'),
-        if (_scheduleMode == 'End Time') ('End time', _endTime.format(context)),
-        ('Priority', _priority),
-        ('Reminder', values['reminderEnabled'] == true ? 'On' : 'Off'),
-        ('Focus session', values['focusEnabled'] == true ? 'On' : 'Off'),
-        ('App lock', values['appLockEnabled'] == true ? 'On' : 'Off'),
-        (
-          'Anti-intervention',
-          values['focusEnabled'] == true ? 'Automatic' : 'Off',
-        ),
-      ])
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  entry.$1,
-                  style: const TextStyle(
-                    color: HabitPalette.muted,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  entry.$2,
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ],
+  Widget _section(String title, List<Widget> fields) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: homeGlass,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: hdsInk,
           ),
         ),
-      const SizedBox(height: 12),
-      _buildValidationMessages(),
-    ];
-  }
-
-  List<Widget> _wizardFields() => switch (_wizardStep) {
-    0 => _titleFields(),
-    1 => _scheduleFields(),
-    2 => _timeFields(),
-    3 => _priorityFields(),
-    _ => _reviewFields(),
-  };
+        const SizedBox(height: 16),
+        ...fields,
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: HabitPalette.surface,
+    backgroundColor: homeBackground,
     appBar: AppBar(
-      backgroundColor: HabitPalette.surface,
-      surfaceTintColor: HabitPalette.surface,
+      backgroundColor: homeBackground,
+      surfaceTintColor: homeBackground,
+      foregroundColor: hdsInk,
       elevation: 0,
-      foregroundColor: HabitPalette.ink,
       title: const Text('Create Habit'),
-      leading: IconButton(
-        tooltip: 'Back',
-        icon: const Icon(Icons.arrow_back),
-        onPressed: _isSaving
-            ? null
-            : () {
-                if (_wizardStep > 0) {
-                  _previousWizardStep();
-                } else {
-                  Navigator.maybePop(context);
-                }
-              },
-      ),
     ),
     body: SafeArea(
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-            child: Column(
-              children: [
-                Text(
-                  'Step ${_wizardStep + 1} of ${_wizardTitles.length}',
-                  style: const TextStyle(
-                    color: HabitPalette.muted,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: (_wizardStep + 1) / _wizardTitles.length,
-                  minHeight: 5,
-                  color: HabitPalette.accent,
-                  backgroundColor: HabitPalette.line,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  _wizardTitles[_wizardStep],
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 23,
-                    fontWeight: FontWeight.w700,
-                    color: HabitPalette.ink,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                key: ValueKey(_wizardStep),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
-                ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: (constraints.maxHeight - 32)
-                        .clamp(0.0, double.infinity)
-                        .toDouble(),
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 480),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _wizardFields(),
-                      ),
-                    ),
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _section('Habit & category', _titleFields()),
+                      const SizedBox(height: 12),
+                      _section('Schedule', _scheduleFields()),
+                      const SizedBox(height: 12),
+                      _section('Time & duration', _timeFields()),
+                      const SizedBox(height: 12),
+                      _section('Priority & settings', _priorityFields()),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: Row(
-              children: [
-                if (_wizardStep > 0) ...[
-                  OutlinedButton(
-                    onPressed: _isSaving ? null : _previousWizardStep,
-                    child: const Text('Back'),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: _wizardStep == 4
-                      ? _buildSaveButton()
-                      : FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: HabitPalette.accent,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(vertical: 15),
-                          ),
-                          onPressed: _isSaving ? null : _nextWizardStep,
-                          child: const Text('Next'),
-                        ),
-                ),
-              ],
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: _buildSaveButton(),
           ),
         ],
       ),
@@ -613,7 +410,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFDBA6),
+              color: hdsSelected,
               borderRadius: BorderRadius.circular(18),
             ),
             child: Row(
@@ -678,7 +475,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFDBA6),
+              color: hdsSelected,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
@@ -796,10 +593,10 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     decoration: BoxDecoration(
-                      color: selected ? primaryColor : Colors.white,
+                      color: selected ? primaryColor : hdsField,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: selected ? primaryColor : Colors.grey.shade300,
+                        color: selected ? primaryColor : hdsLine,
                       ),
                     ),
                     child: Text(
@@ -808,7 +605,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : Colors.grey.shade700,
+                        color: selected ? homeBackground : hdsMuted,
                       ),
                     ),
                   ),
@@ -850,7 +647,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
           side: BorderSide(
             color: _category == category
                 ? HabitPalette.foreground(category)
-                : HabitPalette.line,
+                : hdsLine,
             width: _category == category ? 2 : 1,
           ),
           onSelected: _isSaving
@@ -899,12 +696,10 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     decoration: BoxDecoration(
-                      color: isSelected
-                          ? const Color(0xFFFFDBA6)
-                          : Colors.white,
+                      color: isSelected ? hdsSelected : hdsField,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: isSelected ? color : Colors.grey.shade200,
+                        color: isSelected ? color : hdsLine,
                         width: isSelected ? 1.5 : 1,
                       ),
                     ),
@@ -915,7 +710,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             fontSize: 13,
-                            color: isSelected ? color : Colors.grey.shade700,
+                            color: isSelected ? color : hdsMuted,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -942,11 +737,11 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   Color _priorityColor(String priority) {
     switch (priority) {
       case 'High':
-        return const Color(0xFF9F2029);
+        return const Color(0xFFFF9C9F);
       case 'Medium':
         return const Color(0xFFD97706);
       case 'Low':
-        return const Color(0xFF166837);
+        return const Color(0xFF8FD9A6);
       default:
         return Colors.grey;
     }
@@ -956,171 +751,46 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
   // SCHEDULE MODE
   // =========================================================
 
-  Widget _buildScheduleModeSelector() {
-    return Row(
-      children: [
-        _buildModeOption('Duration'),
-        const SizedBox(width: 12),
-        _buildModeOption('End Time'),
-      ],
-    );
-  }
-
-  Widget _buildModeOption(String mode) {
-    final selected = _scheduleMode == mode;
-
-    return Expanded(
-      child: InkWell(
-        onTap: () {
-          setState(() {
-            if (mode == _scheduleMode) return;
-
-            if (mode == 'End Time') {
-              final duration = int.tryParse(_durationController.text);
-
-              if (duration != null && duration > 0) {
-                final end = _startMinutes + duration;
-
-                if (end <= 1440) {
-                  _endTime = TimeOfDay(
-                    hour: (end ~/ 60) % 24,
-                    minute: end % 60,
-                  );
-                }
-              }
-
-              _scheduleMode = 'End Time';
-            } else {
-              final difference = _endMinutes - _startMinutes;
-
-              if (difference > 0) {
-                _durationController.text = difference.toString();
-              }
-
-              _scheduleMode = 'Duration';
-            }
-          });
-        },
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0xFFFFDBA6) : Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected ? primaryColor : Colors.grey.shade200,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Text(
-            mode,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: selected ? primaryColor : Colors.grey.shade700,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDurationPreview() {
-    final duration = _duration;
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFDBA6),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.timelapse_rounded, color: primaryColor),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              duration == null
-                  ? 'Invalid end time'
-                  : 'Duration: $duration minutes',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // =========================================================
-  // TIME
-  // =========================================================
-
-  Widget _buildTimeSelector({
-    required TimeOfDay time,
-    required VoidCallback onTap,
-    required IconData icon,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: _buildField(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Row(
-            children: [
-              Icon(icon, color: primaryColor),
-              const SizedBox(width: 12),
-              Text(time.format(context)),
-              const Spacer(),
-              const Icon(Icons.chevron_right_rounded, color: Colors.grey),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _selectStartTime() async {
-    final picked = await showHabitWheelTimePicker(
-      context: context,
-      initialTime: _startTime,
-    );
-
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _startTime = picked;
-
-      if (_scheduleMode == 'Duration') {
-        final duration = int.tryParse(_durationController.text);
-
-        if (duration != null && duration > 0) {
-          final end = _startMinutes + duration;
-
-          if (end <= 1440) {
-            _endTime = TimeOfDay(hour: (end ~/ 60) % 24, minute: end % 60);
-          }
-        }
+  Future<int?> _protectSession(DateTime date, int start, int duration) async {
+    var choice = start;
+    while (mounted) {
+      final live = ref.read(activeFocusSessionProvider).asData?.value;
+      if (live == null || live.isExpiredAt(DateTime.now())) {
+        return choice;
       }
-    });
+      final at = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        choice ~/ 60,
+        choice % 60,
+      );
+      if (!at.isBefore(live.endsAt) ||
+          !at.add(Duration(minutes: duration)).isAfter(live.startedAt)) {
+        return choice;
+      }
+      final next = live.endsAt;
+      final free =
+          next.hour * 60 +
+          next.minute +
+          (next.second > 0 || next.millisecond > 0 ? 1 : 0);
+      if (!DateUtils.isSameDay(next, date) || free + duration > 1440) {
+        _showMessage(
+          'This session is running. Choose another date or an earlier free time.',
+        );
+        return null;
+      }
+      _showMessage(
+        'The current session stays in place. Choose a new time for this habit.',
+      );
+      final picked = await showLinkedTime(context, free, duration, fixed: true);
+      if (!mounted || picked == null) {
+        return null;
+      }
+      choice = picked.$1;
+    }
+    return null;
   }
-
-  Future<void> _selectEndTime() async {
-    final picked = await showHabitWheelTimePicker(
-      context: context,
-      initialTime: _endTime,
-    );
-
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _endTime = picked;
-    });
-  }
-
-  // =========================================================
-  // CONFLICT RESOLUTION
-  // =========================================================
 
   Future<ConflictResolutionResult?> _resolveConflict({
     required Map<String, dynamic> targetHabit,
@@ -1130,6 +800,11 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
     var currentStart = proposedStartMinutes;
 
     while (mounted) {
+      final protectedId = ref
+          .read(activeFocusSessionProvider)
+          .asData
+          ?.value
+          ?.id;
       final analysis = _conflictEngine.analyze(
         targetHabit: targetHabit,
         proposedStartMinutes: currentStart,
@@ -1147,11 +822,15 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
-          return ConflictResolutionDialog(
-            targetHabit: targetHabit,
-            proposedStartMinutes: currentStart,
-            analysis: analysis,
-            dailyHabits: dailyHabits,
+          return Theme(
+            data: hdsDarkTheme(dialogContext),
+            child: ConflictResolutionDialog(
+              protectedId: protectedId,
+              targetHabit: targetHabit,
+              proposedStartMinutes: currentStart,
+              analysis: analysis,
+              dailyHabits: dailyHabits,
+            ),
           );
         },
       );
@@ -1206,7 +885,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.red.shade50,
+        color: const Color(0xFF48272C),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -1216,7 +895,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
               message,
-              style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+              style: TextStyle(color: const Color(0xFFFFB4AB), fontSize: 13),
             ),
           );
         }).toList(),
@@ -1321,10 +1000,28 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
           key: requested[key] == true && !_permissionRequested.contains(key),
       });
       if (!mounted) return;
+      if (_priority == 'High' && FocusLockPlatform.supported) {
+        final problem = await ref
+            .read(focusLockPlatformProvider)
+            .readinessProblem();
+        if (!mounted) return;
+        if (problem != null) {
+          _showMessage(problem);
+          return;
+        }
+      }
       final title = _titleController.text.trim();
 
       final effectiveDate = _effectiveStartDate;
 
+      final safe = await _protectSession(
+        effectiveDate,
+        _startMinutes,
+        duration,
+      );
+      if (!mounted || safe == null) {
+        return;
+      }
       final targetHabit = <String, dynamic>{
         'title': title,
         'category': _category,
@@ -1355,7 +1052,7 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
 
       final result = await _resolveConflict(
         targetHabit: targetHabit,
-        proposedStartMinutes: _startMinutes,
+        proposedStartMinutes: safe,
         dailyHabits: dailyHabits,
       );
 
@@ -1363,8 +1060,28 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         return;
       }
 
-      final resolvedStart = result.selectedStartMinutes ?? _startMinutes;
+      final resolvedStart = result.selectedStartMinutes ?? safe;
 
+      final running = ref.read(activeFocusSessionProvider).asData?.value;
+      if (running != null) {
+        final at = DateTime(
+          effectiveDate.year,
+          effectiveDate.month,
+          effectiveDate.day,
+          resolvedStart ~/ 60,
+          resolvedStart % 60,
+        );
+        if (result.approvedProposals.any((p) => p.habit['id'] == running.id) ||
+            (at.isBefore(running.endsAt) &&
+                at
+                    .add(Duration(minutes: duration))
+                    .isAfter(running.startedAt))) {
+          _showMessage(
+            'The schedule changed. Choose a time outside your active session.',
+          );
+          return;
+        }
+      }
       final allowConflicts =
           result.action == ConflictResolutionAction.keepOriginal;
 
@@ -1443,8 +1160,8 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: Colors.grey.shade200),
+        color: hdsField,
+        border: Border.all(color: hdsLine),
         borderRadius: BorderRadius.circular(16),
       ),
       child: child,
@@ -1482,8 +1199,8 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
         onPressed: _isSaving ? null : _saveHabit,
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryColor,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: Colors.grey.shade300,
+          foregroundColor: homeBackground,
+          disabledBackgroundColor: hdsLine,
           padding: const EdgeInsets.symmetric(vertical: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -1495,11 +1212,11 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
                 height: 20,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: Colors.white,
+                  color: homeBackground,
                 ),
               )
             : const Text(
-                'Save Habit',
+                'Create Habit',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
               ),
       ),

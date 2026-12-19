@@ -8,6 +8,16 @@ import '../data/focus_session_providers.dart';
 import '../data/focus_lock_platform.dart';
 import '../domain/focus_session.dart';
 import '../../accountability/domain/accountability.dart';
+import '../../home/presentation/widgets/hds_dark_theme.dart'
+    show
+        hdsDarkTheme,
+        homeBackground,
+        homeGlass,
+        homeOrange,
+        homeHighlight,
+        hdsInk,
+        hdsMuted,
+        hdsSelected;
 
 class FocusSessionHost extends ConsumerStatefulWidget {
   final Widget child;
@@ -19,7 +29,7 @@ class FocusSessionHost extends ConsumerStatefulWidget {
 class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     with WidgetsBindingObserver {
   late final FocusLockPlatform _platform;
-  static const primary = Color(0xFFC44F00);
+  static const primary = homeOrange;
   String _audioMode = 'None';
   String? _audioKey;
   bool _muted = false;
@@ -110,7 +120,9 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       return;
     }
     unawaited(_syncAudio(session));
-    setState(() {});
+    if (_foreground) {
+      setState(() {});
+    }
     if (!_stopDialog && !_busy) unawaited(_readBreakRequest());
     if (session.isExpiredAt(DateTime.now()) && !_busy) {
       final vm = ref.read(focusSessionViewModelProvider);
@@ -298,29 +310,38 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     }
     final picked = await showModalBottomSheet<String>(
       context: context,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const ListTile(
-              title: Text(
-                'Focus sounds',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              subtitle: Text('Offline audio • no streaming'),
-            ),
-            for (final mode in ['None', 'Rain', 'Brown Noise', 'Focus Ambient'])
-              ListTile(
-                leading: Icon(
-                  mode == 'None' ? Icons.music_off : Icons.music_note,
+      backgroundColor: homeGlass,
+      builder: (c) => Theme(
+        data: hdsDarkTheme(c),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text(
+                  'Focus sounds',
+                  style: TextStyle(fontWeight: FontWeight.bold),
                 ),
-                title: Text(mode),
-                trailing: _audioMode == mode
-                    ? const Icon(Icons.check, color: primary)
-                    : null,
-                onTap: () => Navigator.pop(c, mode),
+                subtitle: Text('Offline audio • no streaming'),
               ),
-          ],
+              for (final mode in [
+                'None',
+                'Rain',
+                'Brown Noise',
+                'Focus Ambient',
+              ])
+                ListTile(
+                  leading: Icon(
+                    mode == 'None' ? Icons.music_off : Icons.music_note,
+                  ),
+                  title: Text(mode),
+                  trailing: _audioMode == mode
+                      ? const Icon(Icons.check, color: primary)
+                      : null,
+                  onTap: () => Navigator.pop(c, mode),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -367,101 +388,107 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        builder: (c) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(c).height * .75,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: StreamBuilder<int>(
-                    stream: Stream.periodic(
-                      const Duration(seconds: 1),
-                      (i) => i,
-                    ),
-                    builder: (_, _) => _banner(
-                      session,
-                      DateTime.now(),
-                      onTap: () => Navigator.pop(c),
-                    ),
-                  ),
-                ),
-                const Text(
-                  'App Lock',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                ),
-                const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Text(
-                    'Selected apps are locked until the focus timer ends.',
-                  ),
-                ),
-                Expanded(
-                  child: GridView.builder(
+        backgroundColor: homeGlass,
+        builder: (c) => Theme(
+          data: hdsDarkTheme(c),
+          child: SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(c).height * .75,
+              child: Column(
+                children: [
+                  Padding(
                     padding: const EdgeInsets.all(16),
-                    itemCount: apps.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          mainAxisSpacing: 12,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: .8,
-                        ),
-                    itemBuilder: (c, i) {
-                      final app = apps[i];
-                      final locked =
-                          selected.contains(app.packageName) &&
-                          !session.isOnBreakAt(DateTime.now()) &&
-                          !session.isExpiredAt(DateTime.now());
-                      return Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Opacity(
-                                opacity: locked ? 0.55 : 1.0,
-                                child: app.icon == null
-                                    ? const Icon(Icons.apps, size: 44)
-                                    : Image.memory(
-                                        app.icon!,
-                                        width: 44,
-                                        height: 44,
+                    child: StreamBuilder<int>(
+                      stream: Stream.periodic(
+                        const Duration(seconds: 1),
+                        (i) => i,
+                      ),
+                      builder: (_, _) => _banner(
+                        session,
+                        DateTime.now(),
+                        onTap: () => Navigator.pop(c),
+                      ),
+                    ),
+                  ),
+                  const Text(
+                    'App Lock',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text(
+                      'Selected apps are locked until the focus timer ends.',
+                    ),
+                  ),
+                  Expanded(
+                    child: GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: apps.length,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 4,
+                            mainAxisSpacing: 12,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: .8,
+                          ),
+                      itemBuilder: (c, i) {
+                        final app = apps[i];
+                        final locked =
+                            selected.contains(app.packageName) &&
+                            !session.isOnBreakAt(DateTime.now()) &&
+                            !session.isExpiredAt(DateTime.now());
+                        return Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Opacity(
+                                  opacity: locked ? 0.55 : 1.0,
+                                  child: app.icon == null
+                                      ? const Icon(Icons.apps, size: 44)
+                                      : Image.memory(
+                                          app.icon!,
+                                          width: 44,
+                                          height: 44,
+                                          errorBuilder: (_, _, _) =>
+                                              const Icon(Icons.apps, size: 44),
+                                        ),
+                                ),
+                                if (locked)
+                                  const Positioned(
+                                    right: -5,
+                                    bottom: -5,
+                                    child: CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: primary,
+                                      child: Icon(
+                                        Icons.lock,
+                                        size: 12,
+                                        color: Colors.white,
                                       ),
-                              ),
-                              if (locked)
-                                const Positioned(
-                                  right: -5,
-                                  bottom: -5,
-                                  child: CircleAvatar(
-                                    radius: 11,
-                                    backgroundColor: primary,
-                                    child: Icon(
-                                      Icons.lock,
-                                      size: 12,
-                                      color: Colors.white,
                                     ),
                                   ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            app.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ],
-                      );
-                    },
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              app.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(c),
-                  child: const Text('Return to focus'),
-                ),
-              ],
+                  TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('Return to focus'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -471,72 +498,18 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     }
   }
 
-  Widget _banner(
-    FocusSession session,
-    DateTime now, {
-    VoidCallback? onTap,
-  }) => Material(
-    color: Colors.transparent,
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: onTap ?? () => setState(() => _expanded = true),
-          child: Ink(
-            decoration: BoxDecoration(
-              color: const Color(0xFFC44F00),
-              borderRadius: BorderRadius.circular(24),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            child: Row(
-              children: [
-                const Icon(Icons.timer_outlined, color: Colors.white, size: 26),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        session.isOnBreakAt(now)
-                            ? 'Break · ${session.title}'
-                            : session.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w500,
-                          fontSize: 12,
-                        ),
-                      ),
-                      Text(
-                        _format(
-                          session.isOnBreakAt(now)
-                              ? session.breakRemainingAt(now)
-                              : session.remainingAt(now),
-                        ),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const CircleAvatar(
-                  radius: 15,
-                  backgroundColor: Colors.white,
-                  child: Icon(Icons.open_in_full, color: primary, size: 16),
-                ),
-              ],
-            ),
-          ),
+  Widget _banner(FocusSession session, DateTime now, {VoidCallback? onTap}) =>
+      FocusSessionIsland(
+        title: session.title,
+        onBreak: session.isOnBreakAt(now),
+        time: _format(
+          session.isOnBreakAt(now)
+              ? session.breakRemainingAt(now)
+              : session.remainingAt(now),
         ),
-      ),
-    ),
-  );
+        allowCollapse: false,
+        onOpen: onTap ?? () => setState(() => _expanded = true),
+      );
   Widget _control(
     IconData icon,
     String label,
@@ -546,7 +519,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     mainAxisSize: MainAxisSize.min,
     children: [
       Material(
-        color: main ? primary : const Color(0xFFD0B9FF),
+        color: main ? primary : homeGlass,
         shape: const CircleBorder(),
         elevation: 0,
         child: IconButton(
@@ -554,10 +527,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
           onPressed: callback,
           iconSize: main ? 32 : 24,
           padding: EdgeInsets.all(main ? 20 : 14),
-          icon: Icon(
-            icon,
-            color: main ? Colors.white : const Color(0xFF1F1F1F),
-          ),
+          icon: Icon(icon, color: main ? homeBackground : homeHighlight),
         ),
       ),
       const SizedBox(height: 6),
@@ -567,211 +537,204 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
   Widget _fullScreen(FocusSession session, DateTime now) {
     final onBreak = session.isOnBreakAt(now),
         expired = session.isExpiredAt(now);
-    return Material(
-      color: const Color(0xFFFFFFFF),
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final diameter = (c.maxWidth - 56).clamp(160.0, 310.0).toDouble();
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: (c.maxHeight - 40)
-                      .clamp(0.0, double.infinity)
-                      .toDouble(),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+    return Theme(
+      data: hdsDarkTheme(context),
+      child: Material(
+        color: homeBackground,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final diameter = (c.maxWidth - 48).clamp(0.0, 310.0).toDouble();
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: (c.maxHeight - 40)
+                        .clamp(0.0, double.infinity)
+                        .toDouble(),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  onBreak ? 'Break Time' : 'Focus Session',
+                                  style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: hdsInk,
+                                  ),
+                                ),
+                                Text(
+                                  expired
+                                      ? 'Saving completion...'
+                                      : onBreak
+                                      ? 'Focus resumes automatically.'
+                                      : 'Stay focused on your habit.',
+                                  style: const TextStyle(color: hdsMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Minimize session',
+                            onPressed: () => setState(() => _expanded = false),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      Center(
+                        child: SizedBox(
+                          width: diameter,
+                          height: diameter,
+                          child: Stack(
+                            alignment: Alignment.center,
                             children: [
-                              Text(
-                                onBreak ? 'Break Time' : 'Focus Session',
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF1F1F1F),
+                              SizedBox.expand(
+                                child: CircularProgressIndicator(
+                                  value: onBreak
+                                      ? (session
+                                                    .breakRemainingAt(now)
+                                                    .inMilliseconds /
+                                                session.breakDurationMs)
+                                            .clamp(0.0, 1.0)
+                                            .toDouble()
+                                      : 1 - session.progressAt(now),
+                                  color: primary,
+                                  backgroundColor: hdsSelected,
+                                  strokeWidth: 9,
+                                  strokeCap: StrokeCap.round,
                                 ),
                               ),
-                              Text(
-                                expired
-                                    ? 'Saving completion...'
-                                    : onBreak
-                                    ? 'Focus resumes automatically.'
-                                    : 'Stay focused on your habit.',
-                                style: const TextStyle(color: Colors.grey),
+                              Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      onBreak
+                                          ? Icons.coffee_outlined
+                                          : Icons.spa_outlined,
+                                      color: primary,
+                                      size: 35,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      session.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    FittedBox(
+                                      child: Text(
+                                        _format(
+                                          onBreak
+                                              ? session.breakRemainingAt(now)
+                                              : session.remainingAt(now),
+                                        ),
+                                        style: const TextStyle(
+                                          fontSize: 56,
+                                          fontWeight: FontWeight.w800,
+                                          color: hdsInk,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: hdsSelected,
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        onBreak
+                                            ? 'Break Mode'
+                                            : session
+                                                      .target
+                                                      .snapshot['smallStepMinutes'] !=
+                                                  null
+                                            ? 'Small Step'
+                                            : 'Focus Mode',
+                                        style: const TextStyle(
+                                          color: homeHighlight,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Minimize session',
-                          onPressed: () => setState(() => _expanded = false),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    Center(
-                      child: SizedBox(
-                        width: diameter,
-                        height: diameter,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            SizedBox.expand(
-                              child: CircularProgressIndicator(
-                                value: onBreak
-                                    ? (session
-                                                  .breakRemainingAt(now)
-                                                  .inMilliseconds /
-                                              session.breakDurationMs)
-                                          .clamp(0.0, 1.0)
-                                          .toDouble()
-                                    : 1 - session.progressAt(now),
-                                color: primary,
-                                backgroundColor: const Color(0xFFFFDBA6),
-                                strokeWidth: 9,
-                                strokeCap: StrokeCap.round,
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    onBreak
-                                        ? Icons.coffee_outlined
-                                        : Icons.spa_outlined,
-                                    color: primary,
-                                    size: 35,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    session.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  FittedBox(
-                                    child: Text(
-                                      _format(
-                                        onBreak
-                                            ? session.breakRemainingAt(now)
-                                            : session.remainingAt(now),
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: 56,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF1F1F1F),
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFDBA6),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      onBreak
-                                          ? 'Break Mode'
-                                          : session
-                                                    .target
-                                                    .snapshot['smallStepMinutes'] !=
-                                                null
-                                          ? 'Small Step'
-                                          : 'Focus Mode',
-                                      style: const TextStyle(
-                                        color: Color(0xFF814400),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
-                    ),
-                    if (onBreak)
-                      Text(
-                        'Focus remaining: ${_format(session.remainingAt(now))}',
-                        textAlign: TextAlign.center,
-                      ),
-                    const SizedBox(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _control(
-                          _muted ? Icons.volume_off : Icons.volume_up,
-                          _muted ? 'Unmute' : 'Mute',
-                          () => _toggleAudio(session),
+                      if (onBreak)
+                        Text(
+                          'Focus remaining: ${_format(session.remainingAt(now))}',
+                          textAlign: TextAlign.center,
                         ),
-                        _control(
-                          session.highPriority
-                              ? Icons.stop_rounded
-                              : Icons.pause_rounded,
-                          session.highPriority ? 'Stop' : 'Options',
-                          _busy || expired ? null : () => _askStop(session),
-                          main: true,
-                        ),
-                        _control(
-                          Icons.music_note,
-                          'Music',
-                          () => _audioSelect(session),
-                        ),
-                      ],
-                    ),
-                    if (session.target.snapshot['appLockEnabled'] == true)
-                      TextButton.icon(
-                        onPressed: () => _showLockedApps(session),
-                        icon: const Icon(Icons.lock_outline),
-                        label: const Text('View App Lock'),
-                      ),
-                    if (_busy) const LinearProgressIndicator(),
-                    if (_error != null)
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      height: 64,
-                      child: CustomPaint(
-                        painter: _FocusLandscape(),
-                        child: const Align(
-                          alignment: Alignment.bottomCenter,
-                          child: Icon(
-                            Icons.spa,
-                            color: Color(0xFF6E9C48),
-                            size: 32,
+                      const SizedBox(height: 24),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _control(
+                            _muted ? Icons.volume_off : Icons.volume_up,
+                            _muted ? 'Unmute' : 'Mute',
+                            () => _toggleAudio(session),
                           ),
-                        ),
+                          _control(
+                            session.highPriority
+                                ? Icons.stop_rounded
+                                : Icons.pause_rounded,
+                            onBreak
+                                ? 'End break'
+                                : session.highPriority
+                                ? 'Stop'
+                                : 'Options',
+                            _busy || expired ? null : () => _askStop(session),
+                            main: true,
+                          ),
+                          _control(
+                            Icons.music_note,
+                            'Music',
+                            () => _audioSelect(session),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
+                      if (session.target.snapshot['appLockEnabled'] == true)
+                        TextButton.icon(
+                          onPressed: () => _showLockedApps(session),
+                          icon: const Icon(Icons.lock_outline),
+                          label: const Text('View App Lock'),
+                        ),
+                      if (_busy) const LinearProgressIndicator(),
+                      if (_error != null)
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      const SizedBox(height: 16),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -797,12 +760,25 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Column(
-            children: [
-              if (session != null && !_expanded) _banner(session, now),
-              Expanded(child: widget.child),
-            ],
-          ),
+          // Floating sibling: the underlying screen always keeps its size.
+          widget.child,
+          if (session != null && !_expanded && !session.isExpiredAt(now))
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 2,
+              left: 10,
+              right: 10,
+              child: FocusSessionIsland(
+                key: ValueKey(session.id),
+                title: session.title,
+                time: _format(
+                  session.isOnBreakAt(now)
+                      ? session.breakRemainingAt(now)
+                      : session.remainingAt(now),
+                ),
+                onBreak: session.isOnBreakAt(now),
+                onOpen: () => setState(() => _expanded = true),
+              ),
+            ),
           if (session != null && _expanded)
             Positioned.fill(child: _fullScreen(session, now)),
           if (session != null && _stopDialog && !session.isExpiredAt(now)) ...[
@@ -814,81 +790,140 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
               ),
             ),
             Center(
-              child: AlertDialog(
-                title: const Text('Stop focus session?'),
-                content: Text(
-                  session.highPriority
-                      ? 'High priority cannot take breaks or reschedule. Ending now will mark this habit as failed.'
-                      : _breaks.isNotEmpty
-                      ? 'Choose a break that fits before your next habit. The remaining focus time will resume automatically.'
-                      : (session.target.snapshot['creditedMinutes'] as int? ??
-                                0) >
-                            0
-                      ? 'No break fits. End the remaining session without losing completed Small Steps.'
-                      : 'No break fits. Reschedule or mark this habit as failed.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => setState(() => _stopDialog = false),
-                    child: const Text('Cancel'),
+              child: Theme(
+                data: hdsDarkTheme(context),
+                child: AlertDialog(
+                  title: Text(
+                    session.isOnBreakAt(now)
+                        ? 'End break early?'
+                        : 'Stop focus session?',
                   ),
-                  if (!session.highPriority) ...[
-                    for (final minutes in [1, 5, 7])
-                      if (_breaks.isNotEmpty)
-                        FilledButton.tonal(
-                          onPressed:
-                              _breaks.contains(minutes) &&
-                                  _stoppedAt != null &&
-                                  _stoppedAt!
-                                      .add(Duration(minutes: minutes))
-                                      .isAfter(now)
-                              ? () {
-                                  final vm = ref.read(
-                                    focusSessionViewModelProvider,
-                                  );
-                                  unawaited(
-                                    _run(
-                                      () => vm.pause(
-                                        session,
-                                        minutes: minutes,
-                                        stoppedAt: _stoppedAt,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              : null,
-                          child: Text('$minutes min'),
-                        ),
-                    if ((session.target.snapshot['creditedMinutes'] as int? ??
-                                0) ==
-                            0 &&
-                        !_breaks.any(
-                          (m) =>
-                              _stoppedAt != null &&
-                              _stoppedAt!
-                                  .add(Duration(minutes: m))
-                                  .isAfter(now),
-                        ))
-                      FilledButton(
-                        onPressed: () => _pickReschedule(session),
-                        child: const Text('Reschedule'),
-                      ),
-                  ],
-                  TextButton(
-                    onPressed: () {
-                      final vm = ref.read(focusSessionViewModelProvider);
-                      unawaited(_run(() => vm.stop(session)));
-                    },
-                    child: Text(
-                      (session.target.snapshot['creditedMinutes'] as int? ??
+                  content: Text(
+                    session.isOnBreakAt(now)
+                        ? 'Resume remaining focus time now, continue the break, or end the session.'
+                        : session.highPriority
+                        ? 'High priority cannot take breaks or reschedule. Ending now will mark this habit as failed.'
+                        : _breaks.isNotEmpty
+                        ? 'Choose a break that fits before your next habit. The remaining focus time will resume automatically.'
+                        : (session.target.snapshot['creditedMinutes'] as int? ??
                                   0) >
                               0
-                          ? 'End remaining session'
-                          : 'Fail Habit',
-                      style: const TextStyle(color: Colors.red),
-                    ),
+                        ? 'No break fits. End the remaining session without losing completed Small Steps.'
+                        : 'No break fits. Reschedule or mark this habit as failed.',
                   ),
-                ],
+                  scrollable: true,
+                  insetPadding: const EdgeInsets.all(16),
+                  backgroundColor: homeGlass,
+                  actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  actions: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (session.isOnBreakAt(now))
+                                FilledButton(
+                                  onPressed: () {
+                                    final vm = ref.read(
+                                      focusSessionViewModelProvider,
+                                    );
+                                    unawaited(_run(() => vm.resume(session)));
+                                  },
+                                  child: const Text('Resume Focus'),
+                                ),
+                              if (!session.highPriority &&
+                                  !session.isOnBreakAt(now)) ...[
+                                for (final minutes in [1, 5, 7])
+                                  if (_breaks.isNotEmpty)
+                                    FilledButton.tonal(
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(62, 46),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        backgroundColor: hdsSelected,
+                                        foregroundColor: homeHighlight,
+                                      ),
+                                      onPressed:
+                                          _breaks.contains(minutes) &&
+                                              _stoppedAt != null &&
+                                              _stoppedAt!
+                                                  .add(
+                                                    Duration(minutes: minutes),
+                                                  )
+                                                  .isAfter(now)
+                                          ? () {
+                                              final vm = ref.read(
+                                                focusSessionViewModelProvider,
+                                              );
+                                              unawaited(
+                                                _run(
+                                                  () => vm.pause(
+                                                    session,
+                                                    minutes: minutes,
+                                                    stoppedAt: _stoppedAt,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          : null,
+                                      child: Text('$minutes min'),
+                                    ),
+                                if ((session.target.snapshot['creditedMinutes']
+                                                as int? ??
+                                            0) ==
+                                        0 &&
+                                    !_breaks.any(
+                                      (m) =>
+                                          _stoppedAt != null &&
+                                          _stoppedAt!
+                                              .add(Duration(minutes: m))
+                                              .isAfter(now),
+                                    ))
+                                  FilledButton(
+                                    onPressed: () => _pickReschedule(session),
+                                    child: const Text('Reschedule'),
+                                  ),
+                              ],
+                            ],
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              final vm = ref.read(
+                                focusSessionViewModelProvider,
+                              );
+                              unawaited(_run(() => vm.stop(session)));
+                            },
+                            child: Text(
+                              (session.target.snapshot['creditedMinutes']
+                                              as int? ??
+                                          0) >
+                                      0
+                                  ? 'End remaining session'
+                                  : 'Fail Habit',
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                          ),
+                          const Divider(height: 12),
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _stopDialog = false),
+                            child: Text(
+                              session.isOnBreakAt(now)
+                                  ? 'Continue Break'
+                                  : 'Cancel',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -898,26 +933,231 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
   }
 }
 
-class _FocusLandscape extends CustomPainter {
+/// A presentation-only island; the session clock remains in the host.
+class FocusSessionIsland extends StatefulWidget {
+  const FocusSessionIsland({
+    super.key,
+    required this.title,
+    required this.time,
+    required this.onBreak,
+    required this.onOpen,
+    this.allowCollapse = true,
+  });
+  final String title;
+  final String time;
+  final bool onBreak;
+  final VoidCallback onOpen;
+  final bool allowCollapse;
   @override
-  void paint(Canvas canvas, Size size) {
-    for (final layer in [0, 1]) {
-      final p = Paint()
-        ..color = layer == 0
-            ? const Color(0xFFFFDBA6)
-            : const Color(0xFFFFB5D5);
-      final y = size.height * (layer == 0 ? 0.35 : 0.68);
-      final path = Path()
-        ..moveTo(0, y)
-        ..quadraticBezierTo(size.width * .2, y - 15, size.width * .48, y + 10)
-        ..quadraticBezierTo(size.width * .76, y + 24, size.width, y - 8)
-        ..lineTo(size.width, size.height)
-        ..lineTo(0, size.height)
-        ..close();
-      canvas.drawPath(path, p);
+  State<FocusSessionIsland> createState() => _FocusSessionIslandState();
+}
+
+class _FocusSessionIslandState extends State<FocusSessionIsland> {
+  bool _collapsed = false;
+  double _drag = 0;
+  void _setCollapsed(bool value) {
+    if (widget.allowCollapse && _collapsed != value) {
+      setState(() => _collapsed = value);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _FocusLandscape oldDelegate) => false;
+  Widget build(BuildContext context) {
+    final motion = MediaQuery.of(context).disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
+    const ink = Color(0xFFFFAE55);
+    final label = widget.onBreak ? 'Break · ${widget.title}' : widget.title;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final expandedWidth = width.clamp(0.0, 272.0).toDouble();
+        final collapsedWidth = width.clamp(0.0, 118.0).toDouble();
+        return AnimatedAlign(
+          alignment: _collapsed ? Alignment.topRight : Alignment.topCenter,
+          heightFactor: 1,
+          duration: motion,
+          curve: Curves.easeInOutCubic,
+          child: AnimatedSize(
+            duration: motion,
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: Padding(
+              // Keep the Home notification/calendar column accessible.
+              padding: EdgeInsets.only(
+                right: _collapsed && width >= 240 ? 50 : 0,
+              ),
+              child: Semantics(
+                button: true,
+                label: _collapsed
+                    ? 'Focus timer ${widget.time}, expand'
+                    : 'Focus session, $label, ${widget.time}',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _collapsed
+                      ? () => _setCollapsed(false)
+                      : widget.onOpen,
+                  onLongPress: widget.allowCollapse
+                      ? () => _setCollapsed(!_collapsed)
+                      : null,
+                  onVerticalDragStart: widget.allowCollapse
+                      ? (_) => _drag = 0
+                      : null,
+                  onVerticalDragUpdate: widget.allowCollapse
+                      ? (d) => _drag += d.delta.dy
+                      : null,
+                  onVerticalDragCancel: widget.allowCollapse
+                      ? () => _drag = 0
+                      : null,
+                  onVerticalDragEnd: widget.allowCollapse
+                      ? (d) {
+                          final velocity = d.primaryVelocity ?? 0;
+                          final distance = _drag;
+                          _drag = 0;
+                          final direction = distance.abs() >= 16
+                              ? distance
+                              : velocity.abs() >= 180
+                              ? velocity
+                              : 0.0;
+                          if (direction < 0) {
+                            _setCollapsed(true);
+                          } else if (direction > 0) {
+                            _setCollapsed(false);
+                          }
+                        }
+                      : null,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: _collapsed
+                        ? SizedBox(
+                            key: const ValueKey('focus-island-collapsed'),
+                            width: collapsedWidth,
+                            height: 48,
+                            child: Center(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF202124),
+                                  borderRadius: BorderRadius.circular(15),
+                                  border: Border.all(
+                                    color: const Color(0xFF505052),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      widget.time,
+                                      style: const TextStyle(
+                                        color: ink,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : Container(
+                            key: const ValueKey('focus-island-expanded'),
+                            width: expandedWidth,
+                            padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Color(0xFF303033), Color(0xFF1D1E20)],
+                              ),
+                              borderRadius: BorderRadius.circular(19),
+                              border: Border.all(
+                                color: const Color(0xFF555052),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF493526),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: Icon(
+                                    widget.onBreak
+                                        ? Icons.coffee_outlined
+                                        : Icons.timer_outlined,
+                                    color: ink,
+                                    size: 21,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFFECECEC),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          widget.time,
+                                          maxLines: 1,
+                                          style: const TextStyle(
+                                            color: ink,
+                                            fontSize: 21,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                      if (widget.allowCollapse)
+                                        Container(
+                                          margin: const EdgeInsets.only(top: 3),
+                                          width: 24,
+                                          height: 2,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF77777A),
+                                            borderRadius: BorderRadius.circular(
+                                              3,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Return to Focus Session',
+                                  onPressed: widget.onOpen,
+                                  icon: const Icon(
+                                    Icons.open_in_full,
+                                    color: ink,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

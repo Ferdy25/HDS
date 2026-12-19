@@ -1,13 +1,22 @@
+import 'boot_logo.dart';
+
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app.dart';
 import '../../../core/database/account_workspace.dart';
 import '../../../core/database/workspace_import.dart';
 import '../../../core/database/workspace_key.dart';
+import '../../../core/sync/habit_sync_delivery.dart';
+import '../../../core/sync/habit_remote_apply.dart';
+import '../../../core/sync/habit_sync_status.dart';
+import '../../../core/sync/habit_sync_transport.dart';
+import '../../../core/sync/sync_device_identity.dart';
 import '../../../core/providers/database_providers.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../accountability/presentation/widgets/accountability_monitor.dart';
@@ -46,6 +55,19 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   int _generation = 0;
   Future<void> _queue = Future<void>.value();
   Timer? _timer;
+  Timer? _syncTimer;
+  HabitSyncDelivery? _syncDelivery;
+  bool _syncBusy = false;
+  bool _syncForeground = true;
+  String? _lastSyncStatus;
+  final _syncUiStatus = ValueNotifier<String>('checking');
+  final _syncDetails = ValueNotifier<String>('');
+  String? _remoteApplyIssue;
+  DateTime? _deviceRegisteredAt;
+  int? _keepLocalGeneration;
+  int? _sharedReviewGeneration;
+  // No production activation until remote apply and conflict resolution ship.
+  static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
 
   String _lease() {
     final random = Random.secure();
@@ -60,6 +82,207 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
+    if (kDebugMode && _syncTest) {
+      _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        unawaited(_syncOnce());
+      });
+    }
+  }
+
+  Future<void> _syncOnce({bool manual = false}) async {
+    if (!kDebugMode || !_syncTest) {
+      return;
+    }
+    if (!mounted || _syncBusy || !_syncForeground || _loading) {
+      return;
+    }
+    final active = _active;
+    if (active == null || active.key == guestWorkspaceKey) {
+      return;
+    }
+    final generation = _generation;
+    bool current() {
+      if (!_current(generation) ||
+          !_syncForeground ||
+          !identical(_active, active)) {
+        return false;
+      }
+      final identity = ref.read(serverIdentityProvider).asData?.value;
+      final id = identity?.account?.id;
+      return id != null &&
+          accountWorkspaceKey(id) == active.key &&
+          identity?.busy == false &&
+          (identity?.status == IdentityStatus.verified ||
+              identity?.status == IdentityStatus.offline);
+    }
+
+    if (!current()) {
+      return;
+    }
+    _syncBusy = true;
+    if (manual ||
+        _remoteApplyIssue == null &&
+            _syncUiStatus.value != 'remote_apply_pending') {
+      _syncUiStatus.value = 'syncing';
+    }
+    try {
+      final session = await ref.read(identityRepositoryProvider).read();
+      if (!current() ||
+          session == null ||
+          session.refreshPending ||
+          accountWorkspaceKey(session.account.id) != active.key) {
+        return;
+      }
+      await active.persistence.flush();
+      if (!current()) {
+        return;
+      }
+      final delivery = _syncDelivery ??= HabitSyncDelivery(
+        active.db,
+        HttpHabitSyncTransport(),
+      );
+      var status = await delivery.run(session, isCurrent: current);
+      if (manual &&
+          current() &&
+          (status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_'))) {
+        // Confirm our own mutations on the same authenticated pull feed as the other client.
+        status = await delivery.run(session, isCurrent: current);
+      }
+      if (current() &&
+          (status == 'idle' ||
+              status == 'remote_apply_pending' ||
+              status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_'))) {
+        try {
+          final snapshot = await active.db.customSelect('''
+            SELECT COALESCE((SELECT cursor FROM hds_sync_checkpoint WHERE id=1),0) AS revision,
+              (SELECT COUNT(*) FROM hds_habit_mutation_staging) AS outgoing,
+              (SELECT COUNT(*) FROM hds_sync_inbox) AS incoming
+          ''').getSingle();
+          if (current()) {
+            final id = session.account.id;
+            final shortId = id.length > 8 ? id.substring(id.length - 8) : id;
+            final time = DateTime.now().toIso8601String().substring(11, 19);
+            final rev = snapshot.read<int>('revision');
+            final pending = snapshot.read<int>('outgoing');
+            final inbox = snapshot.read<int>('incoming');
+            _syncDetails.value =
+                'Account …$shortId  ·  Revision $rev\nLast pull $time\nUpload queue $pending  ·  Waiting to apply $inbox';
+          }
+        } catch (_) {
+          if (current()) {
+            _syncDetails.value = '';
+          }
+        }
+      }
+      final transport = delivery.transport;
+      final registeredAt = _deviceRegisteredAt;
+      if (current() &&
+          !kIsWeb &&
+          transport is HttpHabitSyncTransport &&
+          (status == 'idle' ||
+              status == 'remote_apply_pending' ||
+              status.startsWith('acknowledged_') ||
+              status.startsWith('batch_complete_')) &&
+          (registeredAt == null ||
+              DateTime.now().difference(registeredAt) >=
+                  const Duration(minutes: 10))) {
+        try {
+          final id = await SyncDeviceIdentity.read();
+          if (!current()) {
+            return;
+          }
+          final response = await transport.registerDevice(
+            session.accessToken,
+            id,
+          );
+          if (current() &&
+              response.status == 200 &&
+              response.body['registered'] == true) {
+            _deviceRegisteredAt = DateTime.now();
+            debugPrint('[HDS-SYNC] device_registered');
+          }
+        } catch (_) {
+          // Registry failure must not discard or block local habits.
+        }
+      }
+      if (!current()) {
+        return;
+      }
+      if (current()) {
+        _syncUiStatus.value = status == 'remote_apply_pending'
+            ? _remoteApplyIssue ?? status
+            : status;
+        if (status != _lastSyncStatus) {
+          debugPrint('[HDS-SYNC] $status');
+          _lastSyncStatus = status;
+        }
+        if (manual &&
+            status == 'remote_apply_pending' &&
+            _remoteApplyIssue == null) {
+          final live = await active.db
+              .customSelect(
+                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+              )
+              .get();
+          if (current() && live.isEmpty) {
+            _schedule(active.key);
+          } else if (current()) {
+            _syncUiStatus.value = 'session_running';
+          }
+        }
+        if (status == 'authentication_required') {
+          _verify();
+        }
+      }
+    } catch (_) {
+      if (current()) {
+        _syncUiStatus.value = 'local_write_pending';
+      }
+      if (current() && _lastSyncStatus != 'local_write_pending') {
+        debugPrint('[HDS-SYNC] local_write_pending');
+        _lastSyncStatus = 'local_write_pending';
+      }
+    } finally {
+      _syncBusy = false;
+      if (current() && _syncUiStatus.value == 'syncing') {
+        _syncUiStatus.value = 'authentication_required';
+      }
+    }
+  }
+
+  Future<void> _reopenForSync(
+    AccountWorkspace active, {
+    bool keepLocal = false,
+    bool approveSharedExecution = false,
+  }) async {
+    if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+      return;
+    }
+    try {
+      final rows = await active.db
+          .customSelect(
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+          )
+          .get();
+      if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+        return;
+      }
+      if (rows.isNotEmpty) {
+        _syncUiStatus.value = 'session_running';
+        return;
+      }
+      _schedule(
+        active.key,
+        keepLocal: keepLocal,
+        approveSharedExecution: approveSharedExecution,
+      );
+    } catch (_) {
+      if (mounted && identical(_active, active)) {
+        _syncUiStatus.value = 'local_write_pending';
+      }
+    }
   }
 
   void _verify() {
@@ -74,15 +297,25 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _verify();
+    _syncForeground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed) {
+      _verify();
+      unawaited(_syncOnce());
+    }
   }
 
   bool _current(int generation) => mounted && generation == _generation;
 
-  void _schedule(String? key) {
+  void _schedule(
+    String? key, {
+    bool keepLocal = false,
+    bool approveSharedExecution = false,
+  }) {
     _requestedOnce = true;
     _requested = key;
     final generation = ++_generation;
+    _keepLocalGeneration = keepLocal ? generation : null;
+    _sharedReviewGeneration = approveSharedExecution ? generation : null;
     // build immediately hides the old Navigator; close after it is unmounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_current(generation)) return;
@@ -93,10 +326,14 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       });
       _queue = _queue.then((_) => _switch(key, generation));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _switch(String? key, int generation) async {
-    if (!_current(generation)) return;
+    if (!_current(generation)) {
+      return;
+    }
+    final fromGuest = _active?.key == guestWorkspaceKey;
     try {
       await _closeOld();
       if (!_current(generation)) return;
@@ -112,7 +349,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _candidate = candidate;
       if (key != guestWorkspaceKey) {
         final decision = await WorkspaceImport.decision(candidate.db);
-        if (!_current(generation)) return;
+        if (!_current(generation)) {
+          return;
+        }
         if (decision == WorkspaceImport.imported) {
           _resumeImport = true;
           await _finishChoice(true, generation);
@@ -120,23 +359,68 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         }
         if (decision == null) {
           final hasData = await WorkspaceImport.hasData(candidate.db);
-          if (!_current(generation)) return;
-          setState(() {
-            _canImport = !hasData;
-            _resumeImport = false;
-            _choice = true;
-            _loading = false;
-          });
-          return;
-        }
-        if (decision != WorkspaceImport.fresh &&
+          if (!_current(generation)) {
+            return;
+          }
+          // Only a real Guest -> account transition can offer a copy.
+          final canCopy =
+              fromGuest &&
+              !hasData &&
+              await _cloudHabitHistoryEmpty(candidate.key, generation);
+          if (!_current(generation)) {
+            return;
+          }
+          if (canCopy) {
+            setState(() {
+              _canImport = true;
+              _resumeImport = false;
+              _choice = true;
+              _loading = false;
+            });
+            return;
+          }
+          await WorkspaceImport.mark(candidate.db, WorkspaceImport.fresh);
+        } else if (decision != WorkspaceImport.fresh &&
             decision != WorkspaceImport.complete) {
           throw StateError('Unknown workspace entry decision');
         }
       }
+      if (!_current(generation)) {
+        return;
+      }
       await _activate(candidate, generation);
     } catch (_) {
       await _fail(generation);
+    }
+  }
+
+  Future<bool> _cloudHabitHistoryEmpty(String key, int generation) async {
+    if (!_current(generation)) {
+      return false;
+    }
+    HttpHabitSyncTransport? transport;
+    try {
+      final session = await ref.read(identityRepositoryProvider).read();
+      if (!_current(generation) ||
+          session == null ||
+          session.refreshPending ||
+          accountWorkspaceKey(session.account.id) != key) {
+        return false;
+      }
+      final client = HttpHabitSyncTransport();
+      transport = client;
+      final response = await client.pull(session.accessToken, 0);
+      final changes = response.body['changes'];
+      return _current(generation) &&
+          response.status == 200 &&
+          changes is List &&
+          changes.isEmpty &&
+          response.body['next_cursor'] == 0 &&
+          response.body['has_more'] == false;
+    } catch (_) {
+      return false;
+    } finally {
+      transport?.close();
     }
   }
 
@@ -151,7 +435,15 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     } finally {
       try {
         if (active != null) {
-          await active.close(wasActive: true);
+          final delivery = _syncDelivery;
+          _syncDelivery = null;
+          _lastSyncStatus = null;
+          _deviceRegisteredAt = null;
+          try {
+            await delivery?.close();
+          } finally {
+            await active.close(wasActive: true);
+          }
         } else {
           await HabitReminderService.cancelDeviceNotifications();
         }
@@ -165,6 +457,38 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   Future<void> _activate(AccountWorkspace candidate, int generation) async {
     if (!_current(generation)) return;
+    _syncDetails.value = '';
+    _remoteApplyIssue = null;
+    _syncUiStatus.value = candidate.key == guestWorkspaceKey
+        ? 'guest'
+        : kDebugMode && _syncTest
+        ? 'checking'
+        : 'disabled';
+    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+      await candidate.persistence.flush();
+      final keepLocal = _keepLocalGeneration == generation;
+      _keepLocalGeneration = null;
+      final approveSharedExecution = _sharedReviewGeneration == generation;
+      _sharedReviewGeneration = null;
+      final result = await HabitRemoteApply.apply(
+        candidate.db,
+        isCurrent: () => _current(generation),
+        keepLocal: keepLocal,
+        approveSharedExecution: approveSharedExecution,
+      );
+      if (!_current(generation)) return;
+      if (result.startsWith('applied_')) {
+        await candidate.persistence.reloadAfterImport();
+      }
+      if (!_current(generation)) return;
+      if (result != 'idle') {
+        _syncUiStatus.value = result;
+        if (!result.startsWith('applied_')) {
+          _remoteApplyIssue = result;
+        }
+        debugPrint('[HDS-SYNC] $result');
+      }
+    }
     await FocusLockPlatform.selectWorkspace(
       candidate.key,
       candidate.platform.lease!,
@@ -177,6 +501,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _loading = false;
       _error = null;
     });
+    if (candidate.key != guestWorkspaceKey && _remoteApplyIssue == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_current(generation)) {
+          unawaited(_syncOnce());
+        }
+      });
+    }
   }
 
   Future<void> _fail(int generation) async {
@@ -209,6 +540,20 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     try {
       if (keep) {
         if (!_resumeImport) {
+          final empty = await _cloudHabitHistoryEmpty(
+            candidate.key,
+            generation,
+          );
+          if (!_current(generation)) {
+            return;
+          }
+          if (!empty) {
+            setState(() {
+              _canImport = false;
+              _loading = false;
+            });
+            return;
+          }
           final guest = await AccountWorkspace.open(
             guestWorkspaceKey,
             _lease(),
@@ -230,11 +575,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         // Refresh the candidate before exposing any feature provider or native state.
         await candidate.persistence.reloadAfterImport();
         if (!_current(generation)) return;
-        await FocusLockPlatform.selectWorkspace(
-          candidate.key,
-          candidate.platform.lease!,
-        );
-        await candidate.platform.importGuestSettings();
+        // Guest data was explicitly copied. Native permissions, app selections,
+        // and consent are not transferred to another workspace.
         await WorkspaceImport.mark(candidate.db, WorkspaceImport.complete);
       } else {
         await WorkspaceImport.mark(candidate.db, WorkspaceImport.fresh);
@@ -246,41 +588,150 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     }
   }
 
-  Widget _loadingScreen() =>
-      const Scaffold(body: Center(child: CircularProgressIndicator()));
+  Widget _loadingScreen() => const HdsBootLogo();
 
-  Widget _choiceScreen() => Scaffold(
-    appBar: AppBar(title: const Text('Your account workspace')),
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Keep your Guest progress?',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _canImport
-                  ? 'Keep My Progress copies your Guest habits, history, notes and settings into this account. Your Guest data stays on this device.'
-                  : 'This account already has data. To avoid overwriting it, Guest import is unavailable. Start Fresh opens the existing account data.',
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: _canImport ? () => _choose(true) : null,
-              child: const Text('Keep My Progress'),
-            ),
-            TextButton(
-              onPressed: () => _choose(false),
-              child: const Text('Start Fresh'),
-            ),
-          ],
+  Widget _choiceScreen() {
+    const background = Color(0xFFFAFAF8);
+    const orange = Color(0xFFFF8700);
+    const ink = Color(0xFF252525);
+    const muted = Color(0xFF626262);
+    const card = Color(0xFFEDEDEA);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: background,
+        systemNavigationBarColor: background,
+      ),
+      child: Scaffold(
+        backgroundColor: background,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final padding = constraints.maxWidth < 350 ? 16.0 : 24.0;
+              return SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: padding,
+                  vertical: 24,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 430,
+                      minHeight: (constraints.maxHeight - 48)
+                          .clamp(0.0, double.infinity)
+                          .toDouble(),
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        children: [
+                          const Spacer(flex: 2),
+                          hdsPermissionEntryLogo(),
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Keep your Guest progress?',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Choose how to start with your account.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 14),
+                          ),
+                          const SizedBox(height: 28),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: card,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              _canImport
+                                  ? 'Keep your Guest habits, history and notes in this account. Your Guest data stays on this device. App Lock consent and app selections are set up separately.'
+                                  : 'Guest import is unavailable because the account may already have cloud data or the connection could not be verified. Open your account without importing.',
+                              style: const TextStyle(
+                                color: ink,
+                                fontSize: 14,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                          const Spacer(flex: 3),
+                          const SizedBox(height: 24),
+                          if (_canImport) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                onPressed: _loading
+                                    ? null
+                                    : () => _choose(true),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: orange,
+                                  foregroundColor: ink,
+                                  elevation: 0,
+                                  minimumSize: const Size(0, 48),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Keep Guest Progress',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: _loading ? null : () => _choose(false),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _canImport ? card : orange,
+                                foregroundColor: ink,
+                                elevation: 0,
+                                minimumSize: const Size(0, 48),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                              ),
+                              child: const Text(
+                                'Start Fresh',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Your Guest data will not be deleted.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 13),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -301,6 +752,46 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return ProviderScope(
         key: ValueKey(active.platform.lease),
         overrides: [
+          habitSyncStatusProvider.overrideWithValue(
+            HabitSyncStatus(
+              _syncUiStatus,
+              () async {
+                if (mounted && identical(_active, active)) {
+                  await _syncOnce(manual: true);
+                }
+              },
+              () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy) {
+                  unawaited(_reopenForSync(active));
+                }
+              },
+              syncDetails: active.key == guestWorkspaceKey
+                  ? null
+                  : _syncDetails,
+              keepLocal: () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy) {
+                  unawaited(_reopenForSync(active, keepLocal: true));
+                }
+              },
+              approveSharedExecution: () {
+                if (mounted &&
+                    identical(_active, active) &&
+                    !_loading &&
+                    !_syncBusy &&
+                    _syncUiStatus.value == 'remote_review_required') {
+                  unawaited(
+                    _reopenForSync(active, approveSharedExecution: true),
+                  );
+                }
+              },
+            ),
+          ),
           hdsDatabaseProvider.overrideWithValue(active.db),
           workspaceDateProvider.overrideWithValue(active.dateContext),
           habitStorePersistenceProvider.overrideWithValue(active.persistence),
@@ -367,6 +858,9 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   void dispose() {
     _generation++;
     _timer?.cancel();
+    _syncTimer?.cancel();
+    _syncDetails.dispose();
+    unawaited(_syncDelivery?.close());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

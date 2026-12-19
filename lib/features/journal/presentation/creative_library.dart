@@ -174,15 +174,36 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(creativeLibraryProvider);
+    final noteSize =
+        104.0 *
+        (MediaQuery.textScalerOf(context).scale(12) / 12)
+            .clamp(1.0, 2.5)
+            .toDouble();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
             const Expanded(
-              child: Text(
-                'Quick Notes',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.sticky_note_2_outlined,
+                    color: Color(0xFFFFAE55),
+                    size: 17,
+                  ),
+                  SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Quick Notes',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             TextButton(
@@ -191,17 +212,23 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                   builder: (_) => const CreativeJournalHub(initialNotes: true),
                 ),
               ),
-              child: const Text('All notes'),
+              child: const Text(
+                'All notes',
+                style: TextStyle(color: Color(0xFFFFAE55), fontSize: 12),
+              ),
             ),
             IconButton(
               tooltip: _expanded ? 'Collapse notes' : 'Show notes',
               onPressed: () => setState(() => _expanded = !_expanded),
-              icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+              icon: Icon(
+                _expanded ? Icons.expand_less : Icons.expand_more,
+                color: Colors.white,
+              ),
             ),
             IconButton.filled(
               tooltip: 'New quick note',
               style: IconButton.styleFrom(
-                backgroundColor: const Color(0xFFFF9F1C),
+                backgroundColor: const Color(0xFFFF8700),
                 foregroundColor: const Color(0xFF222222),
               ),
               onPressed: _creating ? null : _newNote,
@@ -214,7 +241,10 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
             loading: () => const LinearProgressIndicator(),
             error: (error, stack) => TextButton(
               onPressed: () => ref.invalidate(creativeLibraryProvider),
-              child: const Text('Unable to load notes. Retry'),
+              child: const Text(
+                'Unable to load notes. Retry',
+                style: TextStyle(color: Color(0xFFFFAE55)),
+              ),
             ),
             data: (all) {
               final notes = all.where(_visibleOnHome).toList();
@@ -225,93 +255,202 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                     onPressed: _creating ? null : _newNote,
                     icon: const Icon(Icons.sticky_note_2_outlined),
                     label: const Text('Write a quick note'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFFAE55),
+                    ),
                   ),
                 );
               }
               return SizedBox(
-                height: 146,
+                height: noteSize + 8,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: notes.length,
                   separatorBuilder: (_, index) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final note = notes[index];
-                    final color = Color(note.color);
+                    // Presentation-only palette update; never rewrite stored note colors.
+                    final color = Color(switch (note.color) {
+                      0xFFFFE070 => 0xFFFFDB58,
+                      0xFFFFB5D5 => 0xFFF38DB0,
+                      0xFFA7EAB6 => 0xFFA1CF69,
+                      _ => note.color,
+                    });
                     final ink = color.computeLuminance() > .36
                         ? const Color(0xFF222222)
                         : Colors.white;
                     final preview = _notePreview(note);
-                    return SizedBox(
-                      width: 166,
-                      child: Material(
-                        color: color,
-                        borderRadius: BorderRadius.circular(10),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  CreativeEditorScreen(document: note),
-                            ),
+                    Future<void> hideNote() async {
+                      final hide = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          title: const Text('Hide from Home?'),
+                          content: const Text(
+                            'Your note remains available in All notes.',
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 4, 4, 10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    if (note.pinned)
-                                      Icon(Icons.push_pin, color: ink, size: 16)
-                                    else
-                                      Icon(
-                                        Icons.sticky_note_2_outlined,
-                                        color: ink,
-                                        size: 16,
-                                      ),
-                                    const Spacer(),
-                                    IconButton(
-                                      tooltip: 'Hide from Home',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => _setHomeVisibility(
-                                        context,
-                                        ref.read(creativeRepositoryProvider),
-                                        note,
-                                        false,
-                                      ),
-                                      icon: Icon(
-                                        Icons.visibility_off_outlined,
-                                        color: ink,
-                                        size: 18,
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, false),
+                              child: const Text('Cancel'),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, true),
+                              child: const Text('Hide'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (hide == true && context.mounted) {
+                        await _setHomeVisibility(
+                          context,
+                          ref.read(creativeRepositoryProvider),
+                          note,
+                          false,
+                        );
+                      }
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(1, 2, 1, 6),
+                      child: SizedBox(
+                        width: noteSize,
+                        height: noteSize,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(4),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x55000000),
+                                offset: Offset(1, 3),
+                                blurRadius: 4,
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: color,
+                            borderRadius: BorderRadius.circular(4),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      CreativeEditorScreen(document: note),
+                                ),
+                              ),
+                              onLongPress: hideNote,
+                              child: Stack(
+                                children: [
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    height: 13,
+                                    child: ColoredBox(
+                                      color: Color.alphaBlend(
+                                        const Color(0x22FFFFFF),
+                                        color,
                                       ),
                                     ),
-                                  ],
-                                ),
-                                if (note.title.trim().isNotEmpty)
-                                  Text(
-                                    note.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: ink,
-                                      fontWeight: FontWeight.w800,
+                                  ),
+                                  if (note.pinned)
+                                    const Positioned(
+                                      right: 6,
+                                      top: 0,
+                                      child: Icon(
+                                        Icons.push_pin,
+                                        color: Color(0xFFAD4C00),
+                                        size: 19,
+                                      ),
+                                    ),
+                                  Positioned.fill(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        7,
+                                        16,
+                                        7,
+                                        4,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if (note.title.trim().isNotEmpty)
+                                            Text(
+                                              note.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: ink,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          Expanded(
+                                            child: Text(
+                                              preview.isEmpty
+                                                  ? 'Write something…'
+                                                  : preview,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: ink,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ),
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  _date(note.updatedAt),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: ink,
+                                                    fontSize: 9,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 15),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                Expanded(
-                                  child: Text(
-                                    preview.isEmpty
-                                        ? 'Write something…'
-                                        : preview,
-                                    maxLines: 4,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: ink, fontSize: 13),
+                                  Positioned(
+                                    right: 0,
+                                    bottom: 0,
+                                    width: 48,
+                                    height: 48,
+                                    child: Tooltip(
+                                      message: 'Hide from Home',
+                                      child: Semantics(
+                                        button: true,
+                                        label: 'Hide from Home',
+                                        child: InkWell(
+                                          onTap: hideNote,
+                                          child: Align(
+                                            alignment: Alignment.bottomRight,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(5),
+                                              child: Icon(
+                                                Icons.visibility_outlined,
+                                                size: 13,
+                                                color: ink,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  _date(note.updatedAt),
-                                  style: TextStyle(color: ink, fontSize: 10),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -542,6 +681,26 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
     CreativeDocument doc,
     List<CreativeDocument> all,
   ) async {
+    if (action == 'Cover color' && !doc.isNote) {
+      final chosen = await quickJournalColor(
+        context,
+        doc.color,
+        title: 'Cover color',
+      );
+      if (!mounted || chosen == null) {
+        return;
+      }
+      try {
+        await ref
+            .read(creativeRepositoryProvider)
+            .save(doc.withData(copyJournalMap(doc.data)..['color'] = chosen));
+      } catch (_) {
+        if (mounted) {
+          _error();
+        }
+      }
+      return;
+    }
     if (action == 'Delete') {
       await _delete(doc);
       return;
@@ -574,11 +733,12 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
 
   Widget _card(CreativeDocument doc, List<CreativeDocument> all) {
     final color = Color(doc.color);
-    final ink = color.computeLuminance() > .36
-        ? const Color(0xFF222222)
-        : Colors.white;
+    final ink = readableNoteInk(doc.color, null);
     return Material(
       color: color,
+      elevation: 8,
+      shadowColor: Colors.black,
+      surfaceTintColor: color,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -602,6 +762,11 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                     icon: Icon(Icons.more_vert, color: ink),
                     onSelected: (value) => _action(value, doc, all),
                     itemBuilder: (_) => [
+                      if (!doc.isNote)
+                        const PopupMenuItem(
+                          value: 'Cover color',
+                          child: Text('Cover color'),
+                        ),
                       PopupMenuItem(
                         value: 'Pin',
                         child: Text(doc.pinned ? 'Unpin' : 'Pin'),
@@ -763,7 +928,7 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                             ? Icons.sticky_note_2_outlined
                             : Icons.menu_book_outlined,
                         size: 54,
-                        color: const Color(0xFF8B5CF6),
+                        color: const Color(0xFFFFAE55),
                       ),
                       const SizedBox(height: 12),
                       Text(
