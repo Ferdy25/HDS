@@ -40,7 +40,9 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   @override
   CreativeEditorState build() {
     _repository = ref.watch(creativeRepositoryProvider);
+    _repository.editing.add(initial.id);
     ref.onDispose(() {
+      _repository.editing.remove(initial.id);
       _disposed = true;
       _timer?.cancel();
       final pending = _dirtyDocument;

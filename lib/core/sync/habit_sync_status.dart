@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../features/journal/data/journal_cloud.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/home/presentation/widgets/hds_dark_theme.dart';
@@ -27,9 +31,11 @@ class HabitSyncStatus {
     this.keepLocal,
     this.approveSharedExecution,
     this.syncDetails,
+    this.journals,
     this.pendingFocus = 0,
     this.applyIfSafe,
   });
+  final JournalCloud? journals;
   final ValueNotifier<String> status;
   final Future<void> Function() syncNow;
   final VoidCallback applyDownloaded;
@@ -89,7 +95,7 @@ class HabitSyncDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final sync = control;
     return _SyncPanel(
-      title: 'Habit sync',
+      title: 'Synchronization',
       child: sync == null
           ? const Text('No active account. Your habits are saved locally.')
           : ValueListenableBuilder<String>(
@@ -224,9 +230,10 @@ class HabitSyncDialog extends StatelessWidget {
               ? 'HDS will reopen this workspace to load the changes. Finish any active session first.'
               : local
               ? 'Sign in to a sync-enabled account to share habits.'
-              : 'Habits and schedules sync across devices. Quick Notes, journals and live timers stay on this device.',
+              : 'Habits, progress and timers sync across devices. Manage a running session on the device that started it.',
           style: const TextStyle(fontSize: 13, height: 1.45, color: hdsMuted),
         ),
+        if (sync.journals != null) _JournalPanel(sync.journals!),
         if (browser) ...[
           const SizedBox(height: 12),
           Text(
@@ -410,6 +417,134 @@ class _SyncPanel extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    ),
+  );
+}
+
+class _JournalPanel extends StatelessWidget {
+  const _JournalPanel(this.cloud);
+  final JournalCloud cloud;
+  Future<void> _pair(BuildContext context) async {
+    if (!cloud.needsCode && !cloud.paired) {
+      await cloud.sync(connect: true);
+    }
+    if (!context.mounted || cloud.busy) {
+      return;
+    }
+    final code = cloud.code;
+    if (code == null && !cloud.needsCode) {
+      return;
+    }
+    var draft = '';
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _SyncPanel(
+        title: code == null ? 'Pair this device' : 'Pair another device',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              code == null
+                  ? 'Sign in to the same account. Paste the private code from the other device.'
+                  : 'Keep this code private. Save it before clearing app or browser data. Only paste it into HDS on your own device.',
+              style: const TextStyle(color: hdsMuted),
+            ),
+            const SizedBox(height: 12),
+            if (code == null) ...[
+              TextField(
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (v) => draft = v,
+                decoration: const InputDecoration(labelText: 'Pairing code'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, draft),
+                child: const Text('Pair & sync'),
+              ),
+            ] else ...[
+              SelectableText(
+                code,
+                style: const TextStyle(color: hdsInk, fontFamily: 'monospace'),
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.copy),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: code));
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                  }
+                },
+                label: const Text('Copy private code'),
+              ),
+            ],
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (entered != null && entered.trim().isNotEmpty && context.mounted) {
+      await cloud.sync(connect: true, entered: entered);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: cloud,
+    builder: (c, child) => Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xff302b26),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xff564432)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.lock_outline, color: homeHighlight, size: 18),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Quick Notes & Daily Journal',
+                  style: TextStyle(color: hdsInk, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            cloud.message,
+            style: const TextStyle(color: hdsMuted, fontSize: 13),
+          ),
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: cloud.busy ? null : () => _pair(c),
+                child: Text(
+                  cloud.paired
+                      ? 'Pairing code'
+                      : cloud.needsCode
+                      ? 'Enter code'
+                      : 'Connect journals',
+                ),
+              ),
+              if (cloud.paired)
+                IconButton(
+                  tooltip: 'Sync journals',
+                  onPressed: cloud.busy ? null : () => cloud.sync(),
+                  icon: const Icon(Icons.sync, color: homeHighlight),
+                ),
+            ],
+          ),
+        ],
       ),
     ),
   );

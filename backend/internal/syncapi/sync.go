@@ -1,5 +1,5 @@
 // Package syncapi implements the account-scoped V10 transport foundation.
-// It deliberately has no mobile activation, journal upload or merge policy.
+// Journal replication has a separate authenticated endpoint and storage.
 package syncapi
 
 import (
@@ -70,6 +70,8 @@ func Mount(mux *http.ServeMux, db *sql.DB, identity Identity, logger *slog.Logge
 
 	mux.HandleFunc("POST /api/v1/sync/devices/register", deviceRegistration(identity, logger, sqlDeviceRegistration(db)))
 	mountActivity(mux, db, identity, logger)
+	mux.HandleFunc("POST /api/v1/sync/journal", journalHandler(db, identity))
+	mux.HandleFunc("POST /api/v1/sync/live", liveHandler(db, identity))
 }
 
 func validate(m mutation) bool {

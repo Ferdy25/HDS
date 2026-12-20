@@ -47,6 +47,12 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
         body: jsonEncode({'device_id': deviceId}),
       );
 
+  Future<HabitSyncResponse> live(String access, Map<String, dynamic> payload) =>
+      _request('POST', 'live', access, body: jsonEncode(payload));
+  Future<HabitSyncResponse> journal(
+    String access,
+    Map<String, dynamic> payload,
+  ) => _request('POST', 'journal', access, body: jsonEncode(payload));
   Future<HabitSyncResponse> _request(
     String method,
     String endpoint,

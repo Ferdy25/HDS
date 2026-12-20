@@ -128,14 +128,14 @@ internal object HdsFocusBannerVisibility {
 }
 
 class MainActivity : FlutterActivity() {
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         HdsFocusBannerVisibility.updateVisibility(true)
     }
 
-    override fun onStop() {
+    override fun onPause() {
         HdsFocusBannerVisibility.updateVisibility(false)
-        super.onStop()
+        super.onPause()
     }
 
     private var audio: MediaPlayer? = null

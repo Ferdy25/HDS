@@ -48,7 +48,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, DateTime(2027, 1, 30));
   });
-  testWidgets('The habit sheet has one start time and a duration', (
+  testWidgets('Habit and focus sheets expose linked start, end and duration', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -67,7 +67,7 @@ void main() {
     await tester.tap(find.text('Time'));
     await tester.pumpAndSettle();
     expect(find.text('Start time'), findsOneWidget);
-    expect(find.text('End time'), findsNothing);
+    expect(find.text('End time'), findsOneWidget);
     // The time range remains visible on the form behind the sheet.
     expect(
       find.descendant(

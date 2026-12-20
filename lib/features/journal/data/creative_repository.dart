@@ -14,6 +14,8 @@ import '../../../core/database/hds_database.dart';
 import '../../../core/providers/database_providers.dart';
 import '../domain/creative_document.dart';
 
+part 'journal_replication.dart';
+
 final creativeRepositoryProvider = Provider<CreativeRepository>((ref) {
   return CreativeRepository(ref.watch(hdsDatabaseProvider));
 }, dependencies: [hdsDatabaseProvider]);
@@ -170,8 +172,10 @@ class CreativeRepository {
 
   Future<void> transferMedia(
     String owner,
-    CreativeRepository destination,
-  ) async {
+    CreativeRepository destination, {
+    String? targetOwner,
+  }) async {
+    final copyOwner = targetOwner ?? owner;
     await _mediaTable();
     final ids = await db
         .customSelect(
@@ -192,11 +196,11 @@ class CreativeRepository {
         final box = await other._algorithm.encrypt(
           Uint8List.sublistView(bytes, start, end),
           secretKey: other.key,
-          aad: utf8.encode('$owner/$id/$seq'),
+          aad: utf8.encode('$copyOwner/$id/$seq'),
         );
         await destination.db.customStatement(
           'INSERT INTO creative_assets_v1 VALUES(?,?,?,?)',
-          [owner, id, seq, box.concatenation()],
+          [copyOwner, id, seq, box.concatenation()],
         );
       }
     }
@@ -260,7 +264,31 @@ class CreativeRepository {
     return task;
   }
 
-  Future<void> save(CreativeDocument document) => _serialize(() async {
+  final editing = <String>{};
+  Future<String?> readSyncKey() =>
+      _storage.read(key: 'hds.journal.vault.v1.${db.workspaceKey}');
+  Future<void> saveSyncKey(String code) => _storage.write(
+    key: 'hds.journal.vault.v1.${db.workspaceKey}',
+    value: code,
+  );
+  Future<void> _clock() => db.customStatement(
+    "CREATE TABLE IF NOT EXISTS creative_clock (id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, stamp TEXT NOT NULL, dirty INTEGER NOT NULL, deleted INTEGER NOT NULL, assets TEXT NOT NULL DEFAULT '{}', last_blob TEXT NOT NULL DEFAULT '')",
+  );
+  Future<void> _dirty(String id, bool deleted) async {
+    await _clock();
+    await db.customStatement(
+      'INSERT INTO creative_clock(id,stamp,dirty,deleted) VALUES(?,?,1,?) ON CONFLICT(id) DO UPDATE SET dirty=1, stamp=excluded.stamp,deleted=excluded.deleted',
+      [id, journalId(), deleted ? 1 : 0],
+    );
+  }
+
+  Future<void> save(CreativeDocument document) => _serialize(
+    () => db.transaction(() async {
+      await _write(document);
+      await _dirty(document.id, false);
+    }),
+  );
+  Future<void> _write(CreativeDocument document) async {
     final cipher = await _getCipher();
     final content = await cipher.seal(document.id, document.data);
     await db
@@ -278,13 +306,14 @@ class CreativeRepository {
             updatedAt: document.updatedAt,
           ),
         );
-  });
+  }
 
   Future<void> delete(String id) => _serialize(() async {
     if (!isCreativeId(id)) {
       throw ArgumentError('Not a Creative Journal record');
     }
     await db.transaction(() async {
+      await _dirty(id, true);
       await removeMedia(id);
       await (db.delete(db.journals)..where((row) => row.id.equals(id))).go();
     });

@@ -1,4 +1,6 @@
 import 'boot_logo.dart';
+import '../../../core/sync/habit_live.dart';
+import '../../journal/data/journal_cloud.dart';
 
 import 'dart:async';
 import 'dart:math';
@@ -56,6 +58,22 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   Future<void> _queue = Future<void>.value();
   Timer? _timer;
   Timer? _syncTimer;
+  Timer? _liveTimer;
+  HabitLive? _live;
+  void _syncLive() {
+    if (mounted && _syncForeground && !_loading) {
+      unawaited(_live?.sync());
+    }
+  }
+
+  JournalCloud? _journals;
+  void _syncJournals() {
+    if (mounted && _syncForeground && !_loading) {
+      _syncLive();
+      unawaited(_journals?.sync());
+    }
+  }
+
   HabitSyncDelivery? _syncDelivery;
   bool _syncBusy = false;
   bool _syncForeground = true;
@@ -121,7 +139,12 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
     if (kDebugMode && _syncTest) {
+      _liveTimer = Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => _syncLive(),
+      );
       _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        _syncJournals();
         unawaited(_syncOnce());
       });
     }
@@ -246,7 +269,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
             _remoteApplyIssue == null) {
           final live = await active.db
               .customSelect(
-                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' LIMIT 1",
               )
               .get();
           if (current() && live.isEmpty) {
@@ -294,7 +317,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       await active.persistence.flush();
       final rows = await active.db
           .customSelect(
-            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' LIMIT 1",
           )
           .get();
       if (!_current(generation) ||
@@ -337,6 +360,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _syncForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       _verify();
+      _syncJournals();
       unawaited(_syncOnce());
     }
   }
@@ -477,6 +501,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           _lastSyncStatus = null;
           _deviceRegisteredAt = null;
           try {
+            await _live?.close();
+            _live = null;
+            await _journals?.close();
+            _journals = null;
             await delivery?.close();
           } finally {
             await active.close(wasActive: true);
@@ -517,7 +545,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       await HabitSyncDelivery.createTables(candidate.db);
       final blocked = await candidate.db
           .customSelect(
-            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND EXISTS(SELECT 1 FROM hds_sync_inbox) LIMIT 1",
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' AND EXISTS(SELECT 1 FROM hds_sync_inbox) LIMIT 1",
           )
           .get();
       if (!_current(generation)) {
@@ -564,6 +592,23 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       candidate.platform.lease!,
     );
     if (!_current(generation)) return;
+    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+      _journals = JournalCloud(candidate.journal, candidate.key, () async {
+        if (!mounted || !identical(_active, candidate)) {
+          return null;
+        }
+        final session = await ref.read(identityRepositoryProvider).read();
+        if (!mounted ||
+            !identical(_active, candidate) ||
+            session == null ||
+            session.refreshPending ||
+            accountWorkspaceKey(session.account.id) != candidate.key) {
+          return null;
+        }
+        return session.accessToken;
+      });
+      _live = HabitLive(candidate.db, _journals!.access);
+    }
     setState(() {
       _active = candidate;
       _candidate = null;
@@ -571,6 +616,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _loading = false;
       _error = null;
     });
+    _syncJournals();
     if (candidate.key != guestWorkspaceKey && _remoteApplyIssue == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_current(generation)) {
@@ -827,6 +873,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               _syncUiStatus,
               () async {
                 if (mounted && identical(_active, active)) {
+                  _syncJournals();
                   await _syncOnce(manual: true);
                 }
               },
@@ -838,6 +885,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                   unawaited(_reopenForSync(active));
                 }
               },
+              journals: _journals,
               syncDetails: active.key == guestWorkspaceKey
                   ? null
                   : _syncDetails,
@@ -944,6 +992,11 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _generation++;
     _timer?.cancel();
     _syncTimer?.cancel();
+    _liveTimer?.cancel();
+    unawaited(_live?.close());
+    _live = null;
+    unawaited(_journals?.close());
+    _journals = null;
     _syncDetails.dispose();
     unawaited(_syncDelivery?.close());
     WidgetsBinding.instance.removeObserver(this);

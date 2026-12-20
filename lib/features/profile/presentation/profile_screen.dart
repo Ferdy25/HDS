@@ -425,12 +425,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 icon: Icons.security_outlined,
                 color: _pink,
                 title: 'Journal Security',
-                subtitle: 'Local encryption and device key',
+                subtitle: 'Encryption and pairing',
                 onTap: () => _information(
                   'Journal Security',
                   'Creative Journal and Quick Notes use local AES-GCM encryption. '
                       'Do not clear app data or uninstall if you need your local notes. '
-                      'Cross-device encrypted key recovery is not connected yet. '
+                      'Use Data & Synchronization to pair devices. Store the code privately. Without a paired device or code, encrypted cloud copies cannot be unlocked. '
                       'Journal content is not intended for analytics.',
                 ),
               ),

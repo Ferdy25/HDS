@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -34,15 +35,230 @@ class NoteListInput extends TextInputFormatter {
   }
 }
 
-class StyledNoteController extends TextEditingController {
+// UTF-16 offsets follow TextSelection. Only non-default runs are persisted.
+typedef Runs = List<Map<String, dynamic>>;
+Runs readRuns(dynamic raw) => [
+  for (final r in raw as List? ?? const [])
+    if (r is Map && r['a'] is int && r['b'] is int && r['style'] is Map)
+      Map<String, dynamic>.from(r),
+];
+Map<String, dynamic> markAt(Runs runs, int i) {
+  for (final r in runs) {
+    if (i >= r['a'] && i < r['b']) return Map<String, dynamic>.from(r['style']);
+  }
+  return {};
+}
+
+TextSpan richRuns(
+  String text,
+  TextStyle base,
+  Runs runs, {
+  int from = 0,
+  bool dark = false,
+  double factor = 1,
+}) {
+  final parts = <InlineSpan>[];
+  int cursor = from;
+  final limit = from + text.length;
+  for (final r in runs) {
+    final a = (r['a'] as int).clamp(cursor, limit),
+        b = (r['b'] as int).clamp(a, limit);
+    if (b <= a) continue;
+    if (a > cursor) {
+      parts.add(TextSpan(text: text.substring(cursor - from, a - from)));
+    }
+    final m = r['style'] as Map;
+    final value = text.substring(a - from, b - from);
+    final style = base.copyWith(
+      fontFamily: m['font'],
+      fontFamilyFallback: const ['serif', 'sans-serif'],
+      fontSize: m['size'] == null
+          ? null
+          : (m['size'] as num).toDouble() * factor,
+      fontWeight: m['bold'] == null
+          ? null
+          : m['bold'] == true
+          ? FontWeight.bold
+          : FontWeight.normal,
+      fontStyle: m['italic'] == null
+          ? null
+          : m['italic'] == true
+          ? FontStyle.italic
+          : FontStyle.normal,
+      color: m['ink'] is int ? Color(m['ink']) : null,
+      decoration: m.containsKey('underline') || m.containsKey('strike')
+          ? TextDecoration.combine([
+              if (m['underline'] == true) TextDecoration.underline,
+              if (m['strike'] == true) TextDecoration.lineThrough,
+            ])
+          : null,
+    );
+    parts.add(
+      m['code'] == true
+          ? syntaxSpan(value, style, dark)
+          : TextSpan(text: value, style: style),
+    );
+    cursor = b;
+    if (cursor == limit) break;
+  }
+  if (cursor < limit) parts.add(TextSpan(text: text.substring(cursor - from)));
+  return TextSpan(style: base, children: parts);
+}
+
+class RunController extends TextEditingController {
+  RunController(String text, Map<String, dynamic> data) : super(text: text) {
+    restore(data);
+  }
+  Runs runs = [];
+  Map<String, dynamic>? _typingStyle;
+  void restore(Map<String, dynamic> data) {
+    runs = readRuns(data['runs']);
+    _typingStyle = null;
+  }
+
+  Map<String, dynamic> get active =>
+      _typingStyle ??
+      markAt(
+        runs,
+        selection.isValid
+            ? (selection.isCollapsed ? selection.start - 1 : selection.start)
+            : text.length - 1,
+      );
+  void _replace(
+    int a,
+    int b,
+    int count,
+    Map<String, dynamic> mark, {
+    bool merge = false,
+  }) {
+    final moved = count - (b - a);
+    final list = <Map<String, dynamic>>[];
+    void add(int start, int end, Map style) {
+      if (start >= end || style.isEmpty) return;
+      if (list.isNotEmpty &&
+          list.last['b'] == start &&
+          mapEquals(list.last['style'] as Map, style)) {
+        list.last['b'] = end;
+        return;
+      }
+      list.add({
+        'a': start,
+        'b': end,
+        'style': Map<String, dynamic>.from(style),
+      });
+    }
+
+    for (final r in runs) {
+      if (r['a'] < a) add(r['a'], (r['b'] as int).clamp(0, a), r['style']);
+    }
+    if (merge) {
+      int pos = a;
+      for (final r in runs) {
+        final start = (r['a'] as int).clamp(pos, b),
+            end = (r['b'] as int).clamp(start, b);
+        if (start >= end) continue;
+        add(pos, start, mark);
+        add(start, end, {...r['style'] as Map, ...mark});
+        pos = end;
+      }
+      add(pos, b, mark);
+    } else {
+      add(a, a + count, mark);
+    }
+    for (final r in runs) {
+      if (r['b'] > b) {
+        add(
+          (r['a'] as int).clamp(b, r['b'] as int) + moved,
+          r['b'] + moved,
+          r['style'],
+        );
+      }
+    }
+    runs = list;
+  }
+
+  void mark(String key, dynamic next) {
+    final style = {key: next};
+    if (!selection.isValid || selection.isCollapsed) {
+      _typingStyle = {...active, ...style};
+    } else {
+      _replace(
+        selection.start,
+        selection.end,
+        selection.end - selection.start,
+        style,
+        merge: true,
+      );
+      _typingStyle = null;
+    }
+    notifyListeners();
+  }
+
+  @override
+  set value(TextEditingValue v) {
+    final before = text, after = v.text;
+    if (before != after) {
+      var a = 0;
+      final cap =
+          selection.isValid &&
+              v.selection.isValid &&
+              selection.start <= v.selection.end
+          ? selection.start
+          : before.length;
+      while (a < cap &&
+          a < before.length &&
+          a < after.length &&
+          before.codeUnitAt(a) == after.codeUnitAt(a)) {
+        a++;
+      }
+      int b = before.length, c = after.length;
+      while (b > a &&
+          c > a &&
+          before.codeUnitAt(b - 1) == after.codeUnitAt(c - 1)) {
+        b--;
+        c--;
+      }
+      final style =
+          _typingStyle ??
+          markAt(
+            runs,
+            b > a
+                ? a
+                : a == 0
+                ? 0
+                : a - 1,
+          );
+      _replace(a, b, c - a, style);
+      if (c > a) _typingStyle = style;
+    } else if (v.selection.isValid && v.selection != selection) {
+      _typingStyle = null;
+    }
+    super.value = v;
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) => richRuns(
+    text,
+    style ?? const TextStyle(),
+    runs,
+    dark: (style?.color?.computeLuminance() ?? 0) > .45,
+  );
+}
+
+class StyledNoteController extends RunController {
   StyledNoteController(String body, Map<String, dynamic> data)
-    : super(text: body) {
+    : super(body, data) {
     load(data);
   }
   bool codeMode = false;
   bool darkCode = false;
   List<int> formats = [];
   void load(Map<String, dynamic> data) {
+    restore(data);
     codeMode = data['code'] == true;
     darkCode =
         Color(data['color'] as int? ?? 0xffffffff).computeLuminance() < .28;
@@ -118,15 +334,19 @@ class StyledNoteController extends TextEditingController {
     if (codeMode) {
       return syntaxSpan(text, style ?? const TextStyle(), darkCode);
     }
+    var offset = 0;
     final lines = text.split('\n');
     return TextSpan(
       style: style,
       children: List.generate(lines.length, (i) {
         final code = i < formats.length ? formats[i] : 0;
         final heading = code & 3;
-        return TextSpan(
-          text: lines[i] + (i + 1 < lines.length ? '\n' : ''),
-          style: TextStyle(
+        final value = lines[i] + (i + 1 < lines.length ? '\n' : '');
+        final from = offset;
+        offset += value.length;
+        return richRuns(
+          value,
+          (style ?? const TextStyle()).copyWith(
             fontSize: heading == 1
                 ? 28
                 : heading == 2
@@ -140,6 +360,9 @@ class StyledNoteController extends TextEditingController {
                 ? TextDecoration.underline
                 : TextDecoration.none,
           ),
+          runs,
+          from: from,
+          dark: darkCode,
         );
       }),
     );

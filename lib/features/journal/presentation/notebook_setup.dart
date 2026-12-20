@@ -31,6 +31,10 @@ const paperColors = [
 const bookFonts = {
   'Sans': 'sans-serif',
   'Serif': 'serif',
+  'Times New Roman': 'Times New Roman',
+  'Arial': 'Arial',
+  'Courier New': 'Courier New',
+  'Roboto': 'Roboto',
   'Mono': 'monospace',
   'Cursive': 'cursive',
   'Condensed': 'sans-serif-condensed',
@@ -82,6 +86,7 @@ class BookSetup {
       binding = 'Plain',
       pattern = 'Marble';
   int color = bookColors.first, tint = paperColors.first;
+  double longSide = 660;
   bool landscape = false;
   Uint8List? image;
   JournalMap page() {
@@ -92,6 +97,7 @@ class BookSetup {
         'landscape': landscape,
         'infinite': layout == 'Infinite',
         'size': size,
+        'longSide': longSide,
         'binding': binding,
       });
     if (template != 'Blank') {
@@ -152,16 +158,15 @@ class BookSetup {
         if (asset != null)
           makeBlock('image', 'Cover', 0, 0, 480, 660)
             ..addAll({'asset': asset, 'radius': 0.0}),
-        makeBlock(
-          'sticky',
-          title,
-          46,
-          245,
-          388,
-          122,
-          fill: 0xfffff5e6,
-          size: 32,
-        )..addAll({'align': 'Center', 'bold': true, 'font': 'Serif'}),
+        makeBlock('text', title, 46, 245, 388, 122, size: 32)..addAll({
+          'coverTitle': true,
+          'ink': asset != null || Color(color).computeLuminance() < .4
+              ? 0xffffffff
+              : 0xff201f25,
+          'align': 'Center',
+          'bold': true,
+          'font': 'Serif',
+        }),
       ],
     });
   }
@@ -171,16 +176,27 @@ class NotebookSetup extends StatefulWidget {
   const NotebookSetup({
     super.key,
     this.pageOnly = false,
+    this.board = false,
     this.initialTitle = '',
   });
-  final bool pageOnly;
+  final bool pageOnly, board;
   final String initialTitle;
   @override
   State<NotebookSetup> createState() => _NotebookSetupState();
 }
 
 class _NotebookSetupState extends State<NotebookSetup> {
-  late bool paper = widget.pageOnly;
+  late bool paper = widget.pageOnly || widget.board;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.board) {
+      config.layout = 'Infinite';
+      config.paper = 'Dotted';
+      config.tint = 0xffffffff;
+    }
+  }
+
   late final config = BookSetup()..title = widget.initialTitle;
   late final name = TextEditingController(text: widget.initialTitle);
   @override
@@ -266,7 +282,9 @@ class _NotebookSetupState extends State<NotebookSetup> {
           icon: const Icon(Icons.close),
           onPressed: () => Navigator.pop(context),
         ),
-        title: widget.pageOnly
+        title: widget.board
+            ? const Text('New Whiteboard')
+            : widget.pageOnly
             ? const Text('Create page')
             : choices(
                 ['Cover', 'Paper'],
@@ -323,7 +341,7 @@ class _NotebookSetupState extends State<NotebookSetup> {
                       if (!paper || c.template != 'Blank')
                         Center(
                           child: Container(
-                            color: const Color(0xfffff5e6),
+                            color: paper ? const Color(0xfffff5e6) : null,
                             padding: const EdgeInsets.all(10),
                             child: Text(
                               paper
@@ -333,8 +351,24 @@ class _NotebookSetupState extends State<NotebookSetup> {
                                   : c.title,
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color:
+                                    !paper &&
+                                        (c.image != null ||
+                                            Color(c.color).computeLuminance() <
+                                                .4)
+                                    ? Colors.white
+                                    : Colors.black,
+                                shadows: !paper && c.image != null
+                                    ? const [
+                                        Shadow(
+                                          color: Colors.black,
+                                          blurRadius: 6,
+                                          offset: Offset(0, 2),
+                                        ),
+                                      ]
+                                    : null,
                                 fontFamily: 'serif',
                                 fontWeight: FontWeight.bold,
                               ),
@@ -379,19 +413,34 @@ class _NotebookSetupState extends State<NotebookSetup> {
                   'Open the cover in the editor to add or move anything.',
                 ),
               ] else ...[
-                label('Navigation'),
-                choices(
-                  ['Vertical', 'Book', 'Infinite'],
-                  c.layout,
-                  (v) => c.layout = v,
-                ),
+                if (widget.board)
+                  TextField(
+                    controller: name,
+                    maxLength: 100,
+                    onChanged: (v) => config.title = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Name',
+                      hintText: 'Untitled whiteboard',
+                    ),
+                  ),
+                if (!widget.board) ...[
+                  label('Navigation'),
+                  choices(
+                    ['Vertical', 'Book', 'Infinite'],
+                    c.layout,
+                    (v) => c.layout = v,
+                  ),
+                ],
                 if (c.layout != 'Infinite') ...[
                   label('Size & orientation'),
-                  choices(
-                    ['Standard', 'A4', 'Square'],
-                    c.size,
-                    (v) => c.size = v,
-                  ),
+                  choices(['Device', 'Standard', 'A4', 'Square'], c.size, (v) {
+                    c.size = v;
+                    if (v == 'Device') {
+                      c.landscape =
+                          MediaQuery.orientationOf(context) ==
+                          Orientation.landscape;
+                    }
+                  }),
                   choices(
                     ['Portrait', 'Landscape'],
                     c.landscape ? 'Landscape' : 'Portrait',
@@ -412,8 +461,6 @@ class _NotebookSetupState extends State<NotebookSetup> {
                   c.paper,
                   (v) => c.paper = v,
                 ),
-                label('Templates'),
-                choices(templates, c.template, (v) => c.template = v),
               ],
             ],
           ),
@@ -428,6 +475,11 @@ class _NotebookSetupState extends State<NotebookSetup> {
                 setState(() => paper = true);
                 return;
               }
+              final screen = MediaQuery.sizeOf(context);
+              c.longSide = 480 * screen.longestSide / screen.shortestSide;
+              if (widget.board && c.title.trim().isEmpty) {
+                c.title = 'Untitled whiteboard';
+              }
               if (!widget.pageOnly && c.title.trim().isEmpty) {
                 setState(() => paper = false);
                 name.clear();
@@ -438,7 +490,13 @@ class _NotebookSetupState extends State<NotebookSetup> {
               }
               Navigator.pop(context, c);
             },
-            child: Text(paper ? 'Create new page' : 'Next'),
+            child: Text(
+              widget.board
+                  ? 'Create whiteboard'
+                  : paper
+                  ? 'Create new page'
+                  : 'Next',
+            ),
           ),
         ),
       ),
@@ -503,9 +561,14 @@ class NotebookPaper extends CustomPainter {
       return;
     }
     if (kind == 'Dotted') {
-      for (double y = origin.dy % 24; y < h; y += 24) {
-        for (double x = origin.dx % 24; x < w; x += 24) {
-          canvas.drawCircle(Offset(x, y), 1.4, pen);
+      final step = w * h > 5000000
+          ? 96.0
+          : w * h > 2000000
+          ? 48.0
+          : 24.0;
+      for (double y = origin.dy % step; y < h; y += step) {
+        for (double x = origin.dx % step; x < w; x += step) {
+          canvas.drawCircle(Offset(x, y), step / 17, pen);
         }
       }
     }

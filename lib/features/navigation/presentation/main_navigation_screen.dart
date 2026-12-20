@@ -82,7 +82,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
   Future<void> _openJournal() async {
     Navigator.pop(context);
-    await openJournalMenu(context, date: dateContext.selectedDate);
+    await openNewNotebook(context, date: dateContext.selectedDate);
   }
 
   void _openStandalone(bool appLock) {
@@ -146,7 +146,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                       _CreateMenuItem(
                         icon: Icons.edit_note_rounded,
                         title: 'Daily Journal',
-                        subtitle: 'Notebook, Quick Note, code or PDF',
+                        subtitle: 'Choose a cover and start a notebook',
                         onTap: _openJournal,
                       ),
                       const SizedBox(height: 12),

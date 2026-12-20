@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../../core/sync/habit_live.dart';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/database/hds_database.dart';
@@ -86,6 +88,9 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
         : AccountabilityStatus.scheduled;
     final now = clock();
     final old = _snapshot(existing);
+    if (old['remoteView'] == true && AccountabilityPolicy.isActive(current)) {
+      return false;
+    }
     final snapshot = <String, dynamic>{...target.snapshot};
     final high =
         (AccountabilityPolicy.isActive(current)
@@ -312,6 +317,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             updatedAt: now,
           ),
         );
+    await HabitLive.stage(db, target.occurrenceId, now);
     final eventName = switch (action) {
       AccountabilityAction.markMissed => 'habit_missed',
       AccountabilityAction.recover => 'habit_recovery_started',
