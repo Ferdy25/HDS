@@ -23,6 +23,12 @@ services:
     environment:
       HTTP_ADDR: ":8080"
       HDS_AUTH_SIGNING_KEY: ${HDS_AUTH_SIGNING_KEY:?Set HDS_AUTH_SIGNING_KEY}
+      HDS_SMTP_HOST: ${HDS_SMTP_HOST:-}
+      HDS_SMTP_PORT: ${HDS_SMTP_PORT:-587}
+      HDS_SMTP_USER: ${HDS_SMTP_USER:-}
+      HDS_SMTP_PASSWORD: ${HDS_SMTP_PASSWORD:-}
+      HDS_SMTP_FROM: ${HDS_SMTP_FROM:-}
+      HDS_GOOGLE_CLIENT_ID: ${HDS_GOOGLE_CLIENT_ID:-}
       DATABASE_URL: "postgres://hds_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}@db:5432/hds?sslmode=disable"
     depends_on:
       db:

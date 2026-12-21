@@ -1,3 +1,5 @@
+import 'boot_logo.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -65,7 +67,7 @@ class _StartupIdentityGateState extends ConsumerState<StartupIdentityGate>
       return const ServerIdentityScreen(startup: true);
     }
     if (value == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const HdsBootLogo();
     }
     if (value.account != null &&
         (value.status == IdentityStatus.verified ||
@@ -90,7 +92,7 @@ class _StartupIdentityGateState extends ConsumerState<StartupIdentityGate>
         );
       }
       if (preference.isLoading && preference.asData == null) {
-        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        return const HdsBootLogo();
       }
       if (preference.asData?.value == true) {
         return widget.child;

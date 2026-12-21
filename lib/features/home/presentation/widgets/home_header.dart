@@ -5,25 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../reminder/data/habit_reminder_service.dart';
 
 class HomeHeader extends ConsumerWidget {
-  const HomeHeader({super.key});
+  const HomeHeader({
+    super.key,
+    required this.onCalendarPressed,
+    this.onTodayPressed,
+  });
+  final VoidCallback onCalendarPressed;
+  final VoidCallback? onTodayPressed;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
     return Row(
       children: [
         Expanded(
@@ -35,56 +26,97 @@ class HomeHeader extends ConsumerWidget {
                   text: 'Hello, ',
                   children: [
                     TextSpan(
-                      text: 'User! 👋',
-                      style: TextStyle(color: Color(0xFFC44F00)),
+                      text: 'User!',
+                      style: TextStyle(color: Color(0xFFFFAE55)),
                     ),
                   ],
                 ),
                 style: TextStyle(
-                  color: Color(0xFF1F1F1F),
+                  color: Color(0xFFFFFFFF),
                   fontSize: 23,
                   fontWeight: FontWeight.w800,
                 ),
               ),
               Text(
-                '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}',
+                MaterialLocalizations.of(context).formatFullDate(now),
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 11,
+                  color: Color(0xFFC4C4C4),
                   fontWeight: FontWeight.w500,
                 ),
               ),
             ],
           ),
         ),
-        IconButton(
-          tooltip: 'Notification permissions',
-          icon: const Icon(Icons.notifications_none_rounded),
-          onPressed: () async {
-            try {
-              final message = await ref
-                  .read(habitReminderServiceProvider)
-                  .requestPermissions(exact: true);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      message ?? 'Notification permissions enabled.',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Notification permissions',
+              icon: const Icon(
+                Icons.notifications_none_rounded,
+                color: Colors.white,
+              ),
+              style: IconButton.styleFrom(
+                backgroundColor: const Color(0xFF29282A),
+              ),
+              onPressed: () async {
+                try {
+                  final message = await ref
+                      .read(habitReminderServiceProvider)
+                      .requestPermissions(exact: true);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          message ?? 'Notification permissions enabled.',
+                        ),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Unable to request notification permissions.',
+                        ),
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onTodayPressed != null)
+                  TextButton(
+                    onPressed: onTodayPressed,
+                    child: const Text(
+                      'Today',
+                      style: TextStyle(
+                        color: Color(0xFFFFAE55),
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                );
-              }
-            } catch (e) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Unable to request notification permissions.',
-                    ),
+                IconButton(
+                  tooltip: 'Open calendar',
+                  onPressed: onCalendarPressed,
+                  icon: const Icon(
+                    Icons.calendar_month_outlined,
+                    color: Colors.white,
+                    size: 20,
                   ),
-                );
-              }
-            }
-          },
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFF29282A),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );

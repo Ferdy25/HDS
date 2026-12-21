@@ -61,7 +61,12 @@ class FocusSessionRepository {
   FocusSessionRepository(this.db);
   Stream<FocusSession?> watchActive() =>
       (db.select(db.habitOccurrences)
-            ..where((t) => t.status.isIn(['inProgress', 'recovery']))
+            ..where(
+              (t) =>
+                  t.status.isIn(['inProgress', 'recovery']) &
+                  (t.snapshotJson.isNull() |
+                      t.snapshotJson.like('%"remoteView":true%').not()),
+            )
             ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
             ..limit(1))
           .watchSingleOrNull()
@@ -306,6 +311,14 @@ class FocusSessionViewModel {
         ? null
         : 'Unable to start break.';
   }
+
+  Future<String?> resume(FocusSession session) async =>
+      await repository.transition(
+        session.target,
+        AccountabilityAction.resumeFocus,
+      )
+      ? null
+      : 'Break has already ended.';
 
   Future<String?> stop(FocusSession session) async =>
       await repository.transition(

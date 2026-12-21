@@ -131,3 +131,29 @@ abstract interface class IdentityRepository {
   Future<void> logout(String refreshToken);
   Future<ServerAccount> update(String accessToken, String name, String bio);
 }
+
+/// Advanced authentication is separate so existing test repositories and
+/// offline session storage retain the original contract.
+abstract interface class RegistrationFlowRepository {
+  Future<void> checkRegistrationCode(String email, String code);
+  Future<void> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  );
+}
+
+abstract interface class AdvancedIdentityRepository {
+  Future<void> requestCode(String purpose, String email, {String? access});
+  Future<ServerSession> registerVerified(
+    String email,
+    String password,
+    String name,
+    String code,
+  );
+  Future<void> verifyEmail(String access, String code);
+  Future<void> resetPassword(String email, String code, String password);
+  Future<ServerSession> loginWithGoogle();
+  Future<void> linkGoogle(String access, String password);
+}

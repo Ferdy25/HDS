@@ -90,7 +90,10 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     }
   }
 
-  Future<void> _run(Future<IdentityState> Function() operation) async {
+  Future<void> _run(
+    Future<IdentityState> Function() operation, {
+    bool preserveOnClientError = false,
+  }) async {
     final previous = state.asData?.value;
     if (!_loaded || _running || previous == null) {
       return;
@@ -106,7 +109,18 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     try {
       state = AsyncData(await operation());
     } catch (error) {
-      state = AsyncData(_unavailable(error));
+      if (preserveOnClientError &&
+          previous.status == IdentityStatus.verified &&
+          error is IdentityFailure &&
+          (error.statusCode == 400 ||
+              error.statusCode == 409 ||
+              error.statusCode == 429)) {
+        state = AsyncData(
+          _current(IdentityStatus.verified, message: error.message),
+        );
+      } else {
+        state = AsyncData(_unavailable(error));
+      }
     } finally {
       _running = false;
     }
@@ -118,6 +132,8 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     required String email,
     required String password,
     String? name,
+    String? code,
+    bool google = false,
   }) => _run(() async {
     if (_session != null) {
       return _current(
@@ -125,9 +141,13 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
         message: 'Sign out of the current server account first.',
       );
     }
-    final next = name == null
+    final next = google
+        ? await _advanced.loginWithGoogle()
+        : name == null
         ? await _repo.login(email, password)
-        : await _repo.register(email, password, name);
+        : code == null
+        ? await _repo.register(email, password, name)
+        : await _advanced.registerVerified(email, password, name, code);
     try {
       await _repo.write(next);
     } catch (_) {
@@ -141,6 +161,117 @@ class ServerIdentityViewModel extends AsyncNotifier<IdentityState> {
     _session = next;
     return _current(IdentityStatus.verified);
   });
+
+  AdvancedIdentityRepository get _advanced {
+    final Object repo = _repo;
+    if (repo is AdvancedIdentityRepository) {
+      return repo;
+    }
+    throw const IdentityFailure('Advanced authentication is unavailable.');
+  }
+
+  Future<void> requestEmailCode(String purpose, String email) => _run(() async {
+    final session = _session;
+    if (purpose == 'verify') {
+      final verified = await _verify();
+      if (verified.status != IdentityStatus.verified) {
+        return verified;
+      }
+      await _advanced.requestCode(
+        purpose,
+        _session!.account.email,
+        access: _session!.accessToken,
+      );
+      return _current(
+        IdentityStatus.verified,
+        message: 'If delivery succeeds, check your email for the code.',
+      );
+    }
+    if (session != null) {
+      throw const IdentityFailure('Sign out before continuing.');
+    }
+    await _advanced.requestCode(purpose, email);
+    return _current(
+      IdentityStatus.guest,
+      message: 'If eligible, check your email for the code.',
+    );
+  }, preserveOnClientError: true);
+
+  RegistrationFlowRepository get _registrationFlow {
+    final Object repo = _repo;
+    if (repo is RegistrationFlowRepository) {
+      return repo;
+    }
+    throw const IdentityFailure('Registration flow is unavailable.');
+  }
+
+  Future<bool> checkRegistrationCode(String email, String code) async {
+    var accepted = false;
+    await _run(() async {
+      if (_session != null) {
+        throw const IdentityFailure('Sign out before continuing.');
+      }
+      await _registrationFlow.checkRegistrationCode(email, code);
+      accepted = true;
+      return _current(IdentityStatus.guest);
+    });
+    return accepted;
+  }
+
+  Future<bool> createAccountForLogin(
+    String email,
+    String password,
+    String name,
+    String code,
+  ) async {
+    var created = false;
+    await _run(() async {
+      if (_session != null) {
+        throw const IdentityFailure('Sign out before continuing.');
+      }
+      await _registrationFlow.createAccountForLogin(
+        email,
+        password,
+        name,
+        code,
+      );
+      created = true;
+      return _current(IdentityStatus.guest);
+    });
+    return created;
+  }
+
+  Future<void> verifyEmailCode(String code) => _run(() async {
+    final verified = await _verify();
+    if (verified.status != IdentityStatus.verified) {
+      return verified;
+    }
+    await _advanced.verifyEmail(_session!.accessToken, code);
+    return _current(IdentityStatus.verified, message: 'Email verified.');
+  }, preserveOnClientError: true);
+
+  Future<void> resetPassword(String email, String code, String password) =>
+      _run(() async {
+        if (_session != null) {
+          throw const IdentityFailure(
+            'Sign out before resetting your password.',
+          );
+        }
+        await _advanced.resetPassword(email, code, password);
+        return _current(
+          IdentityStatus.guest,
+          message: 'Password reset. Sign in with your new password.',
+        );
+      });
+
+  Future<void> linkGoogle(String password) => _run(() async {
+    final verified = await _verify();
+    if (verified.status != IdentityStatus.verified) {
+      return verified;
+    }
+    await _advanced.linkGoogle(_session!.accessToken, password);
+    return _current(IdentityStatus.verified, message: 'Google account linked.');
+  }, preserveOnClientError: true);
 
   Future<void> updateProfile(String name, String bio) => _run(() async {
     final verified = await _verify();

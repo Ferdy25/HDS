@@ -28,6 +28,12 @@ class FocusLockPlatform {
     'workspaceLease': lease,
   };
 
+  Future<bool> usageAllowed() async =>
+      await _invoke<bool>('usageAllowed') ?? false;
+  Future<void> openUsageSettings() async {
+    await _invoke<bool>('usageSettings');
+  }
+
   Future<T?> _invoke<T>(
     String method, [
     Map<String, Object?> args = const {},
@@ -62,6 +68,10 @@ class FocusLockPlatform {
 
   Future<bool> enabled() async =>
       supported && (await _invoke<bool>('isServiceEnabled') ?? false);
+  Future<void> openNotificationSettings() async {
+    await _invoke<void>('openNotificationSettings');
+  }
+
   Future<void> openSettings() async {
     await _invoke<void>('openAccessibilitySettings');
   }
@@ -105,6 +115,28 @@ class FocusLockPlatform {
   Future<Map<dynamic, dynamic>?> takeBreakRequest() async {
     if (!supported) return null;
     return _map<dynamic, dynamic>('takeBreakRequest');
+  }
+
+  Future<void> syncAutoHigh(List<Map<String, Object>> windows) async {
+    if (supported) {
+      await _invoke<void>('setAutoHighWindows', {'windows': windows});
+    }
+  }
+
+  Future<List<dynamic>> autoHighCompleted() async =>
+      supported ? (await _list<dynamic>('getAutoHighCompleted') ?? []) : [];
+  Future<void> acknowledgeAutoHigh(List<String> ids) async {
+    if (supported && ids.isNotEmpty) {
+      await _invoke<void>('ackAutoHighCompleted', {'ids': ids});
+    }
+  }
+
+  Future<Map<dynamic, dynamic>> standaloneLock() async =>
+      await _map<dynamic, dynamic>('getStandaloneLock') ?? {};
+
+  Future<void> saveStandaloneLock(int start, int end) async {
+    if (!supported) throw StateError('App Lock requires Android.');
+    await _invoke<void>('setStandaloneLock', {'start': start, 'end': end});
   }
 
   Future<void> syncIntervention(

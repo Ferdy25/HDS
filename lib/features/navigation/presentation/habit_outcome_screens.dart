@@ -1,3 +1,4 @@
+import '../../home/presentation/widgets/hds_dark_theme.dart';
 import '../../accountability/presentation/viewmodels/accountability_viewmodel.dart';
 import '../../journal/presentation/creative_library.dart';
 
@@ -27,10 +28,10 @@ final _journalsProvider = StreamProvider<List<Journal>>((ref) {
   final db = ref.watch(hdsDatabaseProvider);
   return db.select(db.journals).watch();
 }, dependencies: [hdsDatabaseProvider]);
-const _orange = HabitPalette.accent;
-const _background = HabitPalette.surface;
-const _green = HabitPalette.green;
-const _ink = HabitPalette.ink;
+const _orange = homeHighlight;
+const _background = homeBackground;
+const _green = Color(0xFF58E695);
+const _ink = hdsInk;
 Map<String, dynamic> _decode(String? raw) {
   try {
     final j = jsonDecode(raw ?? '{}');
@@ -134,7 +135,7 @@ Widget _metricBar(double fraction, Color color) => ClipRRect(
     value: fraction.clamp(0.0, 1.0).toDouble(),
     minHeight: 8,
     color: color,
-    backgroundColor: const Color(0xFFDEDEDE),
+    backgroundColor: const Color(0xFF49484C),
   ),
 );
 double _ratio(int a, int b) => b <= 0 ? 0 : a / b;
@@ -154,7 +155,7 @@ class _OutcomePie extends CustomPainter {
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
     if (total == 0) {
-      canvas.drawCircle(center, radius, paint..color = HabitPalette.line);
+      canvas.drawCircle(center, radius, paint..color = hdsLine);
       return;
     }
     double start = -math.pi / 2;
@@ -170,7 +171,7 @@ class _OutcomePie extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1
-        ..color = HabitPalette.line,
+        ..color = hdsLine,
     );
     if (counts.where((n) => n > 0).length > 1) {
       start = -math.pi / 2;
@@ -203,9 +204,16 @@ Widget _panel(Widget child) => Container(
   margin: const EdgeInsets.only(bottom: 12),
   padding: const EdgeInsets.all(12),
   decoration: BoxDecoration(
-    color: Colors.white,
+    gradient: const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF343235), Color(0xFF232325)],
+    ),
+    boxShadow: const [
+      BoxShadow(color: Color(0xFF070709), blurRadius: 9, offset: Offset(0, 5)),
+    ],
     borderRadius: BorderRadius.circular(16),
-    border: Border.all(color: HabitPalette.line),
+    border: Border.all(color: hdsLine),
   ),
   child: child,
 );
@@ -228,7 +236,7 @@ Widget _heading(String text, {String? subtitle, IconData? icon}) => Row(
           if (subtitle != null)
             Text(
               subtitle,
-              style: const TextStyle(fontSize: 11, color: HabitPalette.muted),
+              style: const TextStyle(fontSize: 11, color: hdsMuted),
             ),
         ],
       ),
@@ -280,18 +288,85 @@ int _streak(List<HabitOccurrence> rows, {required bool best}) {
   return n;
 }
 
-class HabitOutcomeAnalytics extends ConsumerStatefulWidget {
+class HabitOutcomeAnalytics extends StatelessWidget {
   const HabitOutcomeAnalytics({super.key});
   @override
-  ConsumerState<HabitOutcomeAnalytics> createState() => _AnalyticsState();
+  Widget build(BuildContext context) => Theme(
+    data: hdsDarkTheme(context),
+    child: Material(
+      color: homeBackground,
+      child: SafeArea(
+        bottom: false,
+        child: DefaultTabController(
+          length: 2,
+          child: Column(
+            children: [
+              Container(
+                margin: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF44372F), homeGlass],
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black,
+                      offset: Offset(0, 4),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
+                child: TabBar(
+                  indicatorSize: TabBarIndicatorSize.tab,
+                  dividerHeight: 0,
+                  labelColor: homeBackground,
+                  unselectedLabelColor: hdsInk,
+                  indicator: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    gradient: const LinearGradient(
+                      colors: [homeHighlight, homeOrange],
+                    ),
+                  ),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  tabs: const [
+                    Tab(text: 'Overview'),
+                    Tab(text: 'Habit History'),
+                  ],
+                ),
+              ),
+              const Expanded(
+                child: TabBarView(
+                  children: [
+                    _Overview(),
+                    HabitOutcomeHistory(journalOnly: false),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
-class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
+class _Overview extends ConsumerStatefulWidget {
+  const _Overview();
+  @override
+  ConsumerState<_Overview> createState() => _AnalyticsState();
+}
+
+class _AnalyticsState extends ConsumerState<_Overview>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   int _days = 30;
   String _categoryFilter = 'All Categories';
   int _year = DateTime.now().year;
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final habitStore = ref.watch(habitStorePersistenceProvider).store;
     final outcomes = ref.watch(recordedHabitOutcomesProvider);
     return Scaffold(
@@ -359,7 +434,18 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: fill,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [fill, homeGlass],
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0xFF08080B),
+                        blurRadius: 7,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Column(
@@ -372,7 +458,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: HabitPalette.ink,
+                          color: hdsInk,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -429,19 +515,19 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                 if (date.isBefore(first) ||
                     date.isAfter(last) ||
                     date.isAfter(today)) {
-                  return const Color(0xFFF3F3F3);
+                  return const Color(0xFF222124);
                 }
                 final day = byDay[date] ?? [];
-                if (day.isEmpty) return const Color(0xFFE7E7E7);
+                if (day.isEmpty) return const Color(0xFF414044);
                 final f = day.where(_done).length / day.length;
                 return f == 0
                     ? Colors.white
                     : f <= .25
-                    ? const Color(0xFFC8F1D1)
+                    ? const Color(0xFF30533F)
                     : f <= .5
-                    ? const Color(0xFF8BDF9D)
+                    ? const Color(0xFF31704D)
                     : f <= .75
-                    ? const Color(0xFF36BD65)
+                    ? const Color(0xFF34A662)
                     : _green;
               }
 
@@ -464,10 +550,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                             ),
                             Text(
                               'Track your habit progress and consistency.',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: HabitPalette.muted,
-                              ),
+                              style: TextStyle(fontSize: 11, color: hdsMuted),
                             ),
                           ],
                         ),
@@ -485,24 +568,24 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                         'Current streak',
                         '${_streak(terminal, best: false)} days',
                         Icons.local_fire_department,
-                        const Color(0xFF814400),
-                        const Color(0xFFFFD28A),
+                        const Color(0xFFFFB65F),
+                        const Color(0xFF513921),
                       ),
                       const SizedBox(width: 5),
                       stat(
                         'Best streak',
                         '${_streak(terminal, best: true)} days',
                         Icons.emoji_events,
-                        const Color(0xFF9C2160),
-                        const Color(0xFFFFB5D5),
+                        const Color(0xFFFFA8BE),
+                        const Color(0xFF50313F),
                       ),
                       const SizedBox(width: 5),
                       stat(
                         'Weekly completion',
                         _percent(weekly.where(_done).length, weekly.length),
                         Icons.track_changes,
-                        const Color(0xFF166837),
-                        const Color(0xFFA7EAB6),
+                        const Color(0xFF80E3AE),
+                        const Color(0xFF224638),
                       ),
                     ],
                   ),
@@ -557,7 +640,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                         d,
                                         style: const TextStyle(
                                           fontSize: 10,
-                                          color: HabitPalette.muted,
+                                          color: hdsMuted,
                                         ),
                                       ),
                                     ),
@@ -649,7 +732,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                                 borderRadius:
                                                     BorderRadius.circular(2),
                                                 border: Border.all(
-                                                  color: HabitPalette.line,
+                                                  color: hdsLine,
                                                   width: .5,
                                                 ),
                                               ),
@@ -668,11 +751,11 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                           runSpacing: 6,
                           children: [
                             for (final entry in <(Color, String)>[
-                              (const Color(0xFFE7E7E7), 'No activity'),
+                              (const Color(0xFF414044), 'No activity'),
                               (Colors.white, '0%'),
-                              (const Color(0xFFC8F1D1), '1–25%'),
-                              (const Color(0xFF8BDF9D), '26–50%'),
-                              (const Color(0xFF36BD65), '51–75%'),
+                              (const Color(0xFF30533F), '1–25%'),
+                              (const Color(0xFF31704D), '26–50%'),
+                              (const Color(0xFF34A662), '51–75%'),
                               (_green, '76–100%'),
                             ])
                               Row(
@@ -683,9 +766,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     height: 12,
                                     decoration: BoxDecoration(
                                       color: entry.$1,
-                                      border: Border.all(
-                                        color: HabitPalette.line,
-                                      ),
+                                      border: Border.all(color: hdsLine),
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -765,7 +846,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                             decoration: BoxDecoration(
                                               color: e.$3,
                                               border: Border.all(
-                                                color: HabitPalette.line,
+                                                color: hdsLine,
                                               ),
                                             ),
                                           ),
@@ -791,7 +872,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     '${selected.length} recorded · $small Small Step',
                                     style: const TextStyle(
                                       fontSize: 11,
-                                      color: HabitPalette.muted,
+                                      color: hdsMuted,
                                     ),
                                   ),
                                 ],
@@ -829,15 +910,12 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     .clamp(0.0, 1.0)
                                     .toDouble(),
                           color: _green,
-                          backgroundColor: const Color(0xFFE4E4E4),
+                          backgroundColor: const Color(0xFF454447),
                         ),
                         const SizedBox(height: 8),
                         Text(
                           'All recorded targets: $target min · $unmeasured manual completions have unknown actual time.',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: HabitPalette.muted,
-                          ),
+                          style: const TextStyle(fontSize: 11, color: hdsMuted),
                         ),
                       ],
                     ),
@@ -890,7 +968,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                       children: [
                                         Icon(
                                           _categoryIcon(c),
-                                          color: _categoryColor(c),
+                                          color: HabitPalette.fill(c),
                                           size: 22,
                                         ),
                                         const SizedBox(width: 8),
@@ -926,7 +1004,7 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     const SizedBox(height: 5),
                                     _metricBar(
                                       _ratio(count, group.length),
-                                      _categoryColor(c),
+                                      HabitPalette.fill(c),
                                     ),
                                     const SizedBox(height: 10),
                                     Row(
@@ -949,21 +1027,18 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
                                     const SizedBox(height: 5),
                                     _metricBar(
                                       _ratio(actual, mt),
-                                      _categoryColor(c),
+                                      HabitPalette.fill(c),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
                                       'All planned: $target min · Timed target: $mt min',
                                       style: const TextStyle(
                                         fontSize: 11,
-                                        color: HabitPalette.muted,
+                                        color: hdsMuted,
                                       ),
                                     ),
                                     const SizedBox(height: 8),
-                                    const Divider(
-                                      height: 1,
-                                      color: HabitPalette.line,
-                                    ),
+                                    const Divider(height: 1, color: hdsLine),
                                   ],
                                 ),
                               );
@@ -984,22 +1059,79 @@ class _AnalyticsState extends ConsumerState<HabitOutcomeAnalytics> {
 }
 
 class HabitOutcomeHistory extends ConsumerStatefulWidget {
-  const HabitOutcomeHistory({super.key});
+  const HabitOutcomeHistory({super.key, this.journalOnly = true});
+  final bool journalOnly;
   @override
   ConsumerState<HabitOutcomeHistory> createState() => _HistoryState();
 }
 
-class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
+class _HistoryState extends ConsumerState<HabitOutcomeHistory>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   int _days = 7;
-  bool _journal = false;
-  bool _grid = true;
+  bool get _journal => widget.journalOnly;
+
   String _status = 'All';
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    if (_journal) {
+      final journals = ref.watch(_journalsProvider);
+      return Theme(
+        data: hdsDarkTheme(context),
+        child: Material(
+          color: homeBackground,
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Library',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: hdsInk,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Daily Journal',
+                              style: TextStyle(
+                                color: homeHighlight,
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          _period(_days, (v) {
+                            if (v != null) {
+                              setState(() => _days = v);
+                            }
+                          }),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(child: _journalBody(journals)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final habitStore = ref.watch(habitStorePersistenceProvider).store;
     final outcomes = ref.watch(recordedHabitOutcomesProvider);
     final events = ref.watch(_eventsProvider).asData?.value ?? [];
-    final journals = ref.watch(_journalsProvider);
     return AnimatedBuilder(
       animation: habitStore,
       builder: (context, _) {
@@ -1015,63 +1147,12 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'History',
+                        'Habit History',
                         style: TextStyle(
-                          fontSize: 26,
+                          color: hdsInk,
+                          fontSize: 24,
                           fontWeight: FontWeight.w800,
-                          color: _ink,
                         ),
-                      ),
-                      const Text(
-                        'View your past habits and journal entries.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: HabitPalette.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _journal
-                                    ? Colors.white
-                                    : _orange,
-                                foregroundColor: _journal ? _ink : Colors.white,
-                              ),
-                              onPressed: () => setState(() => _journal = false),
-                              icon: const Icon(
-                                Icons.check_circle_outline,
-                                size: 17,
-                              ),
-                              label: const Text(
-                                'Habit History',
-                                style: TextStyle(fontSize: 11),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _journal
-                                    ? _orange
-                                    : Colors.white,
-                                foregroundColor: _journal ? Colors.white : _ink,
-                              ),
-                              onPressed: () => setState(() => _journal = true),
-                              icon: const Icon(
-                                Icons.menu_book_outlined,
-                                size: 17,
-                              ),
-                              label: const Text(
-                                'Daily Journal',
-                                style: TextStyle(fontSize: 11),
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
                       Row(
                         children: [
@@ -1079,189 +1160,157 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
                             if (v != null) setState(() => _days = v);
                           }),
                           const Spacer(),
-                          if (_journal) ...[
-                            IconButton(
-                              tooltip: 'Grid view',
-                              onPressed: () => setState(() => _grid = true),
-                              icon: Icon(
-                                Icons.grid_view,
-                                color: _grid ? _orange : HabitPalette.muted,
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'List view',
-                              onPressed: () => setState(() => _grid = false),
-                              icon: Icon(
-                                Icons.list,
-                                color: !_grid ? _orange : HabitPalette.muted,
-                              ),
-                            ),
-                          ] else
-                            DropdownButton<String>(
-                              value: _status,
-                              items: [
-                                for (final s in [
-                                  'All',
-                                  'Done',
-                                  'Missed',
-                                  'Skipped',
-                                  'Failed',
-                                  'Deleted',
-                                  'Archived',
-                                  'Events',
-                                ])
-                                  DropdownMenuItem(value: s, child: Text(s)),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) setState(() => _status = v);
-                              },
-                            ),
+
+                          DropdownButton<String>(
+                            value: _status,
+                            items: [
+                              for (final s in [
+                                'All',
+                                'Done',
+                                'Missed',
+                                'Skipped',
+                                'Failed',
+                                'Deleted',
+                                'Archived',
+                                'Events',
+                              ])
+                                DropdownMenuItem(value: s, child: Text(s)),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) setState(() => _status = v);
+                            },
+                          ),
                         ],
                       ),
                     ],
                   ),
                 ),
                 Expanded(
-                  child: _journal
-                      ? _journalBody(journals)
-                      : outcomes.when(
-                          loading: () =>
-                              const Center(child: CircularProgressIndicator()),
-                          error: (e, s) => const Center(
-                            child: Text('Unable to load history.'),
-                          ),
-                          data: (all) {
-                            if (_status == 'Events') {
-                              final list =
-                                  events
-                                      .where(
-                                        (e) => _inRange(e.occurredAt, _days),
-                                      )
-                                      .toList()
-                                    ..sort(
-                                      (a, b) =>
-                                          b.occurredAt.compareTo(a.occurredAt),
-                                    );
-                              if (list.isEmpty) {
-                                return const Center(
-                                  child: Text('No recorded events.'),
-                                );
-                              }
-                              return ListView(
-                                padding: const EdgeInsets.all(12),
-                                children: [
-                                  for (final e in list)
-                                    _panel(
-                                      ListTile(
-                                        leading: const Icon(
-                                          Icons.history,
-                                          color: _orange,
-                                        ),
-                                        title: Text(
-                                          e.eventType.replaceAll('_', ' '),
-                                        ),
-                                        subtitle: Text(
-                                          '${_date(e.occurredAt)} · ${_decode(e.payloadJson)['occurrenceId'] ?? e.habitId}',
-                                        ),
-                                        onTap: () => showDialog<void>(
-                                          context: context,
-                                          builder: (c) => AlertDialog(
-                                            title: Text(e.eventType),
-                                            content: SingleChildScrollView(
-                                              child: Text(
-                                                const JsonEncoder.withIndent(
-                                                  '  ',
-                                                ).convert(
-                                                  _decode(e.payloadJson),
-                                                ),
-                                              ),
-                                            ),
-                                            actions: [
-                                              TextButton(
-                                                onPressed: () =>
-                                                    Navigator.pop(c),
-                                                child: const Text('Close'),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                  child: outcomes.when(
+                    loading: () =>
+                        const Center(child: CircularProgressIndicator()),
+                    error: (e, s) =>
+                        const Center(child: Text('Unable to load history.')),
+                    data: (all) {
+                      if (_status == 'Events') {
+                        final list =
+                            events
+                                .where((e) => _inRange(e.occurredAt, _days))
+                                .toList()
+                              ..sort(
+                                (a, b) => b.occurredAt.compareTo(a.occurredAt),
                               );
-                            }
-                            final rows =
-                                all
-                                    .where(
-                                      (r) =>
-                                          _outcome(r) &&
-                                          _inRange(r.occurrenceDate, _days) &&
-                                          (_status == 'All' ||
-                                              (_status == 'Deleted'
-                                                  ? lifecycle.isDeleted(r)
-                                                  : _status == 'Archived'
-                                                  ? lifecycle.isArchived(r) &&
-                                                        !lifecycle.isDeleted(r)
-                                                  : !lifecycle.isDeleted(r) &&
-                                                        (_status == 'Done'
-                                                            ? _done(r)
-                                                            : r.status ==
-                                                                  _status
-                                                                      .toLowerCase()))),
-                                    )
-                                    .toList()
-                                  ..sort(
-                                    (a, b) => b.occurrenceDate.compareTo(
-                                      a.occurrenceDate,
-                                    ),
-                                  );
-                            final groups = <DateTime, List<HabitOccurrence>>{};
-                            for (final r in rows) {
-                              groups
-                                  .putIfAbsent(_day(r.occurrenceDate), () => [])
-                                  .add(r);
-                            }
-                            if (rows.isEmpty) {
-                              return const Center(
-                                child: Text(
-                                  'No recorded outcomes in this period.',
-                                ),
-                              );
-                            }
-                            return ListView(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-                              children: [
-                                for (final day in groups.keys) ...[
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE9E9E9),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      _date(day),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                        if (list.isEmpty) {
+                          return const Center(
+                            child: Text('No recorded events.'),
+                          );
+                        }
+                        return ListView(
+                          padding: const EdgeInsets.all(12),
+                          children: [
+                            for (final e in list)
+                              _panel(
+                                ListTile(
+                                  leading: const Icon(
+                                    Icons.history,
+                                    color: _orange,
                                   ),
-                                  const SizedBox(height: 5),
-                                  _panel(
-                                    Column(
-                                      children: [
-                                        for (final r in groups[day]!)
-                                          _historyRow(r, events, lifecycle),
+                                  title: Text(e.eventType.replaceAll('_', ' ')),
+                                  subtitle: Text(
+                                    '${_date(e.occurredAt)} · ${_decode(e.payloadJson)['occurrenceId'] ?? e.habitId}',
+                                  ),
+                                  onTap: () => showDialog<void>(
+                                    context: context,
+                                    builder: (c) => AlertDialog(
+                                      title: Text(e.eventType),
+                                      content: SingleChildScrollView(
+                                        child: Text(
+                                          const JsonEncoder.withIndent('  ')
+                                              .convert(_decode(e.payloadJson)),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(c),
+                                          child: const Text('Close'),
+                                        ),
                                       ],
                                     ),
                                   ),
-                                ],
-                              ],
+                                ),
+                              ),
+                          ],
+                        );
+                      }
+                      final rows =
+                          all
+                              .where(
+                                (r) =>
+                                    _outcome(r) &&
+                                    _inRange(r.occurrenceDate, _days) &&
+                                    (_status == 'All' ||
+                                        (_status == 'Deleted'
+                                            ? lifecycle.isDeleted(r)
+                                            : _status == 'Archived'
+                                            ? lifecycle.isArchived(r) &&
+                                                  !lifecycle.isDeleted(r)
+                                            : !lifecycle.isDeleted(r) &&
+                                                  (_status == 'Done'
+                                                      ? _done(r)
+                                                      : r.status ==
+                                                            _status
+                                                                .toLowerCase()))),
+                              )
+                              .toList()
+                            ..sort(
+                              (a, b) =>
+                                  b.occurrenceDate.compareTo(a.occurrenceDate),
                             );
-                          },
-                        ),
+                      final groups = <DateTime, List<HabitOccurrence>>{};
+                      for (final r in rows) {
+                        groups
+                            .putIfAbsent(_day(r.occurrenceDate), () => [])
+                            .add(r);
+                      }
+                      if (rows.isEmpty) {
+                        return const Center(
+                          child: Text('No recorded outcomes in this period.'),
+                        );
+                      }
+                      return ListView(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                        children: [
+                          for (final day in groups.keys) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF443327),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                _date(day),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            _panel(
+                              Column(
+                                children: [
+                                  for (final r in groups[day]!)
+                                    _historyRow(r, events, lifecycle),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
@@ -1293,12 +1342,11 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
         : outcome;
     return ListTile(
       tileColor: r.status == 'failed'
-          ? HabitPalette.failed
-          : r.status == 'missed'
-          ? Colors.white
+          ? const Color(0xFF452B2E)
           : done
-          ? HabitPalette.completed
-          : Colors.white,
+          ? const Color(0xFF203B32)
+          : homeGlass,
+      textColor: hdsInk,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 6),
       leading: Row(
@@ -1306,7 +1354,7 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
         children: [
           Icon(
             done ? Icons.check_circle : Icons.radio_button_unchecked,
-            color: done ? _green : HabitPalette.muted,
+            color: done ? _green : hdsMuted,
           ),
           const SizedBox(width: 6),
           CircleAvatar(
@@ -1328,12 +1376,11 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
         '$label · ${actual == null ? "Unmeasured" : "$actual/$target min"}',
         style: TextStyle(
           fontSize: 11,
-          color: r.status == 'failed'
-              ? HabitPalette.failedInk
-              : HabitPalette.muted,
+          color: r.status == 'failed' ? const Color(0xFFFFB4AB) : hdsMuted,
         ),
       ),
       trailing: Container(
+        constraints: const BoxConstraints(maxWidth: 76),
         padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           color: HabitPalette.fill(cat),
@@ -1397,6 +1444,6 @@ class _HistoryState extends ConsumerState<HabitOutcomeHistory> {
     loading: () => const Center(child: CircularProgressIndicator()),
     error: (error, stack) =>
         const Center(child: Text('Unable to load journals.')),
-    data: (data) => JournalHistoryPanel(days: _days, grid: _grid, legacy: data),
+    data: (data) => JournalHistoryPanel(days: _days, grid: true, legacy: data),
   );
 }

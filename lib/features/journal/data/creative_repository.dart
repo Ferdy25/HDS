@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show Variable;
+
 import '../../../core/database/workspace_key.dart';
 
 import 'dart:convert';
@@ -9,6 +13,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../core/database/hds_database.dart';
 import '../../../core/providers/database_providers.dart';
 import '../domain/creative_document.dart';
+
+part 'journal_replication.dart';
 
 final creativeRepositoryProvider = Provider<CreativeRepository>((ref) {
   return CreativeRepository(ref.watch(hdsDatabaseProvider));
@@ -97,6 +103,116 @@ class CreativeRepository {
     return JournalCipher(key);
   }
 
+  Future<void> _mediaTable() => db.customStatement(
+    'CREATE TABLE IF NOT EXISTS creative_assets_v1 (owner TEXT NOT NULL, asset TEXT NOT NULL, seq INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(owner,asset,seq))',
+  );
+  static const _blockSize = 512 * 1024;
+
+  Future<String> putAsset(String owner, Uint8List bytes) async {
+    if (!isCreativeId(owner) || bytes.isEmpty) {
+      throw const FormatException('Invalid media');
+    }
+    final id = journalId();
+    final cipher = await _getCipher();
+    await _mediaTable();
+    await db.transaction(() async {
+      for (int start = 0; start < bytes.length; start += _blockSize) {
+        final seq = start ~/ _blockSize;
+        final end = start + _blockSize < bytes.length
+            ? start + _blockSize
+            : bytes.length;
+        final box = await cipher._algorithm.encrypt(
+          Uint8List.sublistView(bytes, start, end),
+          secretKey: cipher.key,
+          aad: utf8.encode('$owner/$id/$seq'),
+        );
+        await db.customStatement(
+          'INSERT INTO creative_assets_v1 VALUES(?,?,?,?)',
+          [owner, id, seq, box.concatenation()],
+        );
+      }
+    });
+    return id;
+  }
+
+  Future<Uint8List> readAsset(String owner, String id) async {
+    await _mediaTable();
+    final cipher = await _getCipher();
+    final rows = await db
+        .customSelect(
+          'SELECT seq,payload FROM creative_assets_v1 WHERE owner=? AND asset=? ORDER BY seq',
+          variables: [Variable.withString(owner), Variable.withString(id)],
+        )
+        .get();
+    if (rows.isEmpty) {
+      throw StateError('Media is unavailable');
+    }
+    final bytes = BytesBuilder(copy: false);
+    var seq = 0;
+    for (final row in rows) {
+      if (row.read<int>('seq') != seq) {
+        throw StateError('Missing media block');
+      }
+      final box = SecretBox.fromConcatenation(
+        row.read<Uint8List>('payload'),
+        nonceLength: 12,
+        macLength: 16,
+      );
+      bytes.add(
+        await cipher._algorithm.decrypt(
+          box,
+          secretKey: cipher.key,
+          aad: utf8.encode('$owner/$id/$seq'),
+        ),
+      );
+      seq++;
+    }
+    return bytes.takeBytes();
+  }
+
+  Future<void> transferMedia(
+    String owner,
+    CreativeRepository destination, {
+    String? targetOwner,
+  }) async {
+    final copyOwner = targetOwner ?? owner;
+    await _mediaTable();
+    final ids = await db
+        .customSelect(
+          'SELECT DISTINCT asset FROM creative_assets_v1 WHERE owner=?',
+          variables: [Variable.withString(owner)],
+        )
+        .get();
+    for (final row in ids) {
+      final id = row.read<String>('asset');
+      final bytes = await readAsset(owner, id);
+      final other = await destination._getCipher();
+      await destination._mediaTable();
+      for (int start = 0; start < bytes.length; start += _blockSize) {
+        final seq = start ~/ _blockSize;
+        final end = start + _blockSize < bytes.length
+            ? start + _blockSize
+            : bytes.length;
+        final box = await other._algorithm.encrypt(
+          Uint8List.sublistView(bytes, start, end),
+          secretKey: other.key,
+          aad: utf8.encode('$copyOwner/$id/$seq'),
+        );
+        await destination.db.customStatement(
+          'INSERT INTO creative_assets_v1 VALUES(?,?,?,?)',
+          [copyOwner, id, seq, box.concatenation()],
+        );
+      }
+    }
+  }
+
+  Future<void> removeMedia(String owner) async {
+    await _mediaTable();
+    await db.customStatement('DELETE FROM creative_assets_v1 WHERE owner=?', [
+      owner,
+    ]);
+  }
+
   Future<void> flush() => _queue;
   Future<JournalCipher> cipherForTransfer() => _getCipher();
 
@@ -148,7 +264,31 @@ class CreativeRepository {
     return task;
   }
 
-  Future<void> save(CreativeDocument document) => _serialize(() async {
+  final editing = <String>{};
+  Future<String?> readSyncKey() =>
+      _storage.read(key: 'hds.journal.vault.v1.${db.workspaceKey}');
+  Future<void> saveSyncKey(String code) => _storage.write(
+    key: 'hds.journal.vault.v1.${db.workspaceKey}',
+    value: code,
+  );
+  Future<void> _clock() => db.customStatement(
+    "CREATE TABLE IF NOT EXISTS creative_clock (id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, stamp TEXT NOT NULL, dirty INTEGER NOT NULL, deleted INTEGER NOT NULL, assets TEXT NOT NULL DEFAULT '{}', last_blob TEXT NOT NULL DEFAULT '')",
+  );
+  Future<void> _dirty(String id, bool deleted) async {
+    await _clock();
+    await db.customStatement(
+      'INSERT INTO creative_clock(id,stamp,dirty,deleted) VALUES(?,?,1,?) ON CONFLICT(id) DO UPDATE SET dirty=1, stamp=excluded.stamp,deleted=excluded.deleted',
+      [id, journalId(), deleted ? 1 : 0],
+    );
+  }
+
+  Future<void> save(CreativeDocument document) => _serialize(
+    () => db.transaction(() async {
+      await _write(document);
+      await _dirty(document.id, false);
+    }),
+  );
+  Future<void> _write(CreativeDocument document) async {
     final cipher = await _getCipher();
     final content = await cipher.seal(document.id, document.data);
     await db
@@ -166,12 +306,16 @@ class CreativeRepository {
             updatedAt: document.updatedAt,
           ),
         );
-  });
+  }
 
   Future<void> delete(String id) => _serialize(() async {
     if (!isCreativeId(id)) {
       throw ArgumentError('Not a Creative Journal record');
     }
-    await (db.delete(db.journals)..where((row) => row.id.equals(id))).go();
+    await db.transaction(() async {
+      await _dirty(id, true);
+      await removeMedia(id);
+      await (db.delete(db.journals)..where((row) => row.id.equals(id))).go();
+    });
   });
 }

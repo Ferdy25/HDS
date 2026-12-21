@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../../core/sync/habit_live.dart';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/database/hds_database.dart';
@@ -76,6 +78,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
     Future<void> Function()? writeProjection,
     DateTime? breakUntil,
     DateTime? pausedAt,
+    DateTime? verifiedNativeEnd,
   }) => db.transaction(() async {
     final existing = await _find(target.occurrenceId);
     final current = existing != null
@@ -85,6 +88,9 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
         : AccountabilityStatus.scheduled;
     final now = clock();
     final old = _snapshot(existing);
+    if (old['remoteView'] == true && AccountabilityPolicy.isActive(current)) {
+      return false;
+    }
     final snapshot = <String, dynamic>{...target.snapshot};
     final high =
         (AccountabilityPolicy.isActive(current)
@@ -164,6 +170,7 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
           AccountabilityAction.reschedule,
           AccountabilityAction.rescheduleFocus,
           AccountabilityAction.pauseFocus,
+          AccountabilityAction.resumeFocus,
         ].contains(action)) {
       return false;
     }
@@ -173,6 +180,17 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
       snapshot['focusEnabled'] = true;
       snapshot['appLockEnabled'] = true;
       snapshot['antiInterventionEnabled'] = true;
+      snapshot['reminderEnabled'] = true;
+      // A High session uses the scheduled deadline, not a new full duration.
+      final nativeFinished =
+          verifiedNativeEnd != null &&
+          verifiedNativeEnd == target.endAt &&
+          !now.isBefore(verifiedNativeEnd);
+      if (action != AccountabilityAction.start ||
+          (!AccountabilityPolicy.shouldAutoStart(target, now) &&
+              !nativeFinished)) {
+        return false;
+      }
     }
     if (action == AccountabilityAction.start ||
         action == AccountabilityAction.recover) {
@@ -182,11 +200,24 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
                 ..limit(1))
               .getSingleOrNull();
       if (active != null) return false;
-      snapshot['focusStartedAt'] = now.toIso8601String();
-      snapshot['focusEndsAt'] = now
-          .add(Duration(minutes: AccountabilityPolicy.focusDuration(snapshot)))
+      snapshot['focusEnabled'] = true;
+      snapshot['antiInterventionEnabled'] = true;
+      snapshot['focusStartedAt'] = (high ? target.startAt! : now)
           .toIso8601String();
+      snapshot['focusEndsAt'] =
+          (high
+                  ? target.endAt!
+                  : now.add(
+                      Duration(
+                        minutes: AccountabilityPolicy.focusDuration(snapshot),
+                      ),
+                    ))
+              .toIso8601String();
       snapshot.remove('focusBreakUntil');
+    }
+    if (action == AccountabilityAction.completeDirect &&
+        snapshot['priority'] != null) {
+      return false;
     }
     if (action == AccountabilityAction.completeDirect &&
         (!AccountabilityPolicy.sameDay(target.date, now) ||
@@ -236,6 +267,18 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             .toIso8601String();
         snapshot['focusBreakUntil'] = breakUntil.toIso8601String();
         snapshot['focusBreakDurationMs'] = length.inMilliseconds;
+      } else if (action == AccountabilityAction.resumeFocus) {
+        final until = DateTime.tryParse(
+          old['focusBreakUntil']?.toString() ?? '',
+        );
+        if (until == null || !now.isBefore(until)) return false;
+        // Return unused break time, retaining the exact remaining focus time.
+        snapshot.addAll(old);
+        snapshot['focusEndsAt'] = deadline
+            .subtract(until.difference(now))
+            .toIso8601String();
+        snapshot.remove('focusBreakUntil');
+        snapshot.remove('focusBreakDurationMs');
       } else if (action == AccountabilityAction.complete ||
           action == AccountabilityAction.cancelSession) {
         snapshot.addAll(old);
@@ -274,11 +317,13 @@ class DriftAccountabilityRepository implements AccountabilityRepository {
             updatedAt: now,
           ),
         );
+    await HabitLive.stage(db, target.occurrenceId, now);
     final eventName = switch (action) {
       AccountabilityAction.markMissed => 'habit_missed',
       AccountabilityAction.recover => 'habit_recovery_started',
       AccountabilityAction.cancelSession => 'habit_session_failed',
       AccountabilityAction.pauseFocus => 'habit_focus_break',
+      AccountabilityAction.resumeFocus => 'habit_focus_resumed',
       AccountabilityAction.rescheduleFocus ||
       AccountabilityAction.reschedule => 'habit_reschedule',
       AccountabilityAction.completeDirect ||

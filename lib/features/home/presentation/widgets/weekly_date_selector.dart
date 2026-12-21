@@ -1,305 +1,248 @@
 import 'package:flutter/material.dart';
 
+import 'liquid_fill_container.dart';
+
 class WeeklyDateSelector extends StatefulWidget {
   const WeeklyDateSelector({
     super.key,
     required this.selectedDate,
     required this.onDateSelected,
   });
-
   final DateTime selectedDate;
-  final Function(DateTime) onDateSelected;
+  final ValueChanged<DateTime> onDateSelected;
 
   @override
   State<WeeklyDateSelector> createState() => _WeeklyDateSelectorState();
 }
 
-class _WeeklyDateSelectorState extends State<WeeklyDateSelector> {
-  DateTime today = DateTime.now();
-  late DateTime visibleDate;
-
-  double animationDirection = 1;
-
+class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
+    with SingleTickerProviderStateMixin {
+  late DateTime _center = widget.selectedDate;
+  late final AnimationController _slide = AnimationController(
+    vsync: this,
+    lowerBound: -1,
+    upperBound: 1,
+    value: 0,
+  );
+  DateTime _day(int n) =>
+      DateTime(_center.year, _center.month, _center.day + n);
+  DateTime _limit(DateTime value) => value.isBefore(DateTime(2020))
+      ? DateTime(2020)
+      : value.isAfter(DateTime(2100))
+      ? DateTime(2100)
+      : value;
   @override
-  void initState() {
-    super.initState();
-    visibleDate = widget.selectedDate;
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant WeeklyDateSelector oldWidget) {
     super.didUpdateWidget(oldWidget);
-
-    if (!isSameDate(oldWidget.selectedDate, widget.selectedDate)) {
-      visibleDate = widget.selectedDate;
+    final date = widget.selectedDate;
+    if (!DateUtils.isSameDay(date, oldWidget.selectedDate) &&
+        (DateUtils.isSameDay(date, DateTime.now()) ||
+            date.isBefore(_day(-2)) ||
+            date.isAfter(_day(2)))) {
+      _slide.value = 0;
+      _center = date;
     }
   }
 
-  DateTime getDayDate(int index) {
-    return visibleDate.add(Duration(days: index - 2));
-  }
-
-  String getDayName(DateTime date) {
-    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-    return dayNames[date.weekday - 1];
-  }
-
-  String getMonthName(DateTime date) {
-    const monthNames = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-
-    return monthNames[date.month - 1];
-  }
-
-  void moveVisibleDate(int days) {
+  Future<void> _move(int step) async {
+    final next = _limit(_day(step * 5));
+    if (next == _center) {
+      step = 0;
+    }
+    if (!homeReducedMotion(context)) {
+      await _slide.animateTo(
+        -step.toDouble(),
+        duration: const Duration(milliseconds: 230),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    if (!mounted) {
+      return;
+    }
     setState(() {
-      animationDirection = days > 0 ? 1 : -1;
-      visibleDate = visibleDate.add(Duration(days: days));
+      _slide.value = 0;
+      _center = next;
     });
+    if (step != 0) {
+      widget.onDateSelected(next);
+    }
   }
 
-  void returnToToday() {
-    setState(() {
-      animationDirection = visibleDate.isBefore(today) ? 1 : -1;
-      visibleDate = today;
-    });
-
-    widget.onDateSelected(today);
-  }
-
-  bool isSameDate(DateTime date1, DateTime date2) {
-    return date1.year == date2.year &&
-        date1.month == date2.month &&
-        date1.day == date2.day;
-  }
-
-  bool get isAwayFromToday {
-    return !isSameDate(visibleDate, today) ||
-        !isSameDate(widget.selectedDate, today);
-  }
-
-  String monthNameForHeader(DateTime date) {
-    const names = [
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
-    ];
-    return names[date.month - 1];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: widget.selectedDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2100),
-                    helpText: 'Select a day',
-                  );
-                  if (picked != null) {
-                    setState(() => visibleDate = picked);
-                    widget.onDateSelected(picked);
-                  }
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 2,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '${monthNameForHeader(visibleDate)} ${visibleDate.year}',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF25212E),
-                        ),
+  Widget _group(int page) {
+    final local = MaterialLocalizations.of(context);
+    return Row(
+      children: List.generate(5, (index) {
+        final date = _day(page * 5 + index - 2);
+        final selected = DateUtils.isSameDay(widget.selectedDate, date);
+        final label = Localizations.localeOf(context).languageCode == 'en'
+            ? const [
+                'Mon',
+                'Tue',
+                'Wed',
+                'Thu',
+                'Fri',
+                'Sat',
+                'Sun',
+              ][date.weekday - 1]
+            : local.narrowWeekdays[date.weekday % 7];
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 6),
+            child: Semantics(
+              button: true,
+              selected: selected,
+              label: local.formatFullDate(date),
+              child: GestureDetector(
+                onTap: _limit(date) != date
+                    ? null
+                    : () => widget.onDateSelected(date),
+                child: AnimatedContainer(
+                  duration: homeReducedMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(15),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: selected
+                          ? const [Color(0xFFFFAB45), Color(0xFFC65300)]
+                          : const [Color(0xFF3B393B), Color(0xFF252426)],
+                    ),
+                    border: Border.all(
+                      color: selected ? homeHighlight : const Color(0xFF484649),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0xFF09090B),
+                        blurRadius: 4,
+                        offset: Offset(0, 3),
                       ),
-                      const SizedBox(width: 6),
-                      const Icon(Icons.calendar_month_outlined, size: 19),
                     ],
+                  ),
+                  alignment: Alignment.center,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: selected
+                                ? const Color(0xFF25160B)
+                                : const Color(0xFFD1CFCF),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '${date.day}',
+                          style: TextStyle(
+                            color: selected
+                                ? const Color(0xFF201309)
+                                : Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-            if (isAwayFromToday)
-              TextButton(onPressed: returnToToday, child: const Text('Today')),
-          ],
-        ),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragEnd: (details) {
-            final velocity = details.primaryVelocity ?? 0;
-
-            if (velocity < -100) {
-              moveVisibleDate(5);
-            } else if (velocity > 100) {
-              moveVisibleDate(-5);
-            }
-          },
-
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 400),
-            switchInCurve: Curves.easeInOutCubic,
-            switchOutCurve: Curves.easeInOutCubic,
-
-            transitionBuilder: (child, animation) {
-              final slideAnimation =
-                  Tween<Offset>(
-                    begin: Offset(animationDirection * 0.2, 0),
-                    end: Offset.zero,
-                  ).animate(
-                    CurvedAnimation(
-                      parent: animation,
-                      curve: Curves.easeInOutCubic,
-                    ),
-                  );
-
-              return SlideTransition(
-                position: slideAnimation,
-                child: FadeTransition(opacity: animation, child: child),
-              );
-            },
-
-            child: Row(
-              key: ValueKey(
-                '${visibleDate.year}-${visibleDate.month}-${visibleDate.day}',
-              ),
-
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              crossAxisAlignment: CrossAxisAlignment.center,
-
-              children: List.generate(5, (index) {
-                final date = getDayDate(index);
-                final dayName = getDayName(date);
-
-                final displayDay = dayName;
-
-                return GestureDetector(
-                  onTap: () {
-                    widget.onDateSelected(date);
-                  },
-
-                  child: DayItem(
-                    day: displayDay,
-                    dateNumber: date.day,
-                    month: getMonthName(date),
-                    isSelected: isSameDate(date, widget.selectedDate),
-                  ),
-                );
-              }),
-            ),
           ),
-        ),
-      ],
+        );
+      }),
     );
   }
-}
 
-class DayItem extends StatelessWidget {
-  const DayItem({
-    super.key,
-    required this.day,
-    required this.dateNumber,
-    required this.month,
-    this.isSelected = false,
-  });
-
-  final String day;
-  final int dateNumber;
-  final String month;
-  final bool isSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedScale(
-      scale: isSelected ? 1.08 : 1.0,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutBack,
-
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-
-        width: 57,
-        height: 54,
-
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFF9F1C) : Colors.white,
-
-          border: Border.all(
-            color: isSelected ? const Color(0xFFFF9F1C) : Colors.grey.shade300,
-            width: 1,
+  Widget _arrow(int step) => Semantics(
+    button: true,
+    child: Tooltip(
+      message: step < 0 ? 'Previous five days' : 'Next five days',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _move(step),
+        child: SizedBox(
+          width: 40,
+          height: 60,
+          child: Icon(
+            step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+            color: homeHighlight,
           ),
-
-          borderRadius: BorderRadius.circular(16),
-        ),
-
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              day,
-              style: TextStyle(
-                fontSize: 12,
-                color: isSelected
-                    ? const Color(0xFF1F1F1F)
-                    : const Color(0xFF515151),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 2),
-
-            Text(
-              '$dateNumber',
-              style: TextStyle(
-                fontSize: 15,
-                color: isSelected
-                    ? const Color(0xFF1F1F1F)
-                    : const Color(0xFF515151),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
         ),
       ),
-    );
-  }
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 72,
+    child: LayoutBuilder(
+      builder: (context, c) {
+        final width = (c.maxWidth - 80).clamp(1.0, double.infinity);
+        final previous = IgnorePointer(
+          child: RepaintBoundary(child: _group(-1)),
+        );
+        final next = IgnorePointer(child: RepaintBoundary(child: _group(1)));
+        return Row(
+          children: [
+            _arrow(-1),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) => _slide.stop(),
+                onHorizontalDragUpdate: (d) {
+                  _slide.value += d.delta.dx / width;
+                },
+                onHorizontalDragCancel: () => _move(0),
+                onHorizontalDragEnd: (d) {
+                  final speed = d.primaryVelocity ?? 0;
+                  _move(
+                    speed.abs() > 360
+                        ? -speed.sign.toInt()
+                        : _slide.value.abs() * width >= 28
+                        ? -_slide.value.sign.toInt()
+                        : 0,
+                  );
+                },
+                child: ClipRect(
+                  child: AnimatedBuilder(
+                    animation: _slide,
+                    child: RepaintBoundary(child: _group(0)),
+                    builder: (context, child) => Stack(
+                      fit: StackFit.expand,
+                      clipBehavior: Clip.none,
+                      children: [
+                        Transform.translate(
+                          offset: Offset(_slide.value * width, 0),
+                          child: child,
+                        ),
+                        if (_slide.value != 0)
+                          Transform.translate(
+                            offset: Offset(
+                              (_slide.value - _slide.value.sign) * width,
+                              0,
+                            ),
+                            child: _slide.value < 0 ? next : previous,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _arrow(1),
+          ],
+        );
+      },
+    ),
+  );
 }

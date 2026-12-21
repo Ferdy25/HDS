@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoPicker;
 import 'package:flutter/material.dart';
 
+import '../../../home/presentation/widgets/hds_dark_theme.dart';
+
 Future<TimeOfDay?> showHabitWheelTimePicker({
   required BuildContext context,
   required TimeOfDay initialTime,
@@ -9,7 +11,11 @@ Future<TimeOfDay?> showHabitWheelTimePicker({
     context: context,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _HabitWheelTimePicker(initialTime: initialTime),
+    backgroundColor: homeGlass,
+    builder: (c) => Theme(
+      data: hdsDarkTheme(c),
+      child: _HabitWheelTimePicker(initialTime: initialTime),
+    ),
   );
 }
 
@@ -24,27 +30,22 @@ class _HabitWheelTimePicker extends StatefulWidget {
 class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
   late int _hour;
   late int _minute;
-  late int _period;
   late final FixedExtentScrollController _hourController;
   late final FixedExtentScrollController _minuteController;
-  late final FixedExtentScrollController _periodController;
 
   @override
   void initState() {
     super.initState();
-    _hour = (widget.initialTime.hour + 11) % 12;
+    _hour = widget.initialTime.hour;
     _minute = widget.initialTime.minute;
-    _period = widget.initialTime.hour >= 12 ? 1 : 0;
     _hourController = FixedExtentScrollController(initialItem: _hour);
     _minuteController = FixedExtentScrollController(initialItem: _minute);
-    _periodController = FixedExtentScrollController(initialItem: _period);
   }
 
   @override
   void dispose() {
     _hourController.dispose();
     _minuteController.dispose();
-    _periodController.dispose();
     super.dispose();
   }
 
@@ -58,7 +59,7 @@ class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
     return Expanded(
       child: Column(
         children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(label, style: const TextStyle(fontSize: 12, color: hdsMuted)),
           const SizedBox(height: 8),
           SizedBox(
             height: 156,
@@ -74,6 +75,7 @@ class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
                         value,
                         style: const TextStyle(
                           fontSize: 23,
+                          color: hdsInk,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -107,7 +109,7 @@ class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
               children: [
                 _wheel(
                   'Hour',
-                  List.generate(12, (i) => '${i + 1}'.padLeft(2, '0')),
+                  List.generate(24, (i) => '$i'.padLeft(2, '0')),
                   _hourController,
                   (i) => _hour = i,
                   looping: true,
@@ -119,25 +121,14 @@ class _HabitWheelTimePickerState extends State<_HabitWheelTimePicker> {
                   (i) => _minute = i,
                   looping: true,
                 ),
-                _wheel(
-                  'AM / PM',
-                  const ['AM', 'PM'],
-                  _periodController,
-                  (i) => _period = i,
-                ),
               ],
             ),
             const SizedBox(height: 16),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFC44F00),
-              ),
+              style: FilledButton.styleFrom(backgroundColor: homeOrange),
               onPressed: () => Navigator.pop(
                 context,
-                TimeOfDay(
-                  hour: (_hour + 1) % 12 + _period * 12,
-                  minute: _minute,
-                ),
+                TimeOfDay(hour: _hour, minute: _minute),
               ),
               child: const Text('Done'),
             ),

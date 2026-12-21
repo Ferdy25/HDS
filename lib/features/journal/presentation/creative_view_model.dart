@@ -40,7 +40,9 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   @override
   CreativeEditorState build() {
     _repository = ref.watch(creativeRepositoryProvider);
+    _repository.editing.add(initial.id);
     ref.onDispose(() {
+      _repository.editing.remove(initial.id);
       _disposed = true;
       _timer?.cancel();
       final pending = _dirtyDocument;
@@ -169,7 +171,38 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     });
   }
 
+  bool _deleting = false;
+
+  Future<bool> deleteNote() async {
+    if (!state.document.isNote || _deleting) {
+      return false;
+    }
+    _timer?.cancel();
+    _generation++;
+    _deleting = true;
+    final pending = _dirtyDocument;
+    _dirtyDocument = null;
+    try {
+      // The repository serializes this after any in-flight save.
+      await _repository.delete(state.document.id);
+      return true;
+    } catch (_) {
+      _deleting = false;
+      _dirtyDocument = pending;
+      if (!_disposed && pending != null) {
+        _schedule();
+      }
+      return false;
+    }
+  }
+
   Future<bool> flush() async {
+    if (_deleting) {
+      return false;
+    }
+    if (_dirtyDocument == null) {
+      return true;
+    }
     _timer?.cancel();
     final generation = ++_generation;
     final doc = state.document;
