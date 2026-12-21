@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../../core/sync/habit_sync_status.dart';
+
 import '../../../core/providers/database_providers.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -144,7 +146,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
                       _CreateMenuItem(
                         icon: Icons.edit_note_rounded,
                         title: 'Daily Journal',
-                        subtitle: 'Write about your day',
+                        subtitle: 'Choose a cover and start a notebook',
                         onTap: _openJournal,
                       ),
                       const SizedBox(height: 12),
@@ -233,16 +235,49 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sync = ref.watch(habitSyncStatusProvider);
+    final currentRoute = ModalRoute.of(context)?.isCurrent == true;
     final motion = homeReducedMotion(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
     return Scaffold(
-      backgroundColor: _selectedIndex != 3
-          ? homeBackground
-          : Theme.of(context).scaffoldBackgroundColor,
+      // The outer scaffold also paints the padding beneath the navigation bar.
+      backgroundColor: homeBackground,
       body: Stack(
         fit: StackFit.expand,
         children: [
+          if (sync != null && _selectedIndex == 0 && currentRoute)
+            ValueListenableBuilder<String>(
+              valueListenable: sync.status,
+              builder: (context, status, child) {
+                if (status == 'remote_apply_pending') {
+                  // Do not tear down a form, sheet, other tab or non-today view.
+                  bool safe() =>
+                      mounted &&
+                      context.mounted &&
+                      _selectedIndex == 0 &&
+                      ModalRoute.of(context)?.isCurrent == true &&
+                      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                      DateUtils.isSameDay(
+                        dateContext.selectedDate,
+                        DateTime.now(),
+                      ) &&
+                      ref
+                              .read(standaloneFocusProvider)
+                              .asData
+                              ?.value
+                              ?.activeAt(DateTime.now()) !=
+                          true &&
+                      sync.status.value == 'remote_apply_pending';
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (safe()) {
+                      sync.applyIfSafe?.call(safe);
+                    }
+                  });
+                }
+                return const SizedBox.shrink();
+              },
+            ),
           IndexedStack(
             index: _selectedIndex,
             children: [

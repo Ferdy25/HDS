@@ -1,3 +1,4 @@
+import '../../../focus/domain/focus_session.dart';
 import 'hds_dark_theme.dart' show hdsDarkTheme;
 import '../../../habits/presentation/widgets/habit_palette.dart';
 import 'liquid_fill_container.dart';
@@ -556,7 +557,30 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         const <String, dynamic>{};
     final planned = habit['duration'] as int? ?? 0;
     final actual = snapshot['actualDurationMinutes'] as int? ?? 0;
-    final running = ref.watch(activeFocusSessionProvider).asData?.value;
+    final localSession = ref.watch(activeFocusSessionProvider).asData?.value;
+    final mirror =
+        snapshot['remoteView'] == true && AccountabilityPolicy.isActive(status);
+    final running = mirror
+        ? FocusSession(
+            target: AccountabilityTarget(
+              occurrenceId: id!,
+              habitId: habit['masterId']?.toString() ?? id,
+              date: widget.selectedDate,
+              snapshot: snapshot,
+            ),
+            startedAt: AccountabilityPolicy.focusStartedAt(
+              snapshot,
+              DateTime.now(),
+            ),
+            deadline: AccountabilityPolicy.focusDeadline(
+              snapshot,
+              DateTime.now(),
+            ),
+            breakUntil: DateTime.tryParse(
+              snapshot['focusBreakUntil']?.toString() ?? '',
+            )?.toLocal(),
+          )
+        : localSession;
     final live = running != null && running.id == id;
     final now = live
         ? (ref.watch(focusProgressClockProvider).asData?.value ??
@@ -592,7 +616,13 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
     final statusLabel = completed
         ? 'Done'
         : active
-        ? 'Active'
+        ? mirror
+              ? (running!.isOnBreakAt(now)
+                    ? 'Break · synced'
+                    : running.isExpiredAt(now)
+                    ? 'Awaiting result'
+                    : 'Active · synced')
+              : 'Active'
         : AccountabilityPolicy.isPending(status)
         ? 'Pending'
         : accountabilityLabel(status);

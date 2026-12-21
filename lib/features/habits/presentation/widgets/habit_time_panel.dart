@@ -233,32 +233,24 @@ class _TimeDraftState extends State<_TimeDraft> {
               ],
             ),
             const SizedBox(height: 12),
-            if (widget.overnight)
-              const Row(
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        'Start time',
-                        style: TextStyle(color: hdsMuted),
-                      ),
+            const Row(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      'Start time',
+                      style: TextStyle(color: hdsMuted),
                     ),
                   ),
-                  SizedBox(width: 34),
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        'End time',
-                        style: TextStyle(color: hdsMuted),
-                      ),
-                    ),
+                ),
+                SizedBox(width: 34),
+                Expanded(
+                  child: Center(
+                    child: Text('End time', style: TextStyle(color: hdsMuted)),
                   ),
-                ],
-              )
-            else
-              const Center(
-                child: Text('Start time', style: TextStyle(color: hdsMuted)),
-              ),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             Container(
               height: 176,
@@ -281,7 +273,7 @@ class _TimeDraftState extends State<_TimeDraft> {
                     children: [
                       _wheel(true, true),
                       _wheel(true, false),
-                      if (widget.overnight) ...[
+                      ...[
                         const SizedBox(
                           width: 34,
                           child: Icon(

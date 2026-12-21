@@ -128,14 +128,14 @@ internal object HdsFocusBannerVisibility {
 }
 
 class MainActivity : FlutterActivity() {
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         HdsFocusBannerVisibility.updateVisibility(true)
     }
 
-    override fun onStop() {
+    override fun onPause() {
         HdsFocusBannerVisibility.updateVisibility(false)
-        super.onStop()
+        super.onPause()
     }
 
     private var audio: MediaPlayer? = null
@@ -183,6 +183,12 @@ class MainActivity : FlutterActivity() {
                     "importGuestSettings" -> {
                         FocusLockPrefs.importGuest(this)
                         result.success(null)
+                    }
+                    "usageAllowed" -> result.success(hdsUsageAllowed(this))
+                    "usageSettings" -> {
+                        check(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
+                        startActivity(android.content.Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        result.success(true)
                     }
                     "hasConsent" -> result.success(prefs.getBoolean(FocusLockPrefs.CONSENT,false))
                     "acceptConsent" -> {

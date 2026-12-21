@@ -123,6 +123,12 @@ class WorkspaceImport {
       if (await decision(target) != null || await hasData(target)) {
         throw StateError('Account changed before import');
       }
+      for (final row in copies['journals']!) {
+        final id = row['id'] as String;
+        if (isCreativeId(id)) {
+          await guestJournal.transferMedia(id, accountJournal);
+        }
+      }
       for (final table in tables) {
         final rows = copies[table]!;
         for (final row in rows) {

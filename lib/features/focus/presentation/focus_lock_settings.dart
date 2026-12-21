@@ -50,6 +50,7 @@ class _FocusLockSettingsScreenState
   Set<String> _selected = {};
   bool _loading = true;
   bool _enabled = false;
+  bool _usage = false;
   bool _saving = false;
   String? _error;
   @override
@@ -65,6 +66,7 @@ class _FocusLockSettingsScreenState
       final apps = await _platform.apps();
       final selected = await _platform.selected();
       final enabled = await _platform.enabled();
+      final usage = await _platform.usageAllowed();
       if (mounted) {
         setState(() {
           _apps = [...apps]
@@ -75,6 +77,7 @@ class _FocusLockSettingsScreenState
             apps.map((a) => a.packageName).toSet(),
           );
           _enabled = enabled;
+          _usage = usage;
           _loading = false;
         });
       }
@@ -91,7 +94,13 @@ class _FocusLockSettingsScreenState
   Future<void> _refreshPermission() async {
     try {
       final enabled = await _platform.enabled();
-      if (mounted) setState(() => _enabled = enabled);
+      final usage = await _platform.usageAllowed();
+      if (mounted) {
+        setState(() {
+          _enabled = enabled;
+          _usage = usage;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _error = 'Unable to check permission.');
     }
@@ -279,6 +288,37 @@ class _FocusLockSettingsScreenState
                                   ),
                                 ],
                               ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Card(
+                            color: homeGlass,
+                            child: ListTile(
+                              leading: Icon(
+                                _usage
+                                    ? Icons.verified_user_outlined
+                                    : Icons.shield_outlined,
+                              ),
+                              title: Text(
+                                _usage
+                                    ? 'Usage access enabled'
+                                    : 'Check apps after Overview',
+                              ),
+                              subtitle: const Text(
+                                'Optional Android usage access checks recent app switches during App Lock. HDS keeps only the latest app in memory. Tap to manage.',
+                              ),
+                              trailing: const Icon(Icons.open_in_new),
+                              onTap: () async {
+                                try {
+                                  await _platform.openUsageSettings();
+                                } catch (_) {
+                                  if (mounted) {
+                                    setState(
+                                      () => _error = 'Open Usage access in Android Settings.',
+                                    );
+                                  }
+                                }
+                              },
                             ),
                           ),
                           const SizedBox(height: 12),

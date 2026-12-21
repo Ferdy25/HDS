@@ -1,4 +1,6 @@
 import 'boot_logo.dart';
+import '../../../core/sync/habit_live.dart';
+import '../../journal/data/journal_cloud.dart';
 
 import 'dart:async';
 import 'dart:math';
@@ -56,12 +58,66 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   Future<void> _queue = Future<void>.value();
   Timer? _timer;
   Timer? _syncTimer;
+  Timer? _liveTimer;
+  HabitLive? _live;
+  void _syncLive() {
+    if (mounted && _syncForeground && !_loading) {
+      unawaited(_live?.sync());
+    }
+  }
+
+  JournalCloud? _journals;
+  void _syncJournals() {
+    if (mounted && _syncForeground && !_loading) {
+      _syncLive();
+      unawaited(_journals?.sync());
+    }
+  }
+
   HabitSyncDelivery? _syncDelivery;
   bool _syncBusy = false;
   bool _syncForeground = true;
   String? _lastSyncStatus;
   final _syncUiStatus = ValueNotifier<String>('checking');
-  final _syncDetails = ValueNotifier<String>('');
+  final _syncDetails = ValueNotifier<HabitSyncDetails?>(null);
+  Set<String> _pendingFocus = const <String>{};
+  bool _openingSync = false;
+
+  Future<void> _readCounts(
+    AccountWorkspace workspace,
+    int generation, {
+    bool pulled = false,
+  }) async {
+    try {
+      final snapshot = await workspace.db.customSelect("""
+        SELECT COALESCE((SELECT cursor FROM hds_sync_checkpoint WHERE id=1),0) AS revision,
+          (SELECT COUNT(*) FROM hds_habit_mutation_staging) AS outgoing,
+          (SELECT COUNT(*) FROM hds_sync_inbox) AS incoming
+      """).getSingle();
+      if (!_current(generation)) {
+        return;
+      }
+      final id = ref.read(serverIdentityProvider).asData?.value.account?.id;
+      if (id == null || accountWorkspaceKey(id) != workspace.key) {
+        return;
+      }
+      _syncDetails.value = HabitSyncDetails(
+        account: id.length > 8 ? id.substring(id.length - 8) : id,
+        pulled: pulled
+            ? DateTime.now().toIso8601String().substring(11, 19)
+            : _syncDetails.value?.pulled,
+        revision: snapshot.read<int>('revision'),
+        outgoing: snapshot.read<int>('outgoing'),
+        incoming: snapshot.read<int>('incoming'),
+      );
+    } catch (_) {
+      if (_current(generation)) {
+        _syncDetails.value = null;
+      }
+    }
+  }
+
+  String? _countsKey;
   String? _remoteApplyIssue;
   DateTime? _deviceRegisteredAt;
   int? _keepLocalGeneration;
@@ -83,7 +139,12 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
     if (kDebugMode && _syncTest) {
+      _liveTimer = Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => _syncLive(),
+      );
       _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        _syncJournals();
         unawaited(_syncOnce());
       });
     }
@@ -91,6 +152,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   Future<void> _syncOnce({bool manual = false}) async {
     if (!kDebugMode || !_syncTest) {
+      return;
+    }
+    // Keep the batch stable while a conflict or consent decision is open.
+    if (_openingSync ||
+        _remoteApplyIssue == 'remote_review_required' ||
+        _remoteApplyIssue == 'version_conflict_pending' ||
+        (!manual && _syncUiStatus.value == 'remote_apply_pending')) {
       return;
     }
     if (!mounted || _syncBusy || !_syncForeground || _loading) {
@@ -120,9 +188,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return;
     }
     _syncBusy = true;
-    if (manual ||
-        _remoteApplyIssue == null &&
-            _syncUiStatus.value != 'remote_apply_pending') {
+    if (manual || _remoteApplyIssue == null) {
       _syncUiStatus.value = 'syncing';
     }
     try {
@@ -154,27 +220,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               status == 'remote_apply_pending' ||
               status.startsWith('acknowledged_') ||
               status.startsWith('batch_complete_'))) {
-        try {
-          final snapshot = await active.db.customSelect('''
-            SELECT COALESCE((SELECT cursor FROM hds_sync_checkpoint WHERE id=1),0) AS revision,
-              (SELECT COUNT(*) FROM hds_habit_mutation_staging) AS outgoing,
-              (SELECT COUNT(*) FROM hds_sync_inbox) AS incoming
-          ''').getSingle();
-          if (current()) {
-            final id = session.account.id;
-            final shortId = id.length > 8 ? id.substring(id.length - 8) : id;
-            final time = DateTime.now().toIso8601String().substring(11, 19);
-            final rev = snapshot.read<int>('revision');
-            final pending = snapshot.read<int>('outgoing');
-            final inbox = snapshot.read<int>('incoming');
-            _syncDetails.value =
-                'Account …$shortId  ·  Revision $rev\nLast pull $time\nUpload queue $pending  ·  Waiting to apply $inbox';
-          }
-        } catch (_) {
-          if (current()) {
-            _syncDetails.value = '';
-          }
-        }
+        await _readCounts(active, generation, pulled: true);
       }
       final transport = delivery.transport;
       final registeredAt = _deviceRegisteredAt;
@@ -223,7 +269,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
             _remoteApplyIssue == null) {
           final live = await active.db
               .customSelect(
-                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+                "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' LIMIT 1",
               )
               .get();
           if (current() && live.isEmpty) {
@@ -256,20 +302,32 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     AccountWorkspace active, {
     bool keepLocal = false,
     bool approveSharedExecution = false,
+    bool Function()? stillSafe,
   }) async {
-    if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+    if (!mounted ||
+        _loading ||
+        _syncBusy ||
+        _openingSync ||
+        !identical(_active, active)) {
       return;
     }
+    final generation = _generation;
+    _openingSync = true;
     try {
+      await active.persistence.flush();
       final rows = await active.db
           .customSelect(
-            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') LIMIT 1",
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' LIMIT 1",
           )
           .get();
-      if (!mounted || _loading || _syncBusy || !identical(_active, active)) {
+      if (!_current(generation) ||
+          _loading ||
+          !identical(_active, active) ||
+          !(stillSafe?.call() ?? true)) {
         return;
       }
       if (rows.isNotEmpty) {
+        _remoteApplyIssue = null;
         _syncUiStatus.value = 'session_running';
         return;
       }
@@ -279,9 +337,11 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         approveSharedExecution: approveSharedExecution,
       );
     } catch (_) {
-      if (mounted && identical(_active, active)) {
+      if (_current(generation) && identical(_active, active)) {
         _syncUiStatus.value = 'local_write_pending';
       }
+    } finally {
+      _openingSync = false;
     }
   }
 
@@ -300,6 +360,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _syncForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       _verify();
+      _syncJournals();
       unawaited(_syncOnce());
     }
   }
@@ -440,6 +501,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           _lastSyncStatus = null;
           _deviceRegisteredAt = null;
           try {
+            await _live?.close();
+            _live = null;
+            await _journals?.close();
+            _journals = null;
             await delivery?.close();
           } finally {
             await active.close(wasActive: true);
@@ -457,7 +522,14 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
 
   Future<void> _activate(AccountWorkspace candidate, int generation) async {
     if (!_current(generation)) return;
-    _syncDetails.value = '';
+    final lastReview = _countsKey == candidate.key
+        ? _pendingFocus
+        : const <String>{};
+    _pendingFocus = const <String>{};
+    if (candidate.key == guestWorkspaceKey || _countsKey != candidate.key) {
+      _syncDetails.value = null;
+    }
+    _countsKey = candidate.key;
     _remoteApplyIssue = null;
     _syncUiStatus.value = candidate.key == guestWorkspaceKey
         ? 'guest'
@@ -470,30 +542,73 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _keepLocalGeneration = null;
       final approveSharedExecution = _sharedReviewGeneration == generation;
       _sharedReviewGeneration = null;
-      final result = await HabitRemoteApply.apply(
-        candidate.db,
-        isCurrent: () => _current(generation),
-        keepLocal: keepLocal,
-        approveSharedExecution: approveSharedExecution,
-      );
+      await HabitSyncDelivery.createTables(candidate.db);
+      final blocked = await candidate.db
+          .customSelect(
+            "SELECT 1 FROM habit_occurrences WHERE status IN ('inProgress','recovery') AND COALESCE(snapshot_json,'') NOT LIKE '%\"remoteView\":true%' AND EXISTS(SELECT 1 FROM hds_sync_inbox) LIMIT 1",
+          )
+          .get();
+      if (!_current(generation)) {
+        return;
+      }
+      final result = blocked.isNotEmpty
+          ? 'session_running'
+          : await HabitRemoteApply.apply(
+              candidate.db,
+              isCurrent: () => _current(generation),
+              keepLocal: keepLocal,
+              approveSharedExecution: !kIsWeb && approveSharedExecution,
+              webDataOnly: kIsWeb,
+              approvedWebIds: kIsWeb && approveSharedExecution
+                  ? lastReview
+                  : const <String>{},
+            );
       if (!_current(generation)) return;
       if (result.startsWith('applied_')) {
         await candidate.persistence.reloadAfterImport();
       }
       if (!_current(generation)) return;
+      await _readCounts(candidate, generation);
+      if (!_current(generation)) {
+        return;
+      }
       if (result != 'idle') {
         _syncUiStatus.value = result;
-        if (!result.startsWith('applied_')) {
+        if (!result.startsWith('applied_') && result != 'session_running') {
           _remoteApplyIssue = result;
         }
         debugPrint('[HDS-SYNC] $result');
       }
+    }
+    if (kIsWeb && candidate.key != guestWorkspaceKey) {
+      final review = await HabitRemoteApply.pendingWebFocus(candidate.db);
+      if (!_current(generation)) {
+        return;
+      }
+      _pendingFocus = Set<String>.unmodifiable(review);
     }
     await FocusLockPlatform.selectWorkspace(
       candidate.key,
       candidate.platform.lease!,
     );
     if (!_current(generation)) return;
+    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+      _journals = JournalCloud(candidate.journal, candidate.key, () async {
+        if (!mounted || !identical(_active, candidate)) {
+          return null;
+        }
+        final session = await ref.read(identityRepositoryProvider).read();
+        if (!mounted ||
+            !identical(_active, candidate) ||
+            session == null ||
+            session.refreshPending ||
+            accountWorkspaceKey(session.account.id) != candidate.key) {
+          return null;
+        }
+        return session.accessToken;
+      });
+      _live = HabitLive(candidate.db, _journals!.access);
+    }
     setState(() {
       _active = candidate;
       _candidate = null;
@@ -501,6 +616,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       _loading = false;
       _error = null;
     });
+    _syncJournals();
     if (candidate.key != guestWorkspaceKey && _remoteApplyIssue == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_current(generation)) {
@@ -757,6 +873,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               _syncUiStatus,
               () async {
                 if (mounted && identical(_active, active)) {
+                  _syncJournals();
                   await _syncOnce(manual: true);
                 }
               },
@@ -768,9 +885,23 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                   unawaited(_reopenForSync(active));
                 }
               },
+              journals: _journals,
               syncDetails: active.key == guestWorkspaceKey
                   ? null
                   : _syncDetails,
+              pendingFocus: _pendingFocus.length,
+              applyIfSafe: (safe) {
+                if (_syncForeground &&
+                    _syncUiStatus.value == 'remote_apply_pending' &&
+                    safe()) {
+                  unawaited(
+                    _reopenForSync(
+                      active,
+                      stillSafe: () => _syncForeground && safe(),
+                    ),
+                  );
+                }
+              },
               keepLocal: () {
                 if (mounted &&
                     identical(_active, active) &&
@@ -784,7 +915,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
                     identical(_active, active) &&
                     !_loading &&
                     !_syncBusy &&
-                    _syncUiStatus.value == 'remote_review_required') {
+                    (_syncUiStatus.value == 'remote_review_required' ||
+                        (kIsWeb && _pendingFocus.isNotEmpty))) {
                   unawaited(
                     _reopenForSync(active, approveSharedExecution: true),
                   );
@@ -792,6 +924,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               },
             ),
           ),
+          pendingBrowserFocusProvider.overrideWithValue(_pendingFocus),
           hdsDatabaseProvider.overrideWithValue(active.db),
           workspaceDateProvider.overrideWithValue(active.dateContext),
           habitStorePersistenceProvider.overrideWithValue(active.persistence),
@@ -859,6 +992,11 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _generation++;
     _timer?.cancel();
     _syncTimer?.cancel();
+    _liveTimer?.cancel();
+    unawaited(_live?.close());
+    _live = null;
+    unawaited(_journals?.close());
+    _journals = null;
     _syncDetails.dispose();
     unawaited(_syncDelivery?.close());
     WidgetsBinding.instance.removeObserver(this);
