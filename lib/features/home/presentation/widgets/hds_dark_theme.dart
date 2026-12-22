@@ -95,3 +95,37 @@ ThemeData hdsDarkTheme(BuildContext context) {
     ),
   );
 }
+
+/// Reflow the same sections without changing the fields or save actions.
+class AdaptiveSections extends StatelessWidget {
+  const AdaptiveSections({
+    super.key,
+    required this.first,
+    required this.second,
+    this.breakpoint = 840,
+  });
+  final List<Widget> first, second;
+  final double breakpoint;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final wide =
+          box.maxWidth >= breakpoint &&
+          MediaQuery.textScalerOf(context).scale(14) <= 19;
+      Widget group(List<Widget> children) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      );
+      return wide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: group(first)),
+                const SizedBox(width: 22),
+                Expanded(child: group(second)),
+              ],
+            )
+          : group([...first, const SizedBox(height: 12), ...second]);
+    },
+  );
+}

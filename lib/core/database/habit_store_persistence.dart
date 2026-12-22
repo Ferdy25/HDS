@@ -1,3 +1,5 @@
+import 'compact_payload.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -41,14 +43,13 @@ class HabitStorePersistence {
       )..where((t) => t.id.equals('habit-store-v1'))).getSingleOrNull();
 
       if (row != null) {
-        final decoded = jsonDecode(row.payloadJson);
+        final payload = unpackHabit(row.payloadJson);
+        final decoded = jsonDecode(payload);
 
         if (decoded is Map<String, dynamic>) {
           store.restorePersistenceSnapshot(decoded);
           // Backfill existing account records (also called after Guest import).
-          await db.transaction(
-            () => HabitMutationStaging.stage(db, row.payloadJson),
-          );
+          await db.transaction(() => HabitMutationStaging.stage(db, payload));
         }
       }
     } finally {
@@ -57,13 +58,16 @@ class HabitStorePersistence {
   }
 
   Future<void> _saveSnapshot(String payload) async {
+    final compact = payload.length >= 65536
+        ? await compute(packHabit, payload)
+        : packHabit(payload);
     await db.transaction(() async {
       await db
           .into(db.habitStoreSnapshots)
           .insertOnConflictUpdate(
             HabitStoreSnapshotsCompanion.insert(
               id: 'habit-store-v1',
-              payloadJson: payload,
+              payloadJson: compact,
               updatedAt: DateTime.now(),
             ),
           );

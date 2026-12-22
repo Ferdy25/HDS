@@ -295,7 +295,7 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                                 : Icons.radio_button_unchecked,
                             color: scope == option
                                 ? _actionColor(action)
-                                : const Color(0xFFA5A5A5),
+                                : const Color(0xFFD4D9D7),
                             size: 20,
                           ),
                           const SizedBox(width: 10),
@@ -602,7 +602,7 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         : light
         ? const Color(0xFF252525)
         : completed
-        ? const Color(0xFFA5A5A5)
+        ? const Color(0xFFD4D9D7)
         : Colors.white;
     final double? fraction = completed
         ? 1.0
@@ -645,7 +645,7 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         : active
         ? homeOrange
         : missed || skipped
-        ? const Color(0xFFA5A5A5)
+        ? const Color(0xFFD4D9D7)
         : _categoryIconColor(category);
     return Padding(
       padding: const EdgeInsets.only(bottom: 7),

@@ -74,7 +74,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     if (last == null || now.difference(last) >= const Duration(minutes: 1)) {
       revisions.add({
         'at': now.toIso8601String(),
-        'snapshot': copyJournalMap(previous)..remove('revisions'),
+        'snapshot': journalSnapshot(previous),
       });
       if (revisions.length > 20) {
         revisions.removeAt(0);
@@ -84,7 +84,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void _checkpoint(JournalMap previous, JournalMap next) {
-    _undo.add(copyJournalMap(previous)..remove('revisions'));
+    _undo.add(journalSnapshot(previous));
     if (_undo.length > 40) {
       _undo.removeAt(0);
     }

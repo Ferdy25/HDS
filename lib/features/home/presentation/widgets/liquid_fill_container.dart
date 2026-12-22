@@ -225,7 +225,7 @@ class _LiquidPainter extends CustomPainter {
       canvas.drawPath(
         edge,
         Paint()
-          ..color = const Color(0xC9FFFFFF)
+          ..color = const Color(0xFFF3ECE7)
           ..style = PaintingStyle.stroke
           ..strokeWidth = .9,
       );

@@ -72,8 +72,7 @@ class FocusLockService : AccessibilityService() {
                         if (row.timeStamp >= at) { latest=p; at=row.timeStamp }
                     }
                 }
-            } catch (_:SecurityException) { latest=null }
-              catch (_:RuntimeException) { latest=null }
+            } catch (_:RuntimeException) { latest=null }
             handler.post {
                 pendingCheck=false
                 if (!destroyed && latest!=null && at>observedAt &&
@@ -115,7 +114,10 @@ class FocusLockService : AccessibilityService() {
         } else {
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
-        handler.postDelayed({ restartTicker() },700L)
+        // Revalidate the resumed package even on launchers that skip the
+        // first window event. Never infer an unlock from a button press.
+        verifyTransition()
+        restartTicker()
     }
     private fun temporaryWindow(pkg:String, name:String): Boolean {
         val lower = name.lowercase(Locale.ROOT)
@@ -275,7 +277,11 @@ class FocusLockService : AccessibilityService() {
         val explicit = if (now < prefs.getLong(FocusLockPrefs.BREAK,0L)) 0L else sessionEnd()
         return maxOf(explicit, standaloneEnd(now), autoWindow(now)?.optLong("end") ?: 0L)
     }
-    private fun restartTicker() { handler.removeCallbacks(tick); handler.post(tick) }
+    private fun restartTicker() {
+        if (destroyed) return
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!::prefs.isInitialized || event == null) return
         val pkg = event.packageName?.toString() ?: return
@@ -320,7 +326,15 @@ class FocusLockService : AccessibilityService() {
         observedAt=at
         if (pkg == foreground && overlay?.isAttachedToWindow == true && overlayPackage == pkg) return
         foreground = pkg
-        if (selectedTarget(pkg) && deadline()>System.currentTimeMillis()) reconcile()
+        if (pkg in homes && !HdsFocusBannerVisibility.visible) {
+            // Transfer the guard to the floating clock only after Android
+            // confirms Home. No lease, start time or deadline is rewritten.
+            reconcile()
+            reconcileBanner()
+        } else if (selectedTarget(pkg) && deadline()>System.currentTimeMillis()) {
+            hideBanner()
+            reconcile()
+        }
         restartTicker()
     }
     @Suppress("DEPRECATION")
@@ -350,12 +364,16 @@ class FocusLockService : AccessibilityService() {
     }
     private fun bannerDeadline(): Long {
         if (!permitted()) return 0L
+        val now = System.currentTimeMillis()
         val stored = prefs.getLong(FocusLockPrefs.BANNER_DEADLINE,0L)
-        return maxOf(stored,autoWindow(System.currentTimeMillis())?.optLong("end") ?: 0L)
+        val focusEnd = maxOf(stored, sessionEnd(), autoWindow(now)?.optLong("end") ?: 0L)
+        val lockEnd = if (foreground?.let { it in homes } == true) standaloneEnd(now) else 0L
+        return maxOf(focusEnd,lockEnd)
     }
     private fun hideBanner() {
-        banner?.let { if (::wm.isInitialized) try { wm.removeViewImmediate(it) } catch (_:Exception) {} }
+        val previous = banner
         banner = null; bannerTitle = null; bannerTimer = null
+        previous?.let { if (::wm.isInitialized) try { wm.removeViewImmediate(it) } catch (_:Exception) {} }
     }
     private fun reconcileBanner() {
         val now = System.currentTimeMillis()
@@ -364,6 +382,7 @@ class FocusLockService : AccessibilityService() {
         if (HdsFocusBannerVisibility.visible || now >= end || pkg == null || pkg == packageName ||
             (pkg in protectedSet && pkg !in homes) ||
             overlay != null || intervention?.visible == true) { hideBanner(); return }
+        if (banner != null && banner?.isAttachedToWindow != true) hideBanner()
         if (banner == null) {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -384,17 +403,18 @@ class FocusLockService : AccessibilityService() {
                     } catch (_:Exception) {}
                 }
             }
-            val indicator = TextView(this).apply {
-                text = "•"; textSize = 20f; setTextColor(Color.rgb(255,174,85))
+            val indicator = android.widget.ImageView(this).apply {
+                setImageResource(R.drawable.hds_mark)
                 setPadding(0,0,dp(10),0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            root.addView(indicator)
+            root.addView(indicator,LinearLayout.LayoutParams(dp(46),dp(36)))
             val labels = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             val title = TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
             val timer = TextView(this).apply { textSize=18f; setTextColor(Color.rgb(255,174,85)); setTypeface(null,android.graphics.Typeface.BOLD) }
             labels.addView(title); labels.addView(timer)
             root.addView(labels,LinearLayout.LayoutParams(0,WindowManager.LayoutParams.WRAP_CONTENT,1f))
-            val arrow = TextView(this).apply { text="⌃"; textSize=23f; gravity=Gravity.CENTER; minWidth=dp(44); minHeight=dp(44); contentDescription="Minimize focus timer"; setTextColor(Color.rgb(255,174,85)); setPadding(dp(10),0,0,0) }
+            val arrow = TextView(this).apply { text="⌃"; textSize=23f; gravity=Gravity.CENTER; minWidth=dp(48); minHeight=dp(48); contentDescription="Minimize focus timer"; setTextColor(Color.rgb(255,174,85)); setPadding(dp(10),0,0,0) }
             root.addView(arrow)
             val width = minOf(dp(290),resources.displayMetrics.widthPixels-dp(24)).coerceAtLeast(dp(120))
             val params = WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,
@@ -444,16 +464,38 @@ class FocusLockService : AccessibilityService() {
                     else -> true
                 }
             }
+            root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (destroyed || banner !== v) return
+                    banner=null; bannerTitle=null; bannerTimer=null
+                    handler.removeCallbacks(recheck)
+                    handler.postDelayed(recheck,120L)
+                }
+            })
             applyCollapsed(false)
             try { wm.addView(root,params); banner=root; bannerTitle=title; bannerTimer=timer } catch (e:Exception) { android.util.Log.w("HDSFocus","Unable to attach banner",e); hideBanner(); return }
         }
-        val pause = prefs.getLong(FocusLockPrefs.BANNER_BREAK,0L)
-        val until = if (pause > now) pause else end
-        val seconds = ((until-now+999L)/1000L).coerceAtLeast(0L)
-        val title = autoWindow(now)?.optString("title","Focus Session") ?: prefs.getString(FocusLockPrefs.BANNER_TITLE,"Focus Session") ?: "Focus Session"
-        bannerTitle?.text = if (pause > now) "Break · $title" else title
-        bannerTimer?.text = if (seconds>=3600) String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
-            else String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60)
+        val lockOnly = pkg in homes && end == standaloneEnd(now)
+        val pause = if (lockOnly) 0L else prefs.getLong(FocusLockPrefs.BANNER_BREAK,0L)
+        val until = if (pause > now) minOf(pause,end) else end
+        val label = when {
+            lockOnly -> "App Lock"
+            pause > now -> "Break remaining"
+            else -> autoWindow(now)?.optString("title")?.takeIf { it.isNotBlank() }
+                ?: prefs.getString(FocusLockPrefs.BANNER_TITLE,null)?.takeIf { it.isNotBlank() }
+                ?: "Focus session"
+        }
+        if (bannerTitle?.text?.toString() != label) bannerTitle?.text = label
+        val display = when (until) {
+            Long.MAX_VALUE -> "Until stopped"
+            else -> {
+                val seconds = ((until-now+999L)/1000L).coerceAtLeast(0L)
+                if (seconds>=3600) String.format(Locale.US,"%02d:%02d:%02d",seconds/3600,seconds%3600/60,seconds%60)
+                else String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60)
+            }
+        }
+        if (bannerTimer?.text?.toString() != display) bannerTimer?.text = display
     }
     private fun dp(n:Int):Int = (n * resources.displayMetrics.density).toInt()
     private fun showOverlay(pkg:String) {
@@ -463,10 +505,10 @@ class FocusLockService : AccessibilityService() {
             setPadding(dp(24),dp(24),dp(24),dp(24)); setBackgroundColor(Color.rgb(20,21,23))
             isClickable = true
         }
-        root.addView(TextView(this).apply {text="APP LOCK"; textSize=15f; gravity=Gravity.CENTER; setTextColor(Color.rgb(246,139,19))})
+        root.addView(TextView(this).apply {text="App Lock"; textSize=20f; gravity=Gravity.CENTER; setTextColor(Color.rgb(246,139,19))})
         val timer = TextView(this).apply {textSize=38f; gravity=Gravity.CENTER; setTextColor(Color.rgb(255,174,85)); setPadding(0,dp(20),0,dp(20))}
         root.addView(timer)
-        root.addView(TextView(this).apply {text="This app is locked for the active session. Return to HDS to manage the session, or use Android Settings to disable App Lock.";textSize=17f;setTextColor(Color.WHITE);gravity=Gravity.CENTER;setPadding(0,0,0,dp(20))})
+        root.addView(TextView(this).apply {text="This app is locked. Going Home keeps the timer running. You can manage App Lock in HDS or disable it in Android Settings.";textSize=17f;setTextColor(Color.WHITE);gravity=Gravity.CENTER;setPadding(0,0,0,dp(20))})
         if (prefs.getBoolean(FocusLockPrefs.ALLOW_BREAK,false) && standaloneEnd(System.currentTimeMillis()) == 0L && autoWindow(System.currentTimeMillis()) == null) {
             root.addView(Button(this).apply {text="Break options";setOnClickListener {
                 prefs.edit().putString(FocusLockPrefs.BREAK_REQUEST_ID,prefs.getString(FocusLockPrefs.SESSION,""))
@@ -475,7 +517,7 @@ class FocusLockService : AccessibilityService() {
             }})
         }
         root.addView(Button(this).apply {text="Go Home";setOnClickListener {leaveBlockedApp(false)}})
-        root.addView(Button(this).apply {text="Return to focus";setOnClickListener {leaveBlockedApp(true)}})
+        root.addView(Button(this).apply {text="Open HDS";setOnClickListener {leaveBlockedApp(true)}})
         for (i in 0 until root.childCount) {
             val button = root.getChildAt(i) as? Button ?: continue
             button.isAllCaps = false

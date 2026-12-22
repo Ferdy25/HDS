@@ -20,15 +20,19 @@ class CreativeJournalHub extends StatelessWidget {
   final DateTime? date;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.white,
-    appBar: AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      title: Text(initialNotes ? 'Quick Notes' : 'Daily Journal'),
-    ),
-    body: SafeArea(
-      child: CreativeShelf(notes: initialNotes, date: date),
+  Widget build(BuildContext context) => Theme(
+    data: hdsDarkTheme(context),
+    child: Scaffold(
+      backgroundColor: homeBackground,
+      appBar: AppBar(
+        backgroundColor: homeBackground,
+        foregroundColor: hdsInk,
+        surfaceTintColor: homeBackground,
+        title: Text(initialNotes ? 'Quick Notes' : 'Daily Journal'),
+      ),
+      body: SafeArea(
+        child: CreativeShelf(notes: initialNotes, date: date),
+      ),
     ),
   );
 }
@@ -1297,57 +1301,63 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                   ),
                 );
               }
-              return CustomScrollView(
-                slivers: [
-                  if (_grid)
-                    SliverPadding(
-                      padding: const EdgeInsets.all(12),
-                      sliver: SliverGrid.builder(
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: widget.notes ? 2 : 3,
-                          childAspectRatio: widget.notes ? .80 : .56,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
+              return LayoutBuilder(
+                builder: (context, box) => CustomScrollView(
+                  slivers: [
+                    if (_grid)
+                      SliverPadding(
+                        padding: const EdgeInsets.all(12),
+                        sliver: SliverGrid.builder(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                    (box.maxWidth / (widget.notes ? 220 : 164))
+                                        .ceil()
+                                        .clamp(widget.notes ? 2 : 3, 100),
+                                childAspectRatio: widget.notes ? .80 : .56,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                              ),
+                          itemCount: documents.length,
+                          itemBuilder: (context, index) =>
+                              _card(documents[index], all),
                         ),
-                        itemCount: documents.length,
-                        itemBuilder: (context, index) =>
-                            _card(documents[index], all),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.all(12),
-                      sliver: SliverList.builder(
-                        itemCount: documents.length,
-                        itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: SizedBox(
-                            height: 180,
-                            child: _card(documents[index], all),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (legacy.isNotEmpty)
-                    SliverList.list(
-                      children: [
-                        const ListTile(
-                          title: Text('Previous journal records'),
-                          subtitle: Text(
-                            'Preserved; not migrated automatically.',
-                          ),
-                        ),
-                        for (final row in legacy)
-                          ListTile(
-                            leading: const Icon(Icons.lock_outline),
-                            title: Text(_date(row.journalDate)),
-                            subtitle: const Text(
-                              'Legacy journal — reader not available',
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.all(12),
+                        sliver: SliverList.builder(
+                          itemCount: documents.length,
+                          itemBuilder: (context, index) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: SizedBox(
+                              height: 180,
+                              child: _card(documents[index], all),
                             ),
                           ),
-                      ],
-                    ),
-                ],
+                        ),
+                      ),
+                    if (legacy.isNotEmpty)
+                      SliverList.list(
+                        children: [
+                          const ListTile(
+                            title: Text('Previous journal records'),
+                            subtitle: Text(
+                              'Preserved; not migrated automatically.',
+                            ),
+                          ),
+                          for (final row in legacy)
+                            ListTile(
+                              leading: const Icon(Icons.lock_outline),
+                              title: Text(_date(row.journalDate)),
+                              subtitle: const Text(
+                                'Legacy journal — reader not available',
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               );
             },
           ),

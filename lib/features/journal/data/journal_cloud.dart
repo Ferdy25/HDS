@@ -20,6 +20,7 @@ class JournalCloud extends ChangeNotifier {
   final HttpHabitSyncTransport _http;
   bool busy = false, paired = false, needsConnection = false, _closed = false;
   String message = 'Checking account journal sync…';
+  bool pendingChanges = false;
   String? _code;
 
   Future<void>? _pending;
@@ -29,6 +30,13 @@ class JournalCloud extends ChangeNotifier {
     _http.close();
     await _pending;
     dispose();
+  }
+
+  Future<void> afterNavigationChange() async {
+    // A commit already in flight may have read the previous layout.
+    final current = _pending;
+    if (busy && current != null) await current;
+    if (!_closed) await sync();
   }
 
   Future<void> sync({bool connect = false, String? entered}) async {
@@ -156,18 +164,25 @@ class JournalCloud extends ChangeNotifier {
         () => !_closed,
       );
       await run.run();
-      message = run.copies > 0
+      pendingChanges = run.postponed > 0;
+      message = run.recovered > 0
+          ? 'Overlapping notebook edits saved in Revision history.'
+          : run.copies > 0
           ? 'Concurrent changes kept. Check conflict copies in the library.'
           : run.postponed > 0
           ? 'Close the open editor to sync remaining changes.'
           : 'Up to date · ${run.sent} sent · ${run.received} received';
     } on JournalExpired {
+      pendingChanges = true;
       message = 'Reconnect your account to sync.';
     } on JournalChanged {
+      pendingChanges = true;
       message = 'Newer version found. Retrying safely.';
     } on SecretBoxAuthenticationError {
+      pendingChanges = true;
       message = 'Could not unlock this version. Local content kept.';
     } catch (_) {
+      pendingChanges = true;
       message = 'Journal sync unavailable. Check the backend update and connection. Changes kept locally.';
     }
   }

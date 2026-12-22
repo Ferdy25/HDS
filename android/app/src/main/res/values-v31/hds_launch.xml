@@ -1,0 +1,7 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/hds_launch_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hds_splash_icon</item>
+    </style>
+</resources>

@@ -1,5 +1,8 @@
+import '../../../core/sync/habit_sync_status.dart';
+import 'journal_import.dart';
+
 import 'package:flutter/gestures.dart'
-    show DragStartBehavior, PointerScrollEvent;
+    show DragStartBehavior, PointerScrollEvent, PointerDeviceKind;
 import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
 import 'package:printing/printing.dart' show Printing;
 import 'package:image_picker/image_picker.dart';
@@ -199,7 +202,8 @@ class CreativeEditorScreen extends ConsumerStatefulWidget {
 class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _pageKey = GlobalKey();
-  final _viewport = TransformationController();
+  final _canvasFrame = GlobalKey();
+  Matrix4 _pageMatrix = Matrix4.identity();
   final _bodyFocus = FocusNode();
   final _bookArea = GlobalKey();
   late final _foldAnimation = AnimationController(
@@ -207,6 +211,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     duration: const Duration(milliseconds: 360),
   );
   Offset? _foldCorner, _foldFinger;
+  double _dragStartX = 0, _dragTravel = 0;
   Size _foldSize = Size.zero;
   int? _foldTarget;
   bool _settlingFold = false;
@@ -251,7 +256,6 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     _bodyFocus.dispose();
     _foldAnimation.dispose();
     _reader.dispose();
-    _viewport.dispose();
     super.dispose();
   }
 
@@ -264,6 +268,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         state == AppLifecycleState.inactive) {
       unawaited(_vm.flush());
     }
+  }
+
+  Future<void> _persistNavigation() async {
+    final cloud = ref.read(habitSyncStatusProvider)?.journals;
+    if (cloud == null) return;
+    if (await _vm.flush()) await cloud.afterNavigationChange();
   }
 
   Future<void> _close() async {
@@ -413,7 +423,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   bool _importing = false;
   Future<void> _insertPdf() async {
     if (_importing) return;
-    _importing = true;
+    setState(() => _importing = true);
     final repo = ref.read(creativeRepositoryProvider);
     final owner = _doc.id;
     final after = _doc.pages[_pageIndex]['id'];
@@ -438,7 +448,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         dpi: 120,
       )) {
         if (!mounted) return;
-        final asset = await repo.putAsset(owner, await page.toPng());
+        final asset = await repo.putAsset(
+          owner,
+          await prepareImage(await page.toPng(), paper: true),
+        );
         final wide = page.width > page.height;
         pages.add(
           newJournalPage()..addAll({
@@ -482,7 +495,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     } catch (_) {
       if (mounted) _message('Could not read this PDF. Try an unlocked PDF.');
     } finally {
-      _importing = false;
+      if (mounted) setState(() => _importing = false);
     }
   }
 
@@ -577,219 +590,227 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       isScrollControlled: true,
       builder: (context) => Theme(
         data: hdsDarkTheme(context),
-        child: StatefulBuilder(
-          builder: (context, setLocal) => SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Element style',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  if ([
-                    'text',
-                    'sticky',
-                    'sticker',
-                    'widget',
-                    'code',
-                  ].contains(draft['type'])) ...[
-                    if (draft['type'] == 'sticker')
-                      DropdownButton<String>(
-                        isExpanded: true,
-                        value: journalFont(draft['font']),
-                        items: bookFonts.entries
-                            .map(
-                              (name) => DropdownMenuItem(
-                                value: name.value,
-                                child: Text(
-                                  name.key,
-                                  style: TextStyle(fontFamily: name.value),
+        child: Material(
+          type: MaterialType.transparency,
+          textStyle: const TextStyle(color: hdsInk, fontSize: 15),
+          child: StatefulBuilder(
+            builder: (context, setLocal) => SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Element style',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if ([
+                      'text',
+                      'sticky',
+                      'sticker',
+                      'widget',
+                      'code',
+                    ].contains(draft['type'])) ...[
+                      if (draft['type'] == 'sticker')
+                        DropdownButton<String>(
+                          isExpanded: true,
+                          value: journalFont(draft['font']),
+                          items: bookFonts.entries
+                              .map(
+                                (name) => DropdownMenuItem(
+                                  value: name.value,
+                                  child: Text(
+                                    name.key,
+                                    style: TextStyle(fontFamily: name.value),
+                                  ),
                                 ),
-                              ),
+                              )
+                              .toList(),
+                          onChanged: (v) => setLocal(() => draft['font'] = v),
+                        ),
+                      Text(
+                        'Font size: ${_number(draft, "fontSize", 23).round()}',
+                      ),
+                      Slider(
+                        min: 8,
+                        max: 160,
+                        value: _number(
+                          draft,
+                          'fontSize',
+                          23,
+                        ).clamp(8, 160).toDouble(),
+                        onChanged: (v) => setLocal(() => draft['fontSize'] = v),
+                      ),
+                      Text(
+                        'Letter spacing: ${_number(draft, "spacing", 0).toStringAsFixed(1)}',
+                      ),
+                      Slider(
+                        min: 0,
+                        max: 8,
+                        value: _number(
+                          draft,
+                          'spacing',
+                          0,
+                        ).clamp(0, 8).toDouble(),
+                        onChanged: (v) => setLocal(() => draft['spacing'] = v),
+                      ),
+                      Text(
+                        'Line spacing: ${_number(draft, "lineHeight", 1.25).toStringAsFixed(2)}',
+                      ),
+                      Slider(
+                        min: 1,
+                        max: 2.5,
+                        value: _number(
+                          draft,
+                          'lineHeight',
+                          1.25,
+                        ).clamp(1, 2.5).toDouble(),
+                        onChanged: (v) =>
+                            setLocal(() => draft['lineHeight'] = v),
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final key in [
+                            'bold',
+                            'italic',
+                            'underline',
+                            'strike',
+                            'highlight',
+                          ])
+                            FilterChip(
+                              label: Text(key),
+                              selected: draft[key] == true,
+                              onSelected: (v) => setLocal(() => draft[key] = v),
+                            ),
+                        ],
+                      ),
+                      DropdownButton<String>(
+                        value: draft['align'] as String? ?? 'Left',
+                        items: const ['Left', 'Center', 'Right']
+                            .map(
+                              (v) => DropdownMenuItem(value: v, child: Text(v)),
                             )
                             .toList(),
-                        onChanged: (v) => setLocal(() => draft['font'] = v),
+                        onChanged: (v) => setLocal(() => draft['align'] = v),
                       ),
-                    Text(
-                      'Font size: ${_number(draft, "fontSize", 23).round()}',
+                      ListTile(
+                        title: const Text('Text color'),
+                        trailing: CircleAvatar(
+                          backgroundColor: _color(draft, 'ink', 0xFF222222),
+                        ),
+                        onTap: () async {
+                          final value = await journalColorDialog(
+                            context,
+                            draft['ink'] as int? ?? 0xFF222222,
+                          );
+                          if (context.mounted && value != null) {
+                            setLocal(() => draft['ink'] = value);
+                          }
+                        },
+                      ),
+                    ],
+                    if (draft['type'] == 'image') ...[
+                      SwitchListTile(
+                        title: const Text('Fit entire image'),
+                        value: draft['contain'] == true,
+                        onChanged: (v) => setLocal(() => draft['contain'] = v),
+                      ),
+                      for (final k in ['crop', 'ax', 'ay']) ...[
+                        Text(
+                          {
+                            'crop': 'Crop zoom',
+                            'ax': 'Horizontal focus',
+                            'ay': 'Vertical focus',
+                          }[k]!,
+                        ),
+                        Slider(
+                          min: k == 'crop' ? 1 : -1,
+                          max: k == 'crop' ? 5 : 1,
+                          value: _number(draft, k, k == 'crop' ? 1 : 0),
+                          onChanged: (v) => setLocal(() => draft[k] = v),
+                        ),
+                      ],
+                    ],
+                    SwitchListTile(
+                      title: const Text('Outline'),
+                      value: draft['border'] == true,
+                      onChanged: (v) => setLocal(() => draft['border'] = v),
                     ),
-                    Slider(
-                      min: 8,
-                      max: 160,
-                      value: _number(
-                        draft,
-                        'fontSize',
-                        23,
-                      ).clamp(8, 160).toDouble(),
-                      onChanged: (v) => setLocal(() => draft['fontSize'] = v),
-                    ),
-                    Text(
-                      'Letter spacing: ${_number(draft, "spacing", 0).toStringAsFixed(1)}',
-                    ),
-                    Slider(
-                      min: 0,
-                      max: 8,
-                      value: _number(
-                        draft,
-                        'spacing',
-                        0,
-                      ).clamp(0, 8).toDouble(),
-                      onChanged: (v) => setLocal(() => draft['spacing'] = v),
-                    ),
-                    Text(
-                      'Line spacing: ${_number(draft, "lineHeight", 1.25).toStringAsFixed(2)}',
-                    ),
-                    Slider(
-                      min: 1,
-                      max: 2.5,
-                      value: _number(
-                        draft,
-                        'lineHeight',
-                        1.25,
-                      ).clamp(1, 2.5).toDouble(),
-                      onChanged: (v) => setLocal(() => draft['lineHeight'] = v),
-                    ),
-                    Wrap(
-                      spacing: 6,
+                    ExpansionTile(
+                      title: const Text('Corners'),
                       children: [
-                        for (final key in [
-                          'bold',
-                          'italic',
-                          'underline',
-                          'strike',
-                          'highlight',
-                        ])
-                          FilterChip(
-                            label: Text(key),
-                            selected: draft[key] == true,
-                            onSelected: (v) => setLocal(() => draft[key] = v),
+                        for (final k in ['radius', 'tl', 'tr', 'bl', 'br'])
+                          Row(
+                            children: [
+                              Text(
+                                {
+                                  'radius': 'All',
+                                  'tl': 'Top left',
+                                  'tr': 'Top right',
+                                  'bl': 'Bottom left',
+                                  'br': 'Bottom right',
+                                }[k]!,
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  max: 180,
+                                  value: _number(
+                                    draft,
+                                    k,
+                                    _number(draft, 'radius', 0),
+                                  ),
+                                  onChanged: (v) => setLocal(() {
+                                    draft[k] = v;
+                                    if (k == 'radius') {
+                                      for (final key in [
+                                        'tl',
+                                        'tr',
+                                        'bl',
+                                        'br',
+                                      ]) {
+                                        draft.remove(key);
+                                      }
+                                    }
+                                  }),
+                                ),
+                              ),
+                            ],
                           ),
                       ],
                     ),
-                    DropdownButton<String>(
-                      value: draft['align'] as String? ?? 'Left',
-                      items: const ['Left', 'Center', 'Right']
-                          .map(
-                            (v) => DropdownMenuItem(value: v, child: Text(v)),
-                          )
-                          .toList(),
-                      onChanged: (v) => setLocal(() => draft['align'] = v),
-                    ),
-                    ListTile(
-                      title: const Text('Text color'),
-                      trailing: CircleAvatar(
-                        backgroundColor: _color(draft, 'ink', 0xFF222222),
-                      ),
-                      onTap: () async {
-                        final value = await journalColorDialog(
-                          context,
-                          draft['ink'] as int? ?? 0xFF222222,
-                        );
-                        if (context.mounted && value != null) {
-                          setLocal(() => draft['ink'] = value);
-                        }
-                      },
-                    ),
-                  ],
-                  if (draft['type'] == 'image') ...[
-                    SwitchListTile(
-                      title: const Text('Fit entire image'),
-                      value: draft['contain'] == true,
-                      onChanged: (v) => setLocal(() => draft['contain'] = v),
-                    ),
-                    for (final k in ['crop', 'ax', 'ay']) ...[
-                      Text(
-                        {
-                          'crop': 'Crop zoom',
-                          'ax': 'Horizontal focus',
-                          'ay': 'Vertical focus',
-                        }[k]!,
-                      ),
-                      Slider(
-                        min: k == 'crop' ? 1 : -1,
-                        max: k == 'crop' ? 5 : 1,
-                        value: _number(draft, k, k == 'crop' ? 1 : 0),
-                        onChanged: (v) => setLocal(() => draft[k] = v),
-                      ),
-                    ],
-                  ],
-                  SwitchListTile(
-                    title: const Text('Outline'),
-                    value: draft['border'] == true,
-                    onChanged: (v) => setLocal(() => draft['border'] = v),
-                  ),
-                  ExpansionTile(
-                    title: const Text('Corners'),
-                    children: [
-                      for (final k in ['radius', 'tl', 'tr', 'bl', 'br'])
-                        Row(
-                          children: [
-                            Text(
-                              {
-                                'radius': 'All',
-                                'tl': 'Top left',
-                                'tr': 'Top right',
-                                'bl': 'Bottom left',
-                                'br': 'Bottom right',
-                              }[k]!,
-                            ),
-                            Expanded(
-                              child: Slider(
-                                max: 180,
-                                value: _number(
-                                  draft,
-                                  k,
-                                  _number(draft, 'radius', 0),
-                                ),
-                                onChanged: (v) => setLocal(() {
-                                  draft[k] = v;
-                                  if (k == 'radius') {
-                                    for (final key in [
-                                      'tl',
-                                      'tr',
-                                      'bl',
-                                      'br',
-                                    ]) {
-                                      draft.remove(key);
-                                    }
-                                  }
-                                }),
-                              ),
-                            ),
-                          ],
+                    if ([
+                      'sticky',
+                      'widget',
+                      'shape',
+                      'code',
+                      'text',
+                    ].contains(draft['type']))
+                      ListTile(
+                        title: const Text('Fill color'),
+                        trailing: CircleAvatar(
+                          backgroundColor: _color(draft, 'fill', 0xFFFFE070),
                         ),
-                    ],
-                  ),
-                  if ([
-                    'sticky',
-                    'widget',
-                    'shape',
-                    'code',
-                    'text',
-                  ].contains(draft['type']))
-                    ListTile(
-                      title: const Text('Fill color'),
-                      trailing: CircleAvatar(
-                        backgroundColor: _color(draft, 'fill', 0xFFFFE070),
+                        onTap: () async {
+                          final value = await journalColorDialog(
+                            context,
+                            draft['fill'] as int? ?? 0xFFFFE070,
+                          );
+                          if (context.mounted && value != null) {
+                            setLocal(() => draft['fill'] = value);
+                          }
+                        },
                       ),
-                      onTap: () async {
-                        final value = await journalColorDialog(
-                          context,
-                          draft['fill'] as int? ?? 0xFFFFE070,
-                        );
-                        if (context.mounted && value != null) {
-                          setLocal(() => draft['fill'] = value);
-                        }
-                      },
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, draft),
+                      child: const Text('Apply'),
                     ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, draft),
-                    child: const Text('Apply'),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -809,6 +830,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   JournalMap? _moving;
   double _pageScale = 1;
   void _startGesture(String id, Offset global) {
+    if (_pinching) return;
     final element = _element(id);
     if (element == null || element['locked'] == true) {
       return;
@@ -960,27 +982,109 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     setState(() => _selected = _typing = null);
   }
 
-  late PageController _reader = _controller(
-    widget.document,
-    widget.initialPage,
-  );
-  PageController _controller(CreativeDocument doc, int index) => PageController(
-    initialPage: index,
-    keepPage: false,
-    viewportFraction:
-        doc.data['layout'] == 'Book' ||
-            doc.pages.isEmpty ||
-            doc.pages[index]['infinite'] == true
-        ? 1
-        : doc.pages[index]['landscape'] == true
-        ? .62
-        : .92,
-  );
+  late PageController _reader = _controller(widget.initialPage);
+  bool _scrollByHand = false;
+  PageController _controller(int index) =>
+      PageController(initialPage: index, keepPage: false);
   void _replaceReader() {
     final previous = _reader;
-    _reader = _controller(_doc, _pageIndex);
+    _scrollByHand = false;
+    _reader = _controller(_pageIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       previous.dispose();
+    });
+  }
+
+  // The listener observes both pointers even when the first lands on a handle,
+  // a drawing layer or a book corner with its own gesture recognizer.
+  final _contacts = <int, Offset>{};
+  bool _pinching = false;
+  double _initialSpan = 1;
+  Offset _pageOffset = Offset.zero;
+  Offset get _midpoint => (_contacts.values.first + _contacts.values.last) / 2;
+  double get _span => (_contacts.values.first - _contacts.values.last).distance;
+  Offset _canvasPosition(PointerEvent e) {
+    final box = _canvasFrame.currentContext?.findRenderObject() as RenderBox?;
+    return box != null && box.hasSize
+        ? box.globalToLocal(e.position)
+        : e.localPosition;
+  }
+
+  void _trackDown(PointerDownEvent e) {
+    _contacts[e.pointer] = _canvasPosition(e);
+    if (_contacts.length != 2 || _settlingFold) return;
+    _beginPinch();
+  }
+
+  void _beginPinch() {
+    _initialSpan = math.max(1.0, _span);
+    _beforeZoom = _zoom;
+    _anchor = _infinite
+        ? _midpoint / _zoom - _origin
+        : (_midpoint - _pageOffset) / _zoom;
+    setState(() {
+      _pinching = true;
+      _pending = [];
+      _moving = null;
+      _start = null;
+      _focal = null;
+      _foldCorner = _foldFinger = null;
+      _foldTarget = null;
+    });
+  }
+
+  void _trackUp(PointerEvent e) {
+    _contacts.remove(e.pointer);
+    if (!_pinching) return;
+    if (_contacts.length == 2) _beginPinch();
+    if (_contacts.isEmpty) {
+      scheduleMicrotask(() {
+        if (mounted && _contacts.isEmpty) setState(() => _pinching = false);
+      });
+    }
+  }
+
+  void _placePage(Offset next, Size area) {
+    double limit(double value, double extent) {
+      if (_mode == 'Pan') {
+        final margin = math.min(120.0, extent * .22);
+        final slack = extent * (1 - _zoom);
+        return value.clamp(
+          math.min(slack, 0.0) - margin,
+          math.max(slack, 0.0) + margin,
+        );
+      }
+      if (_zoom <= 1) return extent * (1 - _zoom) / 2;
+      return value.clamp(extent * (1 - _zoom), 0.0);
+    }
+
+    _pageOffset = Offset(
+      limit(next.dx, area.width),
+      limit(next.dy, area.height),
+    );
+    _pageMatrix = Matrix4.identity()
+      ..translateByDouble(_pageOffset.dx, _pageOffset.dy, 0, 1)
+      ..scaleByDouble(_zoom, _zoom, 1, 1);
+  }
+
+  void _trackMove(PointerMoveEvent e) {
+    final box = _canvasFrame.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final area = box.size;
+    if (!_contacts.containsKey(e.pointer)) return;
+    _contacts[e.pointer] = _canvasPosition(e);
+    if (!_pinching || _contacts.length != 2) return;
+    setState(() {
+      _zoom = (_beforeZoom * _span / _initialSpan).clamp(
+        _infinite ? .1 : .5,
+        _infinite ? 10.0 : 6.0,
+      );
+      if (_infinite) {
+        _origin = _midpoint / _zoom - _anchor;
+      } else {
+        if ((_zoom - 1).abs() < .035) _zoom = 1;
+        _placePage(_midpoint - _anchor * _zoom, area);
+      }
     });
   }
 
@@ -992,7 +1096,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   bool get _book => _doc.data['layout'] == 'Book';
   Offset _world(Offset local) => _infinite ? local - _origin : local;
   void _resetView() {
-    _viewport.value = Matrix4.identity();
+    _pageOffset = Offset.zero;
+    _pageMatrix = Matrix4.identity();
     _zoom = 1;
     _origin = Offset.zero;
   }
@@ -1130,12 +1235,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         bottom: bottom ? 0 : null,
         right: forward ? 0 : null,
         left: forward ? null : 0,
-        width: math.min(38, _foldSize.width / 4),
+        width: math.min(48, _foldSize.width / 4),
         height: _foldSize.height / 2,
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onPanStart: (_) {
-            if (_settlingFold) return;
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: (d) {
+            _dragStartX = d.globalPosition.dx;
+            _dragTravel = 0;
+            if (_pinching || _settlingFold) return;
             setState(() {
               _foldTarget = forward ? index + 1 : index - 1;
               _foldCorner = Offset(
@@ -1145,11 +1253,13 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               _foldFinger = _foldCorner! + Offset(forward ? -2 : 2, 0);
             });
           },
-          onPanUpdate: (d) {
+          onHorizontalDragUpdate: (d) {
             if (_settlingFold || _foldTarget == null) return;
             final render =
                 _bookArea.currentContext?.findRenderObject() as RenderBox?;
             if (render == null) return;
+            _dragTravel =
+                (d.globalPosition.dx - _dragStartX) * (forward ? -1 : 1);
             final p = render.globalToLocal(d.globalPosition);
             setState(
               () => _foldFinger = Offset(
@@ -1158,17 +1268,18 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               ),
             );
           },
-          onPanEnd: (d) {
-            final travel = ((_foldFinger?.dx ?? 0) - (_foldCorner?.dx ?? 0))
-                .abs();
+          onHorizontalDragEnd: (d) {
+            if (_pinching || _foldTarget == null) return;
+            final travel = _dragTravel;
             final speed = d.velocity.pixelsPerSecond.dx * (forward ? -1 : 1);
             unawaited(
               _finishFold(
-                travel > _foldSize.width * .36 || (travel > 28 && speed > 500),
+                travel >= (_foldSize.width * .18).clamp(42.0, 100.0) ||
+                    (travel > 24 && speed > 300),
               ),
             );
           },
-          onPanCancel: () => unawaited(_finishFold(false)),
+          onHorizontalDragCancel: () => unawaited(_finishFold(false)),
         ),
       );
       return Center(
@@ -1204,9 +1315,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 ),
               ],
               if (!_settlingFold &&
-                  _mode == 'Object' &&
+                  (_mode == 'Object' || _mode == 'Type') &&
                   _selected == null &&
                   _typing == null &&
+                  !_pinching &&
                   _zoom == 1)
                 for (final bottom in [false, true]) ...[
                   if (index > 0) edge(false, bottom),
@@ -1225,7 +1337,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       MaterialPageRoute(
         builder: (c) => Theme(
           data: hdsDarkTheme(c),
-          child: const NotebookSetup(pageOnly: true),
+          child: NotebookSetup(
+            pageOnly: true,
+            initialLayout: _book ? 'Book' : 'Vertical',
+          ),
         ),
       ),
     );
@@ -1245,74 +1360,122 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       _selected = null;
       _mode = 'Object';
     });
+    unawaited(_persistNavigation());
   }
 
   Future<void> _pages({bool search = false}) async {
     var query = '';
     final pages = _doc.pages;
-    final choice = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (c) => StatefulBuilder(
-        builder: (c, update) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(c).height * .67,
-              child: Column(
+    final texts = pages.map(pageText).toList(growable: false);
+    final normalized = texts
+        .map((v) => v.toLowerCase())
+        .toList(growable: false);
+    final theme = hdsDarkTheme(context);
+    Widget content(BuildContext c) => Theme(
+      data: theme,
+      child: Material(
+        color: homeGlass,
+        child: SafeArea(
+          child: StatefulBuilder(
+            builder: (context, update) {
+              final matches = [
+                for (var i = 0; i < pages.length; i++)
+                  if (normalized[i].contains(query)) i,
+              ];
+              return Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: TextField(
-                      autofocus: search,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search this journal',
-                      ),
-                      onChanged: (v) =>
-                          update(() => query = v.toLowerCase().trim()),
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+                    child: Row(
                       children: [
-                        for (final (i, page) in pages.indexed)
-                          if (pageText(page).toLowerCase().contains(query))
-                            ListTile(
-                              selected: i == _pageIndex,
-                              leading: SizedBox(
-                                width: 48,
-                                height: 54,
-                                child: PagePreview(_doc, page),
-                              ),
-                              title: Text(
-                                page['cover'] == true
-                                    ? 'Cover'
-                                    : 'Page ${i + 1 - (pages.first['cover'] == true ? 1 : 0)}',
-                              ),
-                              subtitle: Text(
-                                pageText(page)
-                                    .split('\n')
-                                    .firstWhere(
-                                      (s) => s.toLowerCase().contains(query),
-                                      orElse: () => '',
-                                    ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              onTap: () => Navigator.pop(c, i),
+                        Expanded(
+                          child: TextField(
+                            autofocus: search,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search this journal',
                             ),
+                            onChanged: (v) =>
+                                update(() => query = v.toLowerCase().trim()),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close search',
+                          onPressed: () => Navigator.pop(c),
+                          icon: const Icon(Icons.close),
+                        ),
                       ],
                     ),
                   ),
+                  Expanded(
+                    child: matches.isEmpty
+                        ? const Center(child: Text('No matching pages'))
+                        : ListView.builder(
+                            itemCount: matches.length,
+                            itemBuilder: (_, j) {
+                              final i = matches[j], page = pages[i];
+                              return ListTile(
+                                selected: i == _pageIndex,
+                                selectedTileColor: hdsSelected,
+                                selectedColor: homeHighlight,
+                                leading: SizedBox(
+                                  width: 48,
+                                  height: 54,
+                                  child: PagePreview(_doc, page),
+                                ),
+                                title: Text(
+                                  page['cover'] == true
+                                      ? 'Cover'
+                                      : 'Page ${i + 1 - (pages.first['cover'] == true ? 1 : 0)}',
+                                ),
+                                subtitle: Text(
+                                  texts[i]
+                                      .split('\n')
+                                      .firstWhere(
+                                        (s) => s.toLowerCase().contains(query),
+                                        orElse: () => '',
+                                      ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onTap: () => Navigator.pop(c, i),
+                              );
+                            },
+                          ),
+                  ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
     );
+    final choice = MediaQuery.sizeOf(context).width >= 760
+        ? await showDialog<int>(
+            context: context,
+            builder: (c) => Dialog(
+              backgroundColor: homeGlass,
+              alignment: Alignment.centerLeft,
+              clipBehavior: Clip.antiAlias,
+              insetPadding: const EdgeInsets.all(18),
+              child: SizedBox(width: 350, child: content(c)),
+            ),
+          )
+        : await showModalBottomSheet<int>(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: homeGlass,
+            showDragHandle: true,
+            builder: (c) => Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(c).bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(c).height * .67,
+                child: content(c),
+              ),
+            ),
+          );
     if (mounted && choice != null) {
       _switchPage(choice);
       if (query.isNotEmpty) {
@@ -1346,20 +1509,35 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   Widget _readerView(CreativeDocument doc, int index) {
-    final reader = NotificationListener<ScrollEndNotification>(
+    final reader = NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (!_book && n.depth == 0 && _reader.hasClients) {
-          _activate((_reader.page ?? index.toDouble()).round());
+        if (n.depth != 0 || _book) return false;
+        if (n is ScrollStartNotification) {
+          _scrollByHand = n.dragDetails != null;
+        } else if (n is UserScrollNotification &&
+            _typing == null &&
+            _mode == 'Object') {
+          // Wheel and trackpad scrolling may start without drag details.
+          _scrollByHand = true;
+        }
+        if (n is ScrollEndNotification && _scrollByHand && _reader.hasClients) {
+          _scrollByHand = false;
+          if (!_pinching && _typing == null) {
+            _activate((_reader.page ?? index.toDouble()).round());
+          }
         }
         return false;
       },
       child: PageView.builder(
+        key: ObjectKey(_reader),
         controller: _reader,
         pageSnapping: true,
         scrollDirection: _book ? Axis.horizontal : Axis.vertical,
         physics:
             !_book &&
                 !_infinite &&
+                !_pinching &&
+                _zoom == 1 &&
                 _mode == 'Object' &&
                 _selected == null &&
                 _typing == null
@@ -1377,17 +1555,38 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         ),
       ),
     );
-    return !_book || _infinite
-        ? reader
-        : Stack(
-            fit: StackFit.expand,
-            children: [reader, _bookOverlay(doc, index)],
-          );
+    return Listener(
+      key: const ValueKey('journal-viewport'),
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _trackDown,
+      onPointerUp: _trackUp,
+      onPointerCancel: _trackUp,
+      onPointerMove: _trackMove,
+      onPointerSignal: (e) {
+        if (_infinite || _mode != 'Pan' || e is! PointerScrollEvent) return;
+        final box =
+            _canvasFrame.currentContext?.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) return;
+        final at = _canvasPosition(e);
+        final anchor = (at - _pageOffset) / _zoom;
+        setState(() {
+          _zoom = (_zoom * math.exp(-e.scrollDelta.dy * .002)).clamp(.5, 6.0);
+          _placePage(at - anchor * _zoom, box.size);
+        });
+      },
+      child: !_book || _infinite
+          ? reader
+          : Stack(
+              fit: StackFit.expand,
+              children: [reader, _bookOverlay(doc, index)],
+            ),
+    );
   }
 
   Widget _canvas(JournalMap page) {
     final size = sheetSize(page);
     return LayoutBuilder(
+      key: _canvasFrame,
       builder: (c, box) {
         if (_infinite) {
           final view = Size(box.maxWidth / _zoom, box.maxHeight / _zoom);
@@ -1409,15 +1608,17 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             child: ClipRect(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onScaleStart: _mode == 'Draw'
+                onScaleStart: _mode == 'Draw' || _pinching
                     ? null
                     : (d) {
+                        if (_pinching || d.pointerCount > 1) return;
                         _beforeZoom = _zoom;
                         _anchor = d.localFocalPoint / _zoom - _origin;
                       },
-                onScaleUpdate: _mode == 'Draw'
+                onScaleUpdate: _mode == 'Draw' || _pinching
                     ? null
                     : (d) => setState(() {
+                        if (_pinching || d.pointerCount > 1) return;
                         _zoom = (_beforeZoom * d.scale).clamp(.1, 10.0);
                         _origin = d.localFocalPoint / _zoom - _anchor;
                       }),
@@ -1433,7 +1634,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           box.maxWidth / size.width,
           box.maxHeight / size.height,
         );
-        _pageScale = fit * _viewport.value.getMaxScaleOnAxis();
+        _placePage(_pageOffset, box.biggest);
+        _pageScale = fit * _zoom;
         final sheet = Center(
           child: SizedBox(
             width: size.width * fit,
@@ -1443,15 +1645,23 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             ),
           ),
         );
-        if (_mode != 'Pan') {
-          return Transform(transform: _viewport.value, child: sheet);
-        }
-        return InteractiveViewer(
-          transformationController: _viewport,
-          minScale: .5,
-          maxScale: 6,
-          boundaryMargin: const EdgeInsets.all(180),
-          child: sheet,
+        return ClipRect(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: _mode == 'Pan' || (_zoom > 1 && _mode == 'Object')
+                ? (d) {
+                    if (!_pinching) {
+                      setState(
+                        () => _placePage(_pageOffset + d.delta, box.biggest),
+                      );
+                    }
+                  }
+                : null,
+            child: Transform(
+              transform: _pageMatrix,
+              child: RepaintBoundary(child: sheet),
+            ),
+          ),
         );
       },
     );
@@ -1468,6 +1678,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) {
+              if (_pinching) return;
               if (_mode == 'Type') {
                 final size = _infinite ? _view : sheetSize(page);
                 final start = Offset(
@@ -1551,6 +1762,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _point(Offset point) {
+    if (_pinching) return;
     if (_pen == 'Eraser') {
       _erase(point);
       return;
@@ -1567,6 +1779,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   Future<void> _insertMedia() async {
+    if (_importing) return;
+    setState(() => _importing = true);
     final repo = ref.read(creativeRepositoryProvider);
     final owner = _doc.id;
     try {
@@ -1582,7 +1796,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               r'\.(mp4|mov|webm|mkv|m4v|3gp)$',
               caseSensitive: false,
             ).hasMatch(file.name);
-        final bytes = await file.readAsBytes();
+        final (bytes, mime) = await prepareImport(file, video: video);
+        if (!mounted || _closing) return;
         final id = await repo.putAsset(owner, bytes);
         if (!mounted) {
           return;
@@ -1593,11 +1808,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           at: _drop + Offset(offset, offset),
           extra: {
             'asset': id,
-            'mime':
-                file.mimeType ??
-                (file.name.toLowerCase().endsWith('.webm')
-                    ? 'video/webm'
-                    : 'video/mp4'),
+            'mime': mime,
             'w': 260.0,
             'h': 180.0,
             'radius': 10.0,
@@ -1610,12 +1821,27 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       if (mounted) {
         _message('Cannot add this file. Check format and free space.');
       }
+    } finally {
+      if (mounted) setState(() => _importing = false);
     }
   }
 
-  Offset get _drop => _infinite
-      ? _view.center(Offset.zero) - _origin - const Offset(105, 58)
-      : const Offset(48, 64);
+  Offset get _drop {
+    if (_infinite) {
+      return _view.center(Offset.zero) - _origin - const Offset(105, 58);
+    }
+    final box = _canvasFrame.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize && _zoom > 1) {
+      final center = _toPage(box.localToGlobal(box.size.center(Offset.zero)));
+      final size = sheetSize(_doc.pages[_pageIndex]);
+      return Offset(
+        (center.dx - 100).clamp(0.0, size.width - 200),
+        (center.dy - 72).clamp(0.0, size.height - 150),
+      );
+    }
+    return const Offset(48, 64);
+  }
+
   void _message(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -2179,6 +2405,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   for (final revision in revisions)
                     ListTile(
                       leading: const Icon(Icons.history),
+                      subtitle: revision['recovered'] == true
+                          ? const Text('Recovered during sync')
+                          : null,
                       title: Text(
                         DateTime.tryParse(revision['at'] as String? ?? '')
                                 ?.toLocal()
@@ -2252,6 +2481,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _finishStroke() {
+    if (_pinching) return;
     if (_pending.isEmpty) {
       return;
     }
@@ -2278,44 +2508,123 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     IconData icon,
     VoidCallback? action, {
     bool selected = false,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 5),
-    child: Semantics(
-      selected: selected,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: label,
-            onPressed: action,
-            style: IconButton.styleFrom(
-              backgroundColor: selected
-                  ? const Color(0xff9accdf)
-                  : const Color(0xff282a2c),
-              foregroundColor: selected ? _ink : Colors.white,
+  }) {
+    final ink = selected
+        ? homeBackground
+        : action == null
+        ? hdsMuted
+        : hdsInk;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Tooltip(
+          message: label,
+          child: Material(
+            color: selected ? homeHighlight : homeGlass,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              onTap: action,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                constraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 48,
+                  maxWidth: 72,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, color: ink, size: 21),
+                    if (_mode != 'Draw' || selected)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: ink,
+                            fontSize: 10,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-            icon: Icon(icon),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _strip(
+    List<Widget> children, {
+    bool navigation = false,
+    bool writing = false,
+  }) {
+    final controls = <Widget>[
+      if (!navigation) ...[
+        _tool(
+          'Object',
+          Icons.highlight_alt,
+          () => _switchTool('Object'),
+          selected: _mode == 'Object' && !writing,
+        ),
+        _tool(
+          'Type',
+          Icons.text_fields,
+          () => _switchTool('Type'),
+          selected: _mode == 'Type' || writing,
+        ),
+        if (!writing) ...[
           if (_mode != 'Draw')
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                color: selected ? homeHighlight : Colors.white,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+            _tool('Draw', Icons.draw_outlined, () => _switchTool('Draw')),
+          _tool(
+            'Zoom / Pan',
+            Icons.pan_tool_outlined,
+            () => _switchTool('Pan'),
+            selected: _mode == 'Pan',
+          ),
+        ],
+        const SizedBox(
+          height: 26,
+          child: VerticalDivider(width: 14, color: hdsLine),
+        ),
+      ],
+      ...children,
+    ];
+    final strip = _StudioStrip(
+      key: ValueKey(
+        navigation ? 'journal-navigation' : 'tools-$_mode-$_selected-$writing',
+      ),
+      controls: controls,
+    );
+    if (navigation) return strip;
+    return Material(
+      key: const ValueKey('journal-toolbar'),
+      color: homeGlass,
+      child: Row(
+        children: [
+          Expanded(child: Center(child: strip)),
+          if (!writing)
+            IconButton(
+              tooltip: 'Tools',
+              onPressed: _moreTools,
+              icon: const Icon(
+                Icons.expand_circle_down_outlined,
+                color: hdsInk,
               ),
             ),
         ],
       ),
-    ),
-  );
-
-  Widget _strip(List<Widget> children) => SingleChildScrollView(
-    key: ValueKey('tools-$_mode-$_selected'),
-    scrollDirection: Axis.horizontal,
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-    child: Row(children: children),
-  );
+    );
+  }
 
   void _switchTool(String v) {
     setState(() {
@@ -2357,17 +2666,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
 
   Future<void> _moreTools() async {
     final list = <(String, IconData, VoidCallback)>[
-      ('Eraser', Icons.auto_fix_normal, () => _switchTool('Eraser')),
-      ('Text', Icons.title, () => _switchTool('Type')),
-      ('Elements', Icons.emoji_emotions_outlined, () => _chooseObject(true)),
-      ('Images & video', Icons.image_outlined, _insertMedia),
-      ('Shapes', Icons.category_outlined, () => _chooseObject(false)),
-      ('Sticky Notes', Icons.sticky_note_2_outlined, () => _addText('sticky')),
       ('Laser Pointer', Icons.gesture, () => _switchTool('Laser Pointer')),
-      ('Code Note', Icons.code, () => _addText('code')),
-      ('My quick notes', Icons.note_alt_outlined, _insertNote),
-      ('Import PDF', Icons.picture_as_pdf_outlined, _insertPdf),
-      ('Tape', Icons.format_paint_outlined, () => _switchTool('Tape')),
       (
         'Ruler',
         Icons.straighten,
@@ -2381,76 +2680,28 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         Icons.timer_outlined,
         _timeKeeper,
       ),
-      ('Paper', Icons.description_outlined, _paper),
-      ('Widgets', Icons.dashboard_outlined, _widgets),
+      ('Fit page', Icons.fit_screen_outlined, () => setState(_resetView)),
     ];
     final index = await showModalBottomSheet<int>(
       context: context,
-      isScrollControlled: true,
       showDragHandle: true,
-      backgroundColor: const Color(0xff1c1d1f),
+      backgroundColor: homeGlass,
       builder: (c) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(c).height * .7,
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  const SizedBox(width: 48),
-                  const Expanded(
-                    child: Text(
-                      'Tools',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 20,
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(c),
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-                ],
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final (i, entry) in list.indexed)
+              ListTile(
+                iconColor: hdsInk,
+                textColor: hdsInk,
+                leading: Icon(entry.$2),
+                title: Text(entry.$1),
+                trailing: ((i == 1 && _ruler) || (i == 2 && _clock.isRunning))
+                    ? const Icon(Icons.check, color: homeHighlight)
+                    : null,
+                onTap: () => Navigator.pop(c, i),
               ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-                  children: [
-                    for (final range in [(0, 7), (7, list.length)]) ...[
-                      if (range.$1 > 0)
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(12, 18, 0, 8),
-                          child: Text(
-                            'MORE TOOLS',
-                            style: TextStyle(color: Colors.white60),
-                          ),
-                        ),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xff2a2b2d),
-                          borderRadius: BorderRadius.circular(21),
-                        ),
-                        child: Column(
-                          children: [
-                            for (var i = range.$1; i < range.$2; i++)
-                              ListTile(
-                                iconColor: Colors.white,
-                                textColor: Colors.white,
-                                leading: Icon(list[i].$2),
-                                title: Text(list[i].$1),
-                                onTap: () => Navigator.pop(c, i),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -2490,197 +2741,104 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       tooltip: label,
       isSelected: selected,
       style: IconButton.styleFrom(
-        backgroundColor: selected ? homeOrange : Colors.transparent,
+        backgroundColor: selected ? homeHighlight : homeGlass,
       ),
       onPressed: fn,
       icon: Icon(
         icon,
         size: 21,
-        color: selected || light ? Colors.black87 : Colors.white,
-      ),
-    );
-    Widget bar(bool light, List<Widget> children) => Container(
-      margin: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: light ? const Color(0xfff7f7f3) : const Color(0xff2a2c30),
-        borderRadius: BorderRadius.circular(25),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: children),
+        color: selected || light ? _ink : Colors.white,
       ),
     );
     return TextFieldTapRegion(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          bar(false, [
-            button(Icons.check, 'Done', () => setState(() => _typing = null)),
-            button(Icons.font_download_outlined, 'Font', () async {
-              final selection = ctrl.selection;
-              final v = await journalFontSheet(
-                context,
-                ctrl.active['font'] ?? e['font'],
-              );
-              if (mounted && v != null && _typing == e['id']) {
-                if (selection.isValid) ctrl.selection = selection;
-                format('font', v);
-              }
-            }),
-            TextButton(
-              onPressed: () async {
-                final selection = ctrl.selection;
-                final v = await journalSizeSheet(
-                  context,
-                  (ctrl.active['size'] ?? e['fontSize'] ?? 23).toDouble(),
-                );
-                if (mounted && v != null && _typing == e['id']) {
-                  if (selection.isValid) ctrl.selection = selection;
-                  format('size', v);
-                }
-              },
-              child: Text(
-                '${(ctrl.active['size'] ?? e['fontSize'] ?? 23).round()}',
-              ),
-            ),
-            button(Icons.format_color_text, 'Text color', () async {
-              final color = await journalColorDialog(
-                context,
-                e['ink'] ?? 0xff222222,
-              );
-              if (mounted && color != null) format('ink', color);
-            }),
-            button(
-              Icons.code,
-              'Code snippet',
-              () => format('code', ctrl.active['code'] != true),
-              selected: ctrl.active['code'] == true,
-            ),
-            button(Icons.more_horiz, 'More styles', _style),
-            button(
-              Icons.keyboard_hide,
-              'Hide keyboard',
-              () => FocusScope.of(context).unfocus(),
-            ),
-          ]),
-          bar(false, [
-            for (final mark in [
-              ('bold', Icons.format_bold),
-              ('italic', Icons.format_italic),
-              ('underline', Icons.format_underline),
-              ('strike', Icons.strikethrough_s),
-            ])
-              button(
-                mark.$2,
-                mark.$1,
-                () => format(
-                  mark.$1,
-                  (ctrl.active[mark.$1] ?? e[mark.$1]) != true,
-                ),
-                light: false,
-                selected: (ctrl.active[mark.$1] ?? e[mark.$1]) == true,
-              ),
-            button(
-              Icons.format_align_left,
-              'Align',
-              () => _editElement(
-                e['id'],
-                (d) => d['align'] = switch (e['align']) {
-                  'Left' => 'Center',
-                  'Center' => 'Right',
-                  _ => 'Left',
-                },
-              ),
-              light: false,
-            ),
-            button(
-              Icons.format_list_bulleted,
-              'Bullet list',
-              () => prefix('• '),
-              light: false,
-            ),
-            button(
-              Icons.format_list_numbered,
-              'Numbered list',
-              () => prefix('1. '),
-              light: false,
-            ),
-          ]),
-        ],
-      ),
+      child: _strip([
+        button(Icons.check, 'Done', () => setState(() => _typing = null)),
+        button(Icons.font_download_outlined, 'Font', () async {
+          final selection = ctrl.selection;
+          final v = await journalFontSheet(
+            context,
+            ctrl.active['font'] ?? e['font'],
+          );
+          if (mounted && v != null && _typing == e['id']) {
+            if (selection.isValid) ctrl.selection = selection;
+            format('font', v);
+          }
+        }),
+        TextButton(
+          onPressed: () async {
+            final selection = ctrl.selection;
+            final v = await journalSizeSheet(
+              context,
+              (ctrl.active['size'] ?? e['fontSize'] ?? 23).toDouble(),
+            );
+            if (mounted && v != null && _typing == e['id']) {
+              if (selection.isValid) ctrl.selection = selection;
+              format('size', v);
+            }
+          },
+          child: Text(
+            '${(ctrl.active['size'] ?? e['fontSize'] ?? 23).round()}',
+          ),
+        ),
+        button(Icons.format_color_text, 'Text color', () async {
+          final color = await journalColorDialog(
+            context,
+            e['ink'] ?? 0xff222222,
+          );
+          if (mounted && color != null) format('ink', color);
+        }),
+        button(
+          Icons.code,
+          'Code snippet',
+          () => format('code', ctrl.active['code'] != true),
+          selected: ctrl.active['code'] == true,
+        ),
+        button(Icons.more_horiz, 'More styles', _style),
+        button(
+          Icons.keyboard_hide,
+          'Hide keyboard',
+          () => FocusScope.of(context).unfocus(),
+        ),
+        for (final mark in [
+          ('bold', Icons.format_bold),
+          ('italic', Icons.format_italic),
+          ('underline', Icons.format_underline),
+          ('strike', Icons.strikethrough_s),
+        ])
+          button(
+            mark.$2,
+            mark.$1,
+            () => format(mark.$1, (ctrl.active[mark.$1] ?? e[mark.$1]) != true),
+            light: false,
+            selected: (ctrl.active[mark.$1] ?? e[mark.$1]) == true,
+          ),
+        button(
+          Icons.format_align_left,
+          'Align',
+          () => _editElement(
+            e['id'],
+            (d) => d['align'] = switch (e['align']) {
+              'Left' => 'Center',
+              'Center' => 'Right',
+              _ => 'Left',
+            },
+          ),
+          light: false,
+        ),
+        button(
+          Icons.format_list_bulleted,
+          'Bullet list',
+          () => prefix('• '),
+          light: false,
+        ),
+        button(
+          Icons.format_list_numbered,
+          'Numbered list',
+          () => prefix('1. '),
+        ),
+      ], writing: true),
     );
   }
-
-  Widget _modeBar() => ColoredBox(
-    color: const Color(0xff304d78),
-    child: Row(
-      children: [
-        for (final m in [
-          ('Object', Icons.highlight_alt),
-          ('Type', Icons.text_fields),
-          ('Draw', Icons.draw_outlined),
-          ('Pan', Icons.pan_tool_outlined),
-        ])
-          Expanded(
-            child: Semantics(
-              button: true,
-              selected: _mode == m.$1,
-              child: InkWell(
-                onTap: () => _switchTool(m.$1),
-                child: Container(
-                  height: 46,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _mode == m.$1 ? const Color(0xffcfdbeb) : null,
-                    border: _mode == m.$1
-                        ? Border.all(color: homeOrange, width: 2)
-                        : null,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        m.$2,
-                        size: 21,
-                        color: _mode == m.$1 ? Colors.black87 : Colors.white,
-                      ),
-                      FittedBox(
-                        child: Text(
-                          m.$1 == 'Pan' ? 'Zoom / Pan' : m.$1,
-                          style: TextStyle(
-                            color: _mode == m.$1
-                                ? Colors.black87
-                                : Colors.white,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        IconButton(
-          tooltip: 'Tools',
-          onPressed: _moreTools,
-          icon: const Icon(
-            Icons.expand_circle_down_outlined,
-            color: Colors.white,
-          ),
-        ),
-        IconButton(
-          tooltip: 'Fit page',
-          onPressed: () => setState(_resetView),
-          icon: const Icon(Icons.fit_screen_outlined, color: Colors.white),
-        ),
-      ],
-    ),
-  );
 
   String? _typing;
   String? _controllerId;
@@ -2731,7 +2889,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               : e['type'] == 'text'
               ? ''
               : 'Start typing…',
-          hintStyle: TextStyle(color: ink.withValues(alpha: .5)),
+          hintStyle: TextStyle(color: ink),
           filled: false,
           isDense: true,
           counterText: '',
@@ -3744,6 +3902,219 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     final doc = editor.document;
     final index = _page.clamp(0, math.max(0, doc.pages.length - 1)).toInt();
     final selected = doc.isNote ? null : _element(_selected);
+    final wide =
+        MediaQuery.sizeOf(context).width >= 940 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 18;
+    Widget tools() => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_mode == 'Draw') ...[
+          _strip([
+            if (_pen == 'Laser Pointer')
+              _tool(
+                'Laser Pointer',
+                Icons.gesture,
+                () => _switchTool('Pen'),
+                selected: true,
+              ),
+            for (final pen in [
+              'Pen',
+              'Pencil',
+              'Brush',
+              'Marker',
+              'Highlighter',
+              'Tape',
+              'Eraser',
+            ])
+              _tool(
+                pen,
+                pen == 'Tape'
+                    ? Icons.format_paint_outlined
+                    : pen == 'Pencil'
+                    ? Icons.create_outlined
+                    : pen == 'Brush'
+                    ? Icons.brush_outlined
+                    : pen == 'Pen'
+                    ? Icons.draw
+                    : pen == 'Eraser'
+                    ? Icons.auto_fix_normal
+                    : pen == 'Highlighter'
+                    ? Icons.format_color_fill
+                    : Icons.edit,
+                () => setState(() {
+                  _pen = pen;
+                  _penWidth = switch (pen) {
+                    'Pencil' => 1.5,
+                    'Brush' => 9,
+                    'Marker' => 7,
+                    'Tape' => 24,
+                    'Highlighter' => 18,
+                    _ => 4,
+                  };
+                }),
+                selected: _pen == pen,
+              ),
+            if (_pen == 'Tape') ...[
+              _tool(
+                'Straight Tape',
+                Icons.straighten,
+                () => setState(() => _straightTape = !_straightTape),
+                selected: _straightTape,
+              ),
+              _tool(
+                _seeTape ? 'Hide' : 'Reveal',
+                Icons.visibility,
+                () => setState(() => _seeTape = !_seeTape),
+              ),
+              _tool(
+                'Remove all tape',
+                Icons.layers_clear,
+                () => _editPage(
+                  (p) => _objects(
+                    p,
+                    'strokes',
+                  ).removeWhere((v) => v['tool'] == 'Tape'),
+                ),
+              ),
+            ],
+            for (final c in const [
+              0xff222222,
+              0xff2868c7,
+              0xffd93645,
+              0xff108558,
+              0xfff5b93d,
+              0xfff9f9fa,
+            ])
+              IconButton(
+                tooltip: 'Ink #${c.toRadixString(16).substring(2)}',
+                onPressed: () => setState(() => _inkColor = c),
+                icon: Container(
+                  width: 25,
+                  height: 25,
+                  decoration: BoxDecoration(
+                    color: Color(c),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: hdsMuted),
+                  ),
+                  child: _inkColor == c
+                      ? Icon(
+                          Icons.check,
+                          size: 17,
+                          color: Color(c).computeLuminance() > .18
+                              ? Colors.black
+                              : Colors.white,
+                        )
+                      : null,
+                ),
+              ),
+            _tool('Ink', Icons.palette, () async {
+              final color = await journalColorDialog(context, _inkColor);
+              if (mounted && color != null) {
+                setState(() => _inkColor = color);
+              }
+            }),
+            SizedBox(
+              width: 140,
+              child: Slider(
+                min: 1,
+                max: 30,
+                value: _penWidth,
+                label: _penWidth.round().toString(),
+                onChanged: (v) => setState(() => _penWidth = v),
+              ),
+            ),
+          ]),
+        ],
+
+        if (_typing != null && selected != null && selected['locked'] != true)
+          _typeBar(selected)
+        else if (_mode == 'Draw')
+          const SizedBox.shrink()
+        else if (selected != null && _mode == 'Object') ...[
+          _strip([
+            _tool(
+              'Done',
+              Icons.check,
+              () => setState(() => _selected = _typing = null),
+            ),
+            if (selected['type'] == 'video')
+              _tool('Play', Icons.play_circle_outline, () => _play(selected)),
+            if (['text', 'sticky', 'code', 'widget'].contains(selected['type']))
+              _tool(
+                'Edit',
+                Icons.edit,
+                selected['locked'] == true
+                    ? null
+                    : () => _editText(selected['id'] as String),
+              ),
+            _tool(
+              selected['type'] == 'image' ? 'Crop' : 'Style',
+              Icons.palette,
+              selected['locked'] == true ? null : _style,
+            ),
+            _tool(
+              'Transform',
+              Icons.rotate_90_degrees_ccw,
+              selected['locked'] == true ? null : () => _transform(selected),
+            ),
+            _tool('Duplicate', Icons.copy, _duplicate),
+            _tool('Copy', Icons.content_copy, () {
+              setState(() => _clipboard = copyJournalMap(selected));
+              _message('Copied');
+            }),
+            if (_clipboard != null)
+              _tool('Paste', Icons.paste, () => _paste(_clipboard!)),
+            _tool('Collect', Icons.bookmark_add_outlined, () {
+              _vm.change(
+                (d) => (d['collection'] ??= <JournalMap>[]).add(
+                  copyJournalMap(selected),
+                ),
+              );
+              _message('Saved in this notebook');
+            }),
+            _tool(
+              'More',
+              Icons.more_horiz,
+              selected['locked'] == true ? null : () => _details(selected),
+            ),
+            _tool('Front', Icons.flip_to_front, () => _layer(true)),
+            _tool('Back', Icons.flip_to_back, () => _layer(false)),
+            _tool(
+              selected['locked'] == true ? 'Unlock' : 'Lock',
+              selected['locked'] == true ? Icons.lock_open : Icons.lock,
+              () => _editElement(
+                selected['id'] as String,
+                (e) => e['locked'] = e['locked'] != true,
+              ),
+            ),
+            _tool('Delete', Icons.delete_outline, _deleteElement),
+          ]),
+        ] else ...[
+          _strip([
+            _tool(
+              'Quick Note',
+              Icons.sticky_note_2_outlined,
+              () => _addText('sticky'),
+            ),
+            _tool('Code Note', Icons.code, () => _addText('code')),
+            _tool('Media', Icons.photo_library_outlined, _insertMedia),
+            _tool('Import PDF', Icons.picture_as_pdf_outlined, _insertPdf),
+            _tool('My notes', Icons.note_alt_outlined, _insertNote),
+            _tool('Widgets', Icons.dashboard_customize_outlined, _widgets),
+            if (_clipboard != null)
+              _tool('Paste', Icons.paste, () => _paste(_clipboard!)),
+            _tool('Saved', Icons.bookmarks_outlined, _collection),
+            _tool(
+              'Sticker',
+              Icons.emoji_emotions_outlined,
+              () => _chooseObject(true),
+            ),
+            _tool('Shape', Icons.category_outlined, () => _chooseObject(false)),
+            _tool('Paper', Icons.description_outlined, _paper),
+          ]),
+        ],
+      ],
+    );
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, result) {
@@ -3758,35 +4129,46 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             : Theme(
                 data: hdsDarkTheme(context),
                 child: Scaffold(
-                  backgroundColor: const Color(0xff161618),
+                  backgroundColor: homeBackground,
                   appBar: AppBar(
-                    backgroundColor: const Color(0xff23365b),
+                    backgroundColor: homeGlass,
                     foregroundColor: Colors.white,
-                    surfaceTintColor: const Color(0xff23365b),
+                    surfaceTintColor: homeGlass,
                     elevation: 0,
                     leading: IconButton(
                       tooltip: 'Save and close',
                       icon: const Icon(Icons.arrow_back),
                       onPressed: _close,
                     ),
-                    title: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    titleSpacing: wide ? 0 : 6,
+                    centerTitle: false,
+                    toolbarHeight: wide ? 64 : 54,
+                    title: Row(
                       children: [
-                        Text(
-                          doc.isNote && doc.title.trim().isEmpty
-                              ? 'Quick Note'
-                              : doc.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                        Flexible(
+                          flex: wide ? 1 : 2,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                doc.isNote && doc.title.trim().isEmpty
+                                    ? 'Quick Note'
+                                    : doc.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                editor.status,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          editor.status,
-                          style: const TextStyle(fontSize: 11),
-                        ),
+                        if (wide) Expanded(flex: 6, child: tools()),
                       ],
                     ),
                     actions: [
@@ -3889,259 +4271,20 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     top: false,
                     child: Column(
                       children: [
-                        _modeBar(),
-                        if (_mode == 'Draw') ...[
-                          _strip([
-                            for (final pen in [
-                              'Pen',
-                              'Pencil',
-                              'Brush',
-                              'Marker',
-                              'Highlighter',
-                              'Tape',
-                              'Eraser',
-                            ])
-                              _tool(
-                                pen,
-                                pen == 'Tape'
-                                    ? Icons.format_paint_outlined
-                                    : pen == 'Pencil'
-                                    ? Icons.create_outlined
-                                    : pen == 'Pen'
-                                    ? Icons.draw
-                                    : pen == 'Eraser'
-                                    ? Icons.auto_fix_normal
-                                    : pen == 'Highlighter'
-                                    ? Icons.format_color_fill
-                                    : Icons.edit,
-                                () => setState(() {
-                                  _pen = pen;
-                                  _penWidth = switch (pen) {
-                                    'Pencil' => 1.5,
-                                    'Brush' => 9,
-                                    'Marker' => 7,
-                                    'Tape' => 24,
-                                    'Highlighter' => 18,
-                                    _ => 4,
-                                  };
-                                }),
-                                selected: _pen == pen,
-                              ),
-                            if (_pen == 'Tape') ...[
-                              _tool(
-                                'Straight Tape',
-                                Icons.straighten,
-                                () => setState(
-                                  () => _straightTape = !_straightTape,
-                                ),
-                                selected: _straightTape,
-                              ),
-                              _tool(
-                                _seeTape ? 'Hide' : 'Reveal',
-                                Icons.visibility,
-                                () => setState(() => _seeTape = !_seeTape),
-                              ),
-                              _tool(
-                                'Remove all tape',
-                                Icons.layers_clear,
-                                () => _editPage(
-                                  (p) => _objects(
-                                    p,
-                                    'strokes',
-                                  ).removeWhere((v) => v['tool'] == 'Tape'),
-                                ),
-                              ),
-                            ],
-                            _tool('Ink', Icons.palette, () async {
-                              final color = await journalColorDialog(
-                                context,
-                                _inkColor,
-                              );
-                              if (mounted && color != null) {
-                                setState(() => _inkColor = color);
-                              }
-                            }),
-                            SizedBox(
-                              width: 140,
-                              child: Slider(
-                                min: 1,
-                                max: 30,
-                                value: _penWidth,
-                                label: _penWidth.round().toString(),
-                                onChanged: (v) => setState(() => _penWidth = v),
-                              ),
-                            ),
-                          ]),
-                        ],
-
-                        const Divider(height: 1, color: Color(0xff424345)),
-                        if (_typing != null &&
-                            selected != null &&
-                            selected['locked'] != true)
-                          _typeBar(selected)
-                        else if (_mode == 'Draw')
-                          const SizedBox.shrink()
-                        else if (selected != null && _mode == 'Object') ...[
-                          _strip([
-                            if (selected['type'] == 'video')
-                              _tool(
-                                'Play',
-                                Icons.play_circle_outline,
-                                () => _play(selected),
-                              ),
-                            if ([
-                              'text',
-                              'sticky',
-                              'code',
-                              'widget',
-                            ].contains(selected['type']))
-                              _tool(
-                                'Edit',
-                                Icons.edit,
-                                selected['locked'] == true
-                                    ? null
-                                    : () => _editText(selected['id'] as String),
-                              ),
-                            _tool(
-                              selected['type'] == 'image' ? 'Crop' : 'Style',
-                              Icons.palette,
-                              selected['locked'] == true ? null : _style,
-                            ),
-                            _tool(
-                              'Transform',
-                              Icons.rotate_90_degrees_ccw,
-                              selected['locked'] == true
-                                  ? null
-                                  : () => _transform(selected),
-                            ),
-                            _tool(
-                              'Done',
-                              Icons.check,
-                              () => setState(() => _selected = _typing = null),
-                              selected: true,
-                            ),
-                            _tool('Duplicate', Icons.copy, _duplicate),
-                            _tool('Copy', Icons.content_copy, () {
-                              setState(
-                                () => _clipboard = copyJournalMap(selected),
-                              );
-                              _message('Copied');
-                            }),
-                            if (_clipboard != null)
-                              _tool(
-                                'Paste',
-                                Icons.paste,
-                                () => _paste(_clipboard!),
-                              ),
-                            _tool('Collect', Icons.bookmark_add_outlined, () {
-                              _vm.change(
-                                (d) => (d['collection'] ??= <JournalMap>[]).add(
-                                  copyJournalMap(selected),
-                                ),
-                              );
-                              _message('Saved in this notebook');
-                            }),
-                            _tool(
-                              'More',
-                              Icons.more_horiz,
-                              selected['locked'] == true
-                                  ? null
-                                  : () => _details(selected),
-                            ),
-                            _tool(
-                              'Front',
-                              Icons.flip_to_front,
-                              () => _layer(true),
-                            ),
-                            _tool(
-                              'Back',
-                              Icons.flip_to_back,
-                              () => _layer(false),
-                            ),
-                            _tool(
-                              selected['locked'] == true ? 'Unlock' : 'Lock',
-                              selected['locked'] == true
-                                  ? Icons.lock_open
-                                  : Icons.lock,
-                              () => _editElement(
-                                selected['id'] as String,
-                                (e) => e['locked'] = e['locked'] != true,
-                              ),
-                            ),
-                            _tool(
-                              'Delete',
-                              Icons.delete_outline,
-                              _deleteElement,
-                            ),
-                          ]),
-                        ] else ...[
-                          _strip([
-                            _tool(
-                              'Text',
-                              Icons.title,
-                              () => _addText('text'),
-                              selected: _mode == 'Type',
-                            ),
-                            _tool(
-                              'Quick Note',
-                              Icons.sticky_note_2_outlined,
-                              () => _addText('sticky'),
-                            ),
-                            _tool(
-                              'Code Note',
-                              Icons.code,
-                              () => _addText('code'),
-                            ),
-                            _tool(
-                              'Media',
-                              Icons.photo_library_outlined,
-                              _insertMedia,
-                            ),
-                            _tool(
-                              'Import PDF',
-                              Icons.picture_as_pdf_outlined,
-                              _insertPdf,
-                            ),
-                            _tool(
-                              'My notes',
-                              Icons.note_alt_outlined,
-                              _insertNote,
-                            ),
-                            _tool(
-                              'Widgets',
-                              Icons.dashboard_customize_outlined,
-                              _widgets,
-                            ),
-                            if (_clipboard != null)
-                              _tool(
-                                'Paste',
-                                Icons.paste,
-                                () => _paste(_clipboard!),
-                              ),
-                            _tool(
-                              'Saved',
-                              Icons.bookmarks_outlined,
-                              _collection,
-                            ),
-                            _tool(
-                              'Sticker',
-                              Icons.emoji_emotions_outlined,
-                              () => _chooseObject(true),
-                            ),
-                            _tool(
-                              'Shape',
-                              Icons.category_outlined,
-                              () => _chooseObject(false),
-                            ),
-                            _tool('Paper', Icons.description_outlined, _paper),
-                          ]),
-                        ],
+                        if (!wide) tools(),
+                        if (_importing)
+                          const LinearProgressIndicator(
+                            minHeight: 3,
+                            color: homeOrange,
+                            backgroundColor: hdsField,
+                            semanticsLabel: 'Preparing media',
+                          ),
                         if (_clock.elapsedMilliseconds > 0)
                           Text(
                             _clock.elapsed.toString().split('.').first,
                             style: const TextStyle(color: Colors.white),
                           ),
-                        if (_mode != 'Type')
+                        if (_mode != 'Type' || _typing != null)
                           const SizedBox.shrink()
                         else
                           const Padding(
@@ -4154,17 +4297,20 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                               ),
                             ),
                           ),
+                        // Changing the type hint and bottom controls must not
+                        // recreate the scroll position at the opening page.
                         Expanded(
+                          key: const ValueKey('reader-body'),
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
                               _readerView(doc, index),
-                              if (_infinite && _typing == null)
+                              if ((_infinite || _zoom != 1) && _typing == null)
                                 Positioned(
                                   bottom: 10,
                                   left: 14,
                                   child: Material(
-                                    color: const Color(0xdd23252a),
+                                    color: homeGlass,
                                     borderRadius: BorderRadius.circular(15),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -4178,14 +4324,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                             ),
                                           ),
                                         ),
-                                        IconButton(
-                                          tooltip: 'Background',
-                                          icon: const Icon(
-                                            Icons.grid_4x4,
-                                            color: Colors.white70,
+                                        if (_infinite)
+                                          IconButton(
+                                            tooltip: 'Background',
+                                            icon: const Icon(
+                                              Icons.grid_4x4,
+                                              color: hdsMuted,
+                                            ),
+                                            onPressed: _paper,
                                           ),
-                                          onPressed: _paper,
-                                        ),
                                       ],
                                     ),
                                   ),
@@ -4216,6 +4363,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                         : 'Book',
                                   );
                                   setState(_replaceReader);
+                                  unawaited(_persistNavigation());
                                 },
                               ),
                               IconButton(
@@ -4258,7 +4406,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                 icon: const Icon(Icons.more_horiz),
                                 onPressed: _pageOptions,
                               ),
-                            ]),
+                            ], navigation: true),
                           ),
                       ],
                     ),
@@ -4415,8 +4563,8 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
               blurRadius: 7,
               offset: const Offset(0, 2),
               color: _color(e, 'ink', 0xff25222a).computeLuminance() > .5
-                  ? Colors.black87
-                  : Colors.white70,
+                  ? _ink
+                  : hdsMuted,
             ),
           ]
         : null,
@@ -5017,7 +5165,7 @@ Future<int?> quickJournalColor(
                                       ),
                                       boxShadow: const [
                                         BoxShadow(
-                                          color: Colors.black54,
+                                          color: Color(0xff47484b),
                                           blurRadius: 3,
                                         ),
                                       ],
@@ -5079,4 +5227,42 @@ Future<int?> quickJournalColor(
       ),
     ),
   );
+}
+
+class _StudioStrip extends StatefulWidget {
+  const _StudioStrip({super.key, required this.controls});
+  final List<Widget> controls;
+  @override
+  State<_StudioStrip> createState() => _StudioStripState();
+}
+
+class _StudioStripState extends State<_StudioStrip> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final behavior = ScrollConfiguration.of(context);
+    return ScrollConfiguration(
+      behavior: behavior.copyWith(
+        dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+        scrollbars: false,
+      ),
+      child: Scrollbar(
+        controller: _scroll,
+        thickness: 3,
+        radius: const Radius.circular(2),
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: widget.controls),
+        ),
+      ),
+    );
+  }
 }

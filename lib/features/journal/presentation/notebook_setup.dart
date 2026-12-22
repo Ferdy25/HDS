@@ -1,3 +1,5 @@
+import 'journal_import.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -163,11 +165,12 @@ class NotebookSetup extends StatefulWidget {
   const NotebookSetup({
     super.key,
     this.pageOnly = false,
+    this.initialLayout = 'Vertical',
     this.board = false,
     this.initialTitle = '',
   });
   final bool pageOnly, board;
-  final String initialTitle;
+  final String initialTitle, initialLayout;
   @override
   State<NotebookSetup> createState() => _NotebookSetupState();
 }
@@ -177,6 +180,7 @@ class _NotebookSetupState extends State<NotebookSetup> {
   @override
   void initState() {
     super.initState();
+    config.layout = widget.initialLayout;
     if (widget.board) {
       config.layout = 'Infinite';
       config.paper = 'Dotted';
@@ -239,15 +243,11 @@ class _NotebookSetupState extends State<NotebookSetup> {
   );
   Future<void> image() async {
     try {
-      final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 2000,
-        imageQuality: 91,
-      );
+      final file = await ImagePicker().pickImage(source: ImageSource.gallery);
       if (file == null) {
         return;
       }
-      final bytes = await file.readAsBytes();
+      final bytes = await prepareImage(await file.readAsBytes());
       if (mounted) {
         setState(() => config.image = bytes);
       }

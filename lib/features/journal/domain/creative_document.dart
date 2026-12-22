@@ -1,10 +1,27 @@
-import 'dart:convert';
 import 'dart:math';
 
 typedef JournalMap = Map<String, dynamic>;
 
-JournalMap copyJournalMap(JournalMap value) =>
-    (jsonDecode(jsonEncode(value)) as Map).cast<String, dynamic>();
+JournalMap copyJournalMap(JournalMap value) => {
+  for (final entry in value.entries) entry.key: _copyValue(entry.value),
+};
+
+dynamic _copyValue(dynamic value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key as String: _copyValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return <dynamic>[for (final item in value) _copyValue(item)];
+  }
+  return value;
+}
+
+// Avoid traversing the complete revision history just to discard it.
+JournalMap journalSnapshot(JournalMap data) =>
+    copyJournalMap({...data}..remove('revisions'));
 
 String journalId() {
   final random = Random.secure();
@@ -80,5 +97,5 @@ class CreativeDocument {
   CreativeDocument withData(JournalMap next) =>
       CreativeDocument(id, createdAt, DateTime.now(), next);
 
-  JournalMap snapshot() => copyJournalMap(data)..remove('revisions');
+  JournalMap snapshot() => journalSnapshot(data);
 }
