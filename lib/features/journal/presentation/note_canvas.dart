@@ -52,6 +52,17 @@ Map<String, dynamic> markAt(Runs runs, int i) {
   return {};
 }
 
+Color _runHighlight(Color marker, Color ink) {
+  final light = ink.computeLuminance() + .05;
+  final backdrop = light > .229 ? Colors.black : Colors.white;
+  for (var i = 16; i > 0; i--) {
+    final bg = Color.alphaBlend(marker.withValues(alpha: i * .04), backdrop);
+    final ratio = (bg.computeLuminance() + .05) / light;
+    if (ratio >= 4.5 || ratio <= 1 / 4.5) return bg;
+  }
+  return backdrop;
+}
+
 TextSpan richRuns(
   String text,
   TextStyle base,
@@ -72,7 +83,16 @@ TextSpan richRuns(
     }
     final m = r['style'] as Map;
     final value = text.substring(a - from, b - from);
+    // Journal inline highlighting is local to a run. Existing plain text and
+    // Quick Notes without an explicit highlight keep their original style.
+    final ink = m['ink'] is int ? Color(m['ink']) : base.color;
+    final marker = m['markInk'] is int && m['markInk'] != 0
+        ? Color(m['markInk'])
+        : null;
     final style = base.copyWith(
+      backgroundColor: marker == null
+          ? null
+          : _runHighlight(marker, ink ?? Colors.black),
       fontFamily: m['font'] != null ? journalFont(m['font']) : base.fontFamily,
       fontFamilyFallback: const ['HdsSans'],
       fontSize: m['size'] == null
