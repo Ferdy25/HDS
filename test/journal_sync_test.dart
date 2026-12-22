@@ -50,6 +50,103 @@ CreativeRepository device() {
 }
 
 void main() {
+  test(
+    'An open notebook sends Book mode but incoming edits wait for the draft',
+    () async {
+      final a = device(), b = device(), feed = _Feed();
+      final key = await AesGcm.with256bits().newSecretKey();
+      JournalReplica sync(CreativeRepository x) =>
+          JournalReplica(x, feed.send, 'owner', key, () => true);
+      final book = CreativeDocument.create(
+        note: false,
+        title: 'Open',
+        color: 1,
+      );
+      await a.save(book);
+      await sync(a).run();
+      await sync(b).run();
+      a.editing.add(book.id);
+      await a.save(book.withData({...book.data, 'layout': 'Book'}));
+      await sync(a).run();
+      await sync(b).run();
+      final other = (await b.watch().first).single;
+      expect(other.data['layout'], 'Book');
+      await b.save(other.withData({...other.data, 'layout': 'Vertical'}));
+      await sync(b).run();
+      final check = sync(a);
+      await check.run();
+      expect(check.postponed, 1);
+      expect((await a.watch().first).single.data['layout'], 'Book');
+      a.editing.clear();
+      await sync(a).run();
+      expect((await a.watch().first).single.data['layout'], 'Vertical');
+    },
+  );
+  for (final situation in [
+    'same edit',
+    'different pages',
+    'same page',
+    'mode only',
+    'old client',
+  ]) {
+    test('One notebook across two devices / $situation', () async {
+      final a = device(), b = device(), feed = _Feed();
+      final key = await AesGcm.with256bits().newSecretKey();
+      JournalReplica sync(CreativeRepository local) =>
+          JournalReplica(local, feed.send, 'owner', key, () => true);
+      final original = CreativeDocument.create(
+        note: false,
+        title: '88',
+        color: 1,
+      );
+      original.data['layout'] = 'Vertical';
+      original.pages.add(newJournalPage());
+      await a.save(original);
+      await sync(a).run();
+      await sync(b).run();
+      if (situation == 'old client') {
+        await b.db.customStatement('DELETE FROM creative_base');
+      }
+      final first = (await a.watch().first).single;
+      final second = (await b.watch().first).single;
+      first.data['layout'] = 'Book';
+      first.pages.first['paper'] = 'Lined';
+      if (situation == 'same edit') {
+        second.data['layout'] = 'Book';
+        second.pages.first['paper'] = 'Lined';
+      } else if (situation == 'same page') {
+        second.pages.first['paper'] = 'Square';
+      } else if (situation != 'mode only') {
+        second.pages.last['paper'] = 'Plain';
+      }
+      await a.save(first);
+      await b.save(second);
+      await sync(a).run();
+      final pull = sync(b);
+      await pull.run();
+      expect(pull.copies, 0);
+      await sync(a).run();
+      for (final db in [a, b]) {
+        final doc = (await db.watch().first).single;
+        expect(doc.title, '88');
+        expect(doc.data['layout'], 'Book');
+        expect(doc.pages.first['paper'], 'Lined');
+        if (situation == 'different pages' || situation == 'old client') {
+          expect(doc.pages.last['paper'], 'Plain');
+        }
+        if (situation == 'same page') {
+          expect(doc.revisions.last['snapshot']['pages'][0]['paper'], 'Square');
+        } else {
+          expect(doc.revisions, isEmpty);
+        }
+      }
+      final idle = sync(b);
+      await idle.run();
+      expect(idle.sent + idle.received, 0);
+      expect(feed.heads.length, 1);
+    });
+  }
+
   const integration = bool.fromEnvironment('HDS_JOURNAL_LOCAL_INTEGRATION');
   test('Two independent devices exchange a notebook, attachments, edits, notes, conflict and delete', () async {
     final a = device(), b = device();

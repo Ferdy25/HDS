@@ -85,8 +85,13 @@ internal class InterventionController(
         val pending=PendingIntent.getActivity(service,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(service,id) else Notification.Builder(service)
         try {
-            manager.notify(w.optString("id").hashCode(),b.setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("Your habit is waiting").setContentText(w.optString("title","Habit"))
+            manager.notify(w.optString("id").hashCode(),b.setSmallIcon(R.drawable.ic_habit_reminder)
+                .setColor(Color.rgb(255,138,20))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setContentTitle(w.optString("title","Habit reminder"))
+                .setContentText("Still have a minute? Open HDS to pick up where you left off.")
+                .setOnlyAlertOnce(true)
                 .setContentIntent(pending).setAutoCancel(true).build())
             log(w,"intervention_reminder")
         }catch(_:Exception){}
@@ -138,14 +143,17 @@ internal class InterventionController(
         val name=try{service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg,0)).toString()}catch(_:Exception){pkg}
         val root=LinearLayout(service).apply{
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24))
-            setBackgroundColor(Color.rgb(255,248,244));isClickable=true
+            setBackgroundColor(Color.rgb(20,21,23));isClickable=true
         }
-        fun text(value:String,size:Float,color:Int=Color.rgb(34,27,48))=TextView(service).apply{
+        fun text(value:String,size:Float,color:Int=Color.rgb(245,243,242))=TextView(service).apply{
             text=value;textSize=size;gravity=Gravity.CENTER;setTextColor(color);setPadding(0,dp(12),0,dp(12))
         }
-        root.addView(text("HABIT INTERVENTION",15f,Color.rgb(246,139,19)))
-        root.addView(text("Is this what you planned?",27f))
-        root.addView(text("${w.optString("title","Habit")} is waiting for you. Take a small step instead of giving up.",17f))
+        root.addView(android.widget.ImageView(service).apply {
+            setImageResource(R.drawable.hds_mark)
+        }, LinearLayout.LayoutParams(dp(54),dp(54)))
+        root.addView(text("Habit reminder",15f,Color.rgb(255,174,85)))
+        root.addView(text(w.optString("title","Your habit"),24f).apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+        root.addView(text("Ready to start? You can leave $name now or take five minutes.",16f))
         fun choose(mode:String){
             val now=System.currentTimeMillis()
             val s=state();val r=s.optJSONObject(id)?:JSONObject()
@@ -161,7 +169,12 @@ internal class InterventionController(
         root.addView(Button(service).apply{text="Leave $name";setOnClickListener{choose("cancel")}})
         val params=WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
-        return try{wm.addView(root,params);overlay=root;showingId=id;showingPkg=pkg;true}catch(_:Exception){hide();false}
+        val scroll = android.widget.ScrollView(service).apply {
+            isFillViewport=true
+            setBackgroundColor(Color.rgb(20,21,23))
+            addView(root)
+        }
+        return try{wm.addView(scroll,params);overlay=scroll;showingId=id;showingPkg=pkg;true}catch(_:Exception){hide();false}
     }
     fun hide(){
         overlay?.let{try{wm.removeViewImmediate(it)}catch(_:Exception){}}

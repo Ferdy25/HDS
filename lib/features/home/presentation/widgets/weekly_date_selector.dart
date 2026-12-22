@@ -112,7 +112,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: selected
-                          ? const [Color(0xFFFFAB45), Color(0xFFC65300)]
+                          ? const [Color(0xFFFFAB45), Color(0xFFFF8D1C)]
                           : const [Color(0xFF3B393B), Color(0xFF252426)],
                     ),
                     border: Border.all(

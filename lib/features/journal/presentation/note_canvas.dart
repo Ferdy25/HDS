@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'journal_fonts.dart';
+
 class NoteListInput extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
@@ -10,6 +12,7 @@ class NoteListInput extends TextInputFormatter {
   ) {
     final pos = value.selection.extentOffset;
     if (pos <= 0 ||
+        pos > value.text.length ||
         !value.selection.isCollapsed ||
         value.text[pos - 1] != '\n' ||
         value.text.length != oldValue.text.length + 1 ||
@@ -49,6 +52,17 @@ Map<String, dynamic> markAt(Runs runs, int i) {
   return {};
 }
 
+Color _runHighlight(Color marker, Color ink) {
+  final light = ink.computeLuminance() + .05;
+  final backdrop = light > .229 ? Colors.black : Colors.white;
+  for (var i = 16; i > 0; i--) {
+    final bg = Color.alphaBlend(marker.withValues(alpha: i * .04), backdrop);
+    final ratio = (bg.computeLuminance() + .05) / light;
+    if (ratio >= 4.5 || ratio <= 1 / 4.5) return bg;
+  }
+  return backdrop;
+}
+
 TextSpan richRuns(
   String text,
   TextStyle base,
@@ -69,9 +83,18 @@ TextSpan richRuns(
     }
     final m = r['style'] as Map;
     final value = text.substring(a - from, b - from);
+    // Journal inline highlighting is local to a run. Existing plain text and
+    // Quick Notes without an explicit highlight keep their original style.
+    final ink = m['ink'] is int ? Color(m['ink']) : base.color;
+    final marker = m['markInk'] is int && m['markInk'] != 0
+        ? Color(m['markInk'])
+        : null;
     final style = base.copyWith(
-      fontFamily: m['font'],
-      fontFamilyFallback: const ['serif', 'sans-serif'],
+      backgroundColor: marker == null
+          ? null
+          : _runHighlight(marker, ink ?? Colors.black),
+      fontFamily: m['font'] != null ? journalFont(m['font']) : base.fontFamily,
+      fontFamilyFallback: const ['HdsSans'],
       fontSize: m['size'] == null
           ? null
           : (m['size'] as num).toDouble() * factor,
@@ -114,6 +137,13 @@ class RunController extends TextEditingController {
   void restore(Map<String, dynamic> data) {
     runs = readRuns(data['runs']);
     _typingStyle = null;
+    if (data['type'] == 'code' && !data.containsKey('runs')) {
+      // Existing standalone code elements have an implicit code range.
+      if (text.isNotEmpty) {
+        _replace(0, text.length, text.length, {'code': true}, merge: true);
+      }
+      _typingStyle = {'code': true};
+    }
   }
 
   Map<String, dynamic> get active =>
@@ -230,7 +260,9 @@ class RunController extends TextEditingController {
           );
       _replace(a, b, c - a, style);
       if (c > a) _typingStyle = style;
-    } else if (v.selection.isValid && v.selection != selection) {
+    } else if (v.selection.isValid &&
+        v.selection != selection &&
+        before.isNotEmpty) {
       _typingStyle = null;
     }
     super.value = v;
@@ -254,12 +286,18 @@ class StyledNoteController extends RunController {
     : super(body, data) {
     load(data);
   }
-  bool codeMode = false;
+  bool get codeMode => active['code'] == true;
   bool darkCode = false;
   List<int> formats = [];
   void load(Map<String, dynamic> data) {
     restore(data);
-    codeMode = data['code'] == true;
+    if (data['code'] == true) {
+      // Preserve legacy whole-note code as character ranges before the first edit.
+      if (text.isNotEmpty) {
+        _replace(0, text.length, text.length, {'code': true}, merge: true);
+      }
+      _typingStyle = {'code': true};
+    }
     darkCode =
         Color(data['color'] as int? ?? 0xffffffff).computeLuminance() < .28;
     formats = (data['paragraphs'] as List? ?? const [])
@@ -331,41 +369,90 @@ class StyledNoteController extends RunController {
         withComposing: withComposing,
       );
     }
-    if (codeMode) {
-      return syntaxSpan(text, style ?? const TextStyle(), darkCode);
+    return noteParagraphSpan(
+      text,
+      style ?? const TextStyle(),
+      runs,
+      formats,
+      dark: darkCode,
+    );
+  }
+}
+
+// Editor, home preview and library all use the same paragraph/run renderer.
+TextSpan noteParagraphSpan(
+  String body,
+  TextStyle base,
+  Runs runs,
+  List<int> formats, {
+  bool dark = false,
+  double factor = 1,
+}) {
+  var offset = 0;
+  final lines = body.split('\n');
+  return TextSpan(
+    style: base,
+    children: List.generate(lines.length, (i) {
+      final flags = i < formats.length ? formats[i] : 0;
+      final heading = flags & 3;
+      final value = lines[i] + (i + 1 < lines.length ? '\n' : '');
+      final from = offset;
+      offset += value.length;
+      return richRuns(
+        value,
+        base.copyWith(
+          fontSize: heading == 1
+              ? 28 * factor
+              : heading == 2
+              ? 22 * factor
+              : base.fontSize,
+          fontWeight: heading != 0 || (flags & 4) != 0
+              ? FontWeight.bold
+              : FontWeight.normal,
+          fontStyle: (flags & 8) != 0 ? FontStyle.italic : FontStyle.normal,
+          decoration: (flags & 16) != 0
+              ? TextDecoration.underline
+              : TextDecoration.none,
+        ),
+        runs,
+        from: from,
+        dark: dark,
+        factor: factor,
+      );
+    }),
+  );
+}
+
+TextSpan notePreviewSpan(
+  String text,
+  Map<String, dynamic> data,
+  TextStyle style, {
+  double factor = .65,
+  bool dark = false,
+}) {
+  final body = data['body'] as String? ?? '';
+  final ctrl = StyledNoteController(body, data);
+  try {
+    if (body.trim().isEmpty && text.isNotEmpty) {
+      return TextSpan(text: text, style: style);
     }
-    var offset = 0;
-    final lines = text.split('\n');
+    final tail = text.startsWith(body) ? text.substring(body.length) : '';
     return TextSpan(
       style: style,
-      children: List.generate(lines.length, (i) {
-        final code = i < formats.length ? formats[i] : 0;
-        final heading = code & 3;
-        final value = lines[i] + (i + 1 < lines.length ? '\n' : '');
-        final from = offset;
-        offset += value.length;
-        return richRuns(
-          value,
-          (style ?? const TextStyle()).copyWith(
-            fontSize: heading == 1
-                ? 28
-                : heading == 2
-                ? 22
-                : style?.fontSize,
-            fontWeight: heading != 0 || (code & 4) != 0
-                ? FontWeight.bold
-                : FontWeight.normal,
-            fontStyle: (code & 8) != 0 ? FontStyle.italic : FontStyle.normal,
-            decoration: (code & 16) != 0
-                ? TextDecoration.underline
-                : TextDecoration.none,
-          ),
-          runs,
-          from: from,
-          dark: darkCode,
-        );
-      }),
+      children: [
+        noteParagraphSpan(
+          body,
+          style,
+          ctrl.runs,
+          ctrl.formats,
+          dark: dark,
+          factor: factor,
+        ),
+        if (tail.isNotEmpty) TextSpan(text: tail),
+      ],
     );
+  } finally {
+    ctrl.dispose();
   }
 }
 
@@ -548,7 +635,7 @@ TextSpan syntaxSpan(String source, TextStyle style, bool dark) {
   }
   spans.add(TextSpan(text: source.substring(start)));
   return TextSpan(
-    style: style.copyWith(fontFamily: 'monospace'),
+    style: style.copyWith(fontFamily: 'HdsMono'),
     children: spans,
   );
 }

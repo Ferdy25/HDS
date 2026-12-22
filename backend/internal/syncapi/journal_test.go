@@ -42,3 +42,25 @@ func TestJournalChecksIdentityBeforeReadingAndRejectsAccountOverrides(t *testing
 		}
 	}
 }
+
+func TestAccountJournalRecoveryProofAndValidation(t *testing.T) {
+	key := make([]byte, 32)
+	a := "00000000-0000-0000-0000-000000000001"
+	b := "00000000-0000-0000-0000-000000000002"
+	if accountJournalProof(a, key) != "60bc8543aee13b97b97937c3b54de480a994b111c5d3db58f99c0751e0e5bb44" {
+		t.Fatalf("proof mismatch: %s", accountJournalProof(a, key))
+	}
+	if accountJournalProof(a, key) == accountJournalProof(b, key) {
+		t.Fatal("account binding lost")
+	}
+	for _, n := range []int{0, 1, 31, 32, 33, 128} {
+		if (journalOp{Op: "recover", Key: make([]byte, n)}).valid() != (n == 0 || n == 32) {
+			t.Fatalf("key length %d validation", n)
+		}
+	}
+	w := httptest.NewRecorder()
+	journalHandler(nil, func(w http.ResponseWriter, r *http.Request) (string, bool) { w.WriteHeader(401); return "", false })(w, httptest.NewRequest("POST", "/api/v1/sync/journal", strings.NewReader(`{"op":"recover"}`)))
+	if w.Code != 401 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("recovery must require identity and prohibit caching")
+	}
+}

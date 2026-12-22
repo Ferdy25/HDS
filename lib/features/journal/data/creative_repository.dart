@@ -1,3 +1,5 @@
+import '../../../core/database/compact_payload.dart';
+
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Variable;
@@ -15,6 +17,7 @@ import '../../../core/providers/database_providers.dart';
 import '../domain/creative_document.dart';
 
 part 'journal_replication.dart';
+part 'journal_merge.dart';
 
 final creativeRepositoryProvider = Provider<CreativeRepository>((ref) {
   return CreativeRepository(ref.watch(hdsDatabaseProvider));
@@ -34,7 +37,7 @@ class JournalCipher {
 
   Future<String> seal(String id, JournalMap data) async {
     final box = await _algorithm.encrypt(
-      utf8.encode(jsonEncode(data)),
+      await compactDocument(utf8.encode(jsonEncode(data))),
       secretKey: key,
       aad: utf8.encode(id),
     );
@@ -60,7 +63,8 @@ class JournalCipher {
       secretKey: key,
       aad: utf8.encode(id),
     );
-    return (jsonDecode(utf8.decode(bytes)) as Map).cast<String, dynamic>();
+    return (jsonDecode(utf8.decode(expandJsonBytes(bytes))) as Map)
+        .cast<String, dynamic>();
   }
 }
 
@@ -135,7 +139,18 @@ class CreativeRepository {
     return id;
   }
 
-  Future<Uint8List> readAsset(String owner, String id) async {
+  final _reads = <(String, String), Future<Uint8List>>{};
+  Future<Uint8List> readAsset(String owner, String id) {
+    final key = (owner, id);
+    return _reads.putIfAbsent(
+      key,
+      () => _readAsset(owner, id).whenComplete(() {
+        _reads.remove(key);
+      }),
+    );
+  }
+
+  Future<Uint8List> _readAsset(String owner, String id) async {
     await _mediaTable();
     final cipher = await _getCipher();
     final rows = await db
@@ -228,32 +243,46 @@ class CreativeRepository {
     }
   }
 
-  Stream<List<CreativeDocument>> watch() =>
-      db.select(db.journals).watch().asyncMap((rows) async {
-        final matching = rows.where((row) => isCreativeId(row.id)).toList();
-        if (matching.isEmpty) {
-          return <CreativeDocument>[];
+  // A stream owns only its current rows. Never share decrypted state between
+  // accounts or reuse a changed row merely because timestamps match.
+  Stream<List<CreativeDocument>> watch() {
+    final cache = <String, (String, CreativeDocument)>{};
+    return db.select(db.journals).watch().asyncMap((rows) async {
+      final matching = rows.where((row) => isCreativeId(row.id)).toList();
+      final current = matching.map((row) => row.id).toSet();
+      cache.removeWhere((id, _) => !current.contains(id));
+      if (matching.isEmpty) {
+        return <CreativeDocument>[];
+      }
+      final cipher = await _getCipher();
+      final result = <CreativeDocument>[];
+      for (final row in matching) {
+        final cached = cache[row.id];
+        if (cached != null &&
+            cached.$1 == row.content &&
+            cached.$2.createdAt == row.createdAt &&
+            cached.$2.updatedAt == row.updatedAt) {
+          result.add(cached.$2);
+          continue;
         }
-        final cipher = await _getCipher();
-        final result = <CreativeDocument>[];
-        for (final row in matching) {
-          result.add(
-            CreativeDocument(
-              row.id,
-              row.createdAt,
-              row.updatedAt,
-              await cipher.open(row.id, row.content),
-            ),
-          );
+        final doc = CreativeDocument(
+          row.id,
+          row.createdAt,
+          row.updatedAt,
+          await cipher.open(row.id, row.content),
+        );
+        cache[row.id] = (row.content, doc);
+        result.add(doc);
+      }
+      result.sort((a, b) {
+        if (a.pinned != b.pinned) {
+          return a.pinned ? -1 : 1;
         }
-        result.sort((a, b) {
-          if (a.pinned != b.pinned) {
-            return a.pinned ? -1 : 1;
-          }
-          return b.updatedAt.compareTo(a.updatedAt);
-        });
-        return result;
+        return b.updatedAt.compareTo(a.updatedAt);
       });
+      return result;
+    });
+  }
 
   Future<void> _serialize(Future<void> Function() work) {
     final task = _queue.then((_) => work());
@@ -271,9 +300,15 @@ class CreativeRepository {
     key: 'hds.journal.vault.v1.${db.workspaceKey}',
     value: code,
   );
-  Future<void> _clock() => db.customStatement(
-    "CREATE TABLE IF NOT EXISTS creative_clock (id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, stamp TEXT NOT NULL, dirty INTEGER NOT NULL, deleted INTEGER NOT NULL, assets TEXT NOT NULL DEFAULT '{}', last_blob TEXT NOT NULL DEFAULT '')",
-  );
+  Future<void> _clock() async {
+    await db.customStatement(
+      "CREATE TABLE IF NOT EXISTS creative_base(id TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)",
+    );
+    await db.customStatement(
+      "CREATE TABLE IF NOT EXISTS creative_clock (id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, stamp TEXT NOT NULL, dirty INTEGER NOT NULL, deleted INTEGER NOT NULL, assets TEXT NOT NULL DEFAULT '{}', last_blob TEXT NOT NULL DEFAULT '')",
+    );
+  }
+
   Future<void> _dirty(String id, bool deleted) async {
     await _clock();
     await db.customStatement(
@@ -284,6 +319,26 @@ class CreativeRepository {
 
   Future<void> save(CreativeDocument document) => _serialize(
     () => db.transaction(() async {
+      // Lazily capture the last clean version on the first edit after upgrading.
+      await _clock();
+      final clean = await db
+          .customSelect(
+            'SELECT c.version,j.content FROM creative_clock c JOIN journals j ON j.id=c.id LEFT JOIN creative_base b ON b.id=c.id AND b.version=c.version WHERE c.id=? AND c.dirty=0 AND b.id IS NULL',
+            variables: [Variable.withString(document.id)],
+          )
+          .getSingleOrNull();
+      if (clean != null) {
+        final data = await (await _getCipher()).open(
+          document.id,
+          clean.read<String>('content'),
+        );
+        await _JournalBase.write(
+          this,
+          document.id,
+          clean.read<int>('version'),
+          document.withData(data),
+        );
+      }
       await _write(document);
       await _dirty(document.id, false);
     }),
