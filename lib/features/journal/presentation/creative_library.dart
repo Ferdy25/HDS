@@ -20,15 +20,19 @@ class CreativeJournalHub extends StatelessWidget {
   final DateTime? date;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.white,
-    appBar: AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      title: Text(initialNotes ? 'Quick Notes' : 'Daily Journal'),
-    ),
-    body: SafeArea(
-      child: CreativeShelf(notes: initialNotes, date: date),
+  Widget build(BuildContext context) => Theme(
+    data: hdsDarkTheme(context),
+    child: Scaffold(
+      backgroundColor: homeBackground,
+      appBar: AppBar(
+        backgroundColor: homeBackground,
+        foregroundColor: hdsInk,
+        surfaceTintColor: homeBackground,
+        title: Text(initialNotes ? 'Quick Notes' : 'Daily Journal'),
+      ),
+      body: SafeArea(
+        child: CreativeShelf(notes: initialNotes, date: date),
+      ),
     ),
   );
 }
@@ -342,34 +346,15 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                       note.color,
                       note.data['fontColor'] as int?,
                     );
-                    final code = note.data['code'] == true;
-                    final family = code
-                        ? 'monospace'
-                        : bookFonts[note.data['font']];
+                    final family = journalFont(note.data['font']);
                     final size = ((note.data['textSize'] as num? ?? 17) * .65)
-                        .clamp(9.0, 15.0)
+                        .clamp(9.0, 22.0)
                         .toDouble();
-                    final lines = (note.data['paragraphs'] as List? ?? const [])
-                        .whereType<int>();
-                    final flags = lines.isEmpty ? 0 : lines.first;
                     final previewStyle = TextStyle(
                       color: ink,
                       fontFamily: family,
-                      height: 1.15,
-                      fontSize: (flags & 3) == 1
-                          ? 16
-                          : (flags & 3) == 2
-                          ? 14
-                          : size,
-                      fontWeight: (flags & 7) != 0
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                      fontStyle: (flags & 8) != 0
-                          ? FontStyle.italic
-                          : FontStyle.normal,
-                      decoration: (flags & 16) != 0
-                          ? TextDecoration.underline
-                          : TextDecoration.none,
+                      height: 1.25,
+                      fontSize: size,
                     );
                     final preview = _notePreview(note);
                     Future<void> hideNote() async {
@@ -487,33 +472,26 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                                                 color: ink,
                                                 fontSize: 12,
                                                 fontFamily: family,
-                                                fontWeight: FontWeight.w800,
+                                                fontWeight: FontWeight.w500,
                                               ),
                                             ),
                                           Expanded(
                                             child: Text.rich(
-                                              code && preview.isNotEmpty
-                                                  ? syntaxSpan(
-                                                      preview,
-                                                      previewStyle,
-                                                      color.computeLuminance() <
-                                                          .28,
+                                              preview.isEmpty
+                                                  ? TextSpan(
+                                                      text: 'Write something…',
+                                                      style: previewStyle,
                                                     )
-                                                  : richRuns(
-                                                      preview.isEmpty
-                                                          ? 'Write something…'
-                                                          : preview,
+                                                  : notePreviewSpan(
+                                                      preview,
+                                                      note.data,
                                                       previewStyle,
-                                                      readRuns(
-                                                        note.data['runs'],
-                                                      ),
                                                       dark:
                                                           color
                                                               .computeLuminance() <
                                                           .28,
-                                                      factor: .65,
                                                     ),
-                                              maxLines: 2,
+                                              maxLines: 5,
                                               overflow: TextOverflow.ellipsis,
                                               textAlign: switch (note
                                                   .data['alignment']) {
@@ -1104,7 +1082,10 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 18,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: doc.isNote ? FontWeight.w500 : FontWeight.w800,
+                    fontFamily: doc.isNote
+                        ? journalFont(doc.data['font'])
+                        : null,
                     color: ink,
                   ),
                 ),
@@ -1112,13 +1093,28 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
               ],
               if (doc.isNote)
                 Expanded(
-                  child: Text(
+                  child: Text.rich(
                     _notePreview(doc).isEmpty
-                        ? 'Write a quick note…'
-                        : _notePreview(doc),
+                        ? TextSpan(
+                            text: 'Write a quick note…',
+                            style: TextStyle(color: ink),
+                          )
+                        : notePreviewSpan(
+                            _notePreview(doc),
+                            doc.data,
+                            TextStyle(
+                              color: ink,
+                              fontSize:
+                                  ((doc.data['textSize'] as num? ?? 17) * .72)
+                                      .toDouble(),
+                              fontFamily: journalFont(doc.data['font']),
+                              height: 1.25,
+                            ),
+                            factor: .72,
+                            dark: Color(doc.color).computeLuminance() < .28,
+                          ),
                     maxLines: 5,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: ink, fontSize: 13),
                   ),
                 )
               else ...[
@@ -1305,57 +1301,63 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                   ),
                 );
               }
-              return CustomScrollView(
-                slivers: [
-                  if (_grid)
-                    SliverPadding(
-                      padding: const EdgeInsets.all(12),
-                      sliver: SliverGrid.builder(
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: widget.notes ? 2 : 3,
-                          childAspectRatio: widget.notes ? .80 : .56,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
+              return LayoutBuilder(
+                builder: (context, box) => CustomScrollView(
+                  slivers: [
+                    if (_grid)
+                      SliverPadding(
+                        padding: const EdgeInsets.all(12),
+                        sliver: SliverGrid.builder(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                    (box.maxWidth / (widget.notes ? 220 : 164))
+                                        .ceil()
+                                        .clamp(widget.notes ? 2 : 3, 100),
+                                childAspectRatio: widget.notes ? .80 : .56,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                              ),
+                          itemCount: documents.length,
+                          itemBuilder: (context, index) =>
+                              _card(documents[index], all),
                         ),
-                        itemCount: documents.length,
-                        itemBuilder: (context, index) =>
-                            _card(documents[index], all),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.all(12),
-                      sliver: SliverList.builder(
-                        itemCount: documents.length,
-                        itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: SizedBox(
-                            height: 180,
-                            child: _card(documents[index], all),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (legacy.isNotEmpty)
-                    SliverList.list(
-                      children: [
-                        const ListTile(
-                          title: Text('Previous journal records'),
-                          subtitle: Text(
-                            'Preserved; not migrated automatically.',
-                          ),
-                        ),
-                        for (final row in legacy)
-                          ListTile(
-                            leading: const Icon(Icons.lock_outline),
-                            title: Text(_date(row.journalDate)),
-                            subtitle: const Text(
-                              'Legacy journal — reader not available',
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.all(12),
+                        sliver: SliverList.builder(
+                          itemCount: documents.length,
+                          itemBuilder: (context, index) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: SizedBox(
+                              height: 180,
+                              child: _card(documents[index], all),
                             ),
                           ),
-                      ],
-                    ),
-                ],
+                        ),
+                      ),
+                    if (legacy.isNotEmpty)
+                      SliverList.list(
+                        children: [
+                          const ListTile(
+                            title: Text('Previous journal records'),
+                            subtitle: Text(
+                              'Preserved; not migrated automatically.',
+                            ),
+                          ),
+                          for (final row in legacy)
+                            ListTile(
+                              leading: const Icon(Icons.lock_outline),
+                              title: Text(_date(row.journalDate)),
+                              subtitle: const Text(
+                                'Legacy journal — reader not available',
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               );
             },
           ),

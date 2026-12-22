@@ -1,3 +1,5 @@
+import '../database/compact_payload.dart';
+
 import 'dart:convert';
 import 'dart:math';
 
@@ -167,7 +169,7 @@ class HabitRemoteApply {
         )..where((t) => t.id.equals('habit-store-v1'))).getSingleOrNull();
         final snapshot = row == null
             ? <String, dynamic>{}
-            : _map(jsonDecode(row.payloadJson));
+            : _map(jsonDecode(unpackHabit(row.payloadJson)));
         final keys = <String, String>{};
         for (final row
             in await db
@@ -338,7 +340,7 @@ class HabitRemoteApply {
             .insertOnConflictUpdate(
               HabitStoreSnapshotsCompanion.insert(
                 id: 'habit-store-v1',
-                payloadJson: jsonEncode(snapshot),
+                payloadJson: packHabit(jsonEncode(snapshot)),
                 updatedAt: DateTime.now(),
               ),
             );

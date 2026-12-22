@@ -47,8 +47,35 @@ ThemeData hdsDarkTheme(BuildContext context) {
       surfaceTintColor: Colors.transparent,
     ),
     dividerColor: hdsLine,
+    dialogTheme: const DialogThemeData(
+      backgroundColor: homeGlass,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: TextStyle(
+        color: hdsInk,
+        fontSize: 21,
+        fontWeight: FontWeight.w600,
+      ),
+      contentTextStyle: TextStyle(color: hdsInk, fontSize: 14),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: homeGlass,
+      surfaceTintColor: Colors.transparent,
+    ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: homeGlass,
+      textStyle: TextStyle(color: hdsInk),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: homeHighlight),
+    ),
+    textTheme: ThemeData.dark().textTheme.apply(
+      bodyColor: hdsInk,
+      displayColor: hdsInk,
+    ),
+    iconTheme: const IconThemeData(color: hdsInk),
     inputDecorationTheme: const InputDecorationTheme(
       hintStyle: TextStyle(color: hdsMuted),
+      labelStyle: TextStyle(color: hdsMuted),
       filled: true,
       fillColor: hdsField,
       border: OutlineInputBorder(
@@ -66,5 +93,39 @@ ThemeData hdsDarkTheme(BuildContext context) {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(elevation: 0),
     ),
+  );
+}
+
+/// Reflow the same sections without changing the fields or save actions.
+class AdaptiveSections extends StatelessWidget {
+  const AdaptiveSections({
+    super.key,
+    required this.first,
+    required this.second,
+    this.breakpoint = 840,
+  });
+  final List<Widget> first, second;
+  final double breakpoint;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final wide =
+          box.maxWidth >= breakpoint &&
+          MediaQuery.textScalerOf(context).scale(14) <= 19;
+      Widget group(List<Widget> children) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      );
+      return wide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: group(first)),
+                const SizedBox(width: 22),
+                Expanded(child: group(second)),
+              ],
+            )
+          : group([...first, const SizedBox(height: 12), ...second]);
+    },
   );
 }

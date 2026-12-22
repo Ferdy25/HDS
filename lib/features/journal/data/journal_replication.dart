@@ -21,7 +21,7 @@ class JournalReplica {
   final bool Function() current;
   HdsDatabase get db => repo.db;
   final aes = AesGcm.with256bits();
-  int copies = 0, postponed = 0, received = 0, sent = 0;
+  int recovered = 0, copies = 0, postponed = 0, received = 0, sent = 0;
   void _check() {
     if (!current()) {
       throw JournalExpired();
@@ -77,12 +77,16 @@ class JournalReplica {
       if (version == server && c?['dirty'] != 1) {
         continue;
       }
-      if (repo.editing.contains(id)) {
+      // Sending a committed snapshot is safe while its editor is open.
+      // Applying a remote version is deferred so it cannot replace a draft.
+      if (repo.editing.contains(id) &&
+          (server > version || !id.startsWith('hds-book-'))) {
         postponed++;
         continue;
       }
       if (h != null && server > version) {
-        await _receive(id, c, h);
+        final merged = await _receive(id, c, h);
+        if (merged != null) await _send(id, merged);
       } else if (c != null) {
         await _send(id, c);
       }
@@ -160,7 +164,11 @@ class JournalReplica {
     );
   }
 
-  Future<bool> _stable(String id, JournalMap? expected) async {
+  Future<bool> _stable(
+    String id,
+    JournalMap? expected, {
+    bool sending = false,
+  }) async {
     final row = await db
         .customSelect(
           'SELECT stamp,version FROM creative_clock WHERE id=?',
@@ -168,7 +176,8 @@ class JournalReplica {
         )
         .getSingleOrNull();
     _check();
-    return !repo.editing.contains(id) &&
+    return ((sending && id.startsWith('hds-book-')) ||
+            !repo.editing.contains(id)) &&
         row?.data['stamp'] == expected?['stamp'] &&
         row?.data['version'] == expected?['version'];
   }
@@ -192,7 +201,8 @@ class JournalReplica {
 
   Future<void> _send(String id, JournalMap clock) async {
     final doc = await _read(id);
-    if ((doc == null) != (clock['deleted'] == 1) || !await _stable(id, clock)) {
+    if ((doc == null) != (clock['deleted'] == 1) ||
+        !await _stable(id, clock, sending: true)) {
       postponed++;
       return;
     }
@@ -215,7 +225,7 @@ class JournalReplica {
       },
     };
     final head = await _upload(id, utf8.encode(jsonEncode(wire)));
-    if (!await _stable(id, clock)) {
+    if (!await _stable(id, clock, sending: true)) {
       postponed++;
       return;
     }
@@ -233,14 +243,21 @@ class JournalReplica {
     if (result['version'] != version + 1) {
       throw JournalChanged();
     }
-    await db.customStatement(
-      "UPDATE creative_clock SET version=?,dirty=CASE WHEN stamp=? THEN 0 ELSE 1 END,assets=?,last_blob='' WHERE id=? AND version=?",
-      [version + 1, clock['stamp'], jsonEncode(media), id, version],
-    );
+    await db.transaction(() async {
+      await _JournalBase.write(repo, id, version + 1, doc);
+      await db.customStatement(
+        "UPDATE creative_clock SET version=?,dirty=CASE WHEN stamp=? THEN 0 ELSE 1 END,assets=?,last_blob='' WHERE id=? AND version=?",
+        [version + 1, clock['stamp'], jsonEncode(media), id, version],
+      );
+    });
     sent++;
   }
 
-  Future<void> _receive(String id, JournalMap? local, JournalMap remote) async {
+  Future<JournalMap?> _receive(
+    String id,
+    JournalMap? local,
+    JournalMap remote,
+  ) async {
     final head = (remote['refs'] as List).first as JournalMap;
     final wire =
         jsonDecode(utf8.decode(await _download(id, head))) as JournalMap;
@@ -276,6 +293,7 @@ class JournalReplica {
         }
       }
     }
+    JournalMap? sendAfterMerge;
     await repo._serialize(
       () => db.transaction(() async {
         if (!await _stable(id, local)) {
@@ -283,6 +301,7 @@ class JournalReplica {
           return;
         }
         if (own) {
+          await _JournalBase.write(repo, id, version, incoming);
           // If an additional edit arrived after sending, leave it dirty.
           final now = await _read(id);
           final matches = now == null
@@ -294,9 +313,18 @@ class JournalReplica {
           );
           return;
         }
+        var applied = incoming;
         if (local?['dirty'] == 1) {
           final original = await _read(id);
-          if (original != null) {
+          if (original != null && incoming != null) {
+            applied = await _reconcile(
+              original,
+              incoming,
+              local!['version'] as int,
+            );
+          }
+          if (original != null && applied == null) {
+            applied = incoming;
             final fork =
                 'hds-${original.isNote ? 'note' : 'book'}-${journalId()}';
             final copy = CreativeDocument(
@@ -309,7 +337,7 @@ class JournalReplica {
             await repo._write(copy);
             await repo._dirty(fork, false);
             copies++;
-          } else if (!removed) {
+          } else if (original == null && !removed) {
             copies++;
           }
         }
@@ -345,15 +373,34 @@ class JournalReplica {
               );
             }
           }
-          await repo._write(incoming);
+          await repo._write(applied!);
         }
         _check();
+        await _JournalBase.write(repo, id, version, incoming);
+        final dirty = !identical(applied, incoming);
+        final stamp = journalId();
         await db.customStatement(
-          'INSERT OR REPLACE INTO creative_clock(id,stamp,version,dirty,deleted,assets) VALUES(?,?,?,0,?,?)',
-          [id, journalId(), version, removed ? 1 : 0, jsonEncode(media)],
+          'INSERT OR REPLACE INTO creative_clock(id,stamp,version,dirty,deleted,assets) VALUES(?,?,?,?,?,?)',
+          [
+            id,
+            stamp,
+            version,
+            dirty ? 1 : 0,
+            removed ? 1 : 0,
+            jsonEncode(media),
+          ],
         );
+        if (dirty) {
+          sendAfterMerge = {
+            'stamp': stamp,
+            'version': version,
+            'assets': jsonEncode(media),
+            'deleted': 0,
+          };
+        }
         received++;
       }),
     );
+    return sendAfterMerge;
   }
 }

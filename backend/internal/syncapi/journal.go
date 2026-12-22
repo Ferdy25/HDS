@@ -2,7 +2,10 @@ package syncapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +20,7 @@ type blobRef struct {
 }
 type journalOp struct {
 	Op      string    `json:"op"`
+	Key     []byte    `json:"key"`
 	Proof   string    `json:"proof"`
 	Doc     string    `json:"doc"`
 	Version int64     `json:"version"`
@@ -37,6 +41,8 @@ var vaultProof = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (q journalOp) valid() bool {
 	switch q.Op {
+	case "recover":
+		return len(q.Key) == 0 || len(q.Key) == 32
 	case "status":
 		return true
 	case "init":
@@ -67,6 +73,7 @@ func (q journalOp) valid() bool {
 }
 func journalHandler(db *sql.DB, identity Identity) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		a, ok := identity(w, r)
 		if !ok {
 			return
@@ -95,6 +102,8 @@ func journalHandler(db *sql.DB, identity Identity) http.HandlerFunc {
 }
 func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any, error) {
 	switch q.Op {
+	case "recover":
+		return recoverJournal(ctx, db, a, q.Key)
 	case "init", "status":
 		if q.Op == "init" {
 			if _, err := db.ExecContext(ctx, "INSERT INTO journal_vaults(account_id,verifier) VALUES($1,$2) ON CONFLICT DO NOTHING", a, q.Proof); err != nil {
@@ -190,4 +199,45 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 		return nil, err
 	}
 	return map[string]int64{"version": version + 1}, tx.Commit()
+}
+
+// Derive exactly the same legacy proof as the Flutter workspace. Never replace
+// a legacy vault key or the winning key of a concurrent first connection.
+func accountJournalProof(account string, key []byte) string {
+	h := sha256.New()
+	h.Write([]byte("hds-journal-v1/account_" + hex.EncodeToString([]byte(account)) + "/"))
+	h.Write(key)
+	return hex.EncodeToString(h.Sum(nil))
+}
+func recoverJournal(ctx context.Context, db *sql.DB, account string, proposed []byte) (any, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if len(proposed) == 32 {
+		_, err = tx.ExecContext(ctx, "INSERT INTO journal_vaults(account_id,verifier,account_key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", account, accountJournalProof(account, proposed), proposed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var proof string
+	var key []byte
+	err = tx.QueryRowContext(ctx, "SELECT verifier,account_key FROM journal_vaults WHERE account_id=$1 FOR UPDATE", account).Scan(&proof, &key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return map[string]any{"proof": "", "key": nil}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(key) == 0 && len(proposed) == 32 && subtle.ConstantTimeCompare([]byte(proof), []byte(accountJournalProof(account, proposed))) == 1 {
+		if _, err = tx.ExecContext(ctx, "UPDATE journal_vaults SET account_key=$2 WHERE account_id=$1", account, proposed); err != nil {
+			return nil, err
+		}
+		key = proposed
+	}
+	if len(key) > 0 && subtle.ConstantTimeCompare([]byte(proof), []byte(accountJournalProof(account, key))) != 1 {
+		return nil, errors.New("journal recovery integrity check failed")
+	}
+	return map[string]any{"proof": proof, "key": key}, tx.Commit()
 }

@@ -97,7 +97,8 @@ const _recommendations = <_Recommendation>[
 ];
 
 class RecommendationSection extends StatefulWidget {
-  const RecommendationSection({super.key});
+  const RecommendationSection({super.key, this.hasPlans = true});
+  final bool hasPlans;
 
   @override
   State<RecommendationSection> createState() => _RecommendationSectionState();
@@ -108,6 +109,7 @@ class _RecommendationSectionState extends State<RecommendationSection> {
   final _items = List<_Recommendation>.of(_recommendations)..shuffle();
   Timer? _timer;
   int _index = 0;
+  double _direction = 1;
   bool _allowAuto = false;
   bool _dragging = false;
   double _dragDistance = 0;
@@ -115,7 +117,31 @@ class _RecommendationSectionState extends State<RecommendationSection> {
   @override
   void initState() {
     super.initState();
+    _prioritize();
     _restartTimer();
+  }
+
+  void _prioritize() {
+    final hour = DateTime.now().hour;
+    final first = !widget.hasPlans
+        ? (hour >= 18 ? 'Prepare tomorrow' : 'Two-minute habit')
+        : hour < 11
+        ? 'Plan your day'
+        : hour < 17
+        ? 'Take a short reset'
+        : 'Reflect on your day';
+    final index = _items.indexWhere((item) => item.title == first);
+    if (index > 0) _items.insert(0, _items.removeAt(index));
+  }
+
+  @override
+  void didUpdateWidget(RecommendationSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hasPlans != widget.hasPlans) {
+      _index = 0;
+      _prioritize();
+      _restartTimer();
+    }
   }
 
   void _restartTimer() {
@@ -138,7 +164,10 @@ class _RecommendationSectionState extends State<RecommendationSection> {
     if (!mounted) {
       return;
     }
-    setState(() => _index = (_index + delta) % _items.length);
+    setState(() {
+      _direction = delta.sign.toDouble();
+      _index = (_index + delta) % _items.length;
+    });
     if (manual) {
       _restartTimer();
     }
@@ -160,6 +189,8 @@ class _RecommendationSectionState extends State<RecommendationSection> {
     final item = _items[_index];
     return Semantics(
       label: 'Recommendation ${_index + 1} of ${_items.length}: ${item.label}',
+      onIncrease: () => _advance(1),
+      onDecrease: () => _advance(-1),
       child: GestureDetector(
         onHorizontalDragStart: (_) {
           _dragging = true;
@@ -183,73 +214,193 @@ class _RecommendationSectionState extends State<RecommendationSection> {
             _restartTimer();
           }
         },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: homeGlass,
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: const Color(0xFF424244)),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.auto_awesome_outlined,
-                color: homeHighlight,
-                size: 23,
+        child: RepaintBoundary(
+          child: ClipRect(
+            child: AnimatedSwitcher(
+              duration: reducedMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 270),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => AnimatedBuilder(
+                animation: animation,
+                child: child,
+                builder: (context, w) {
+                  final sign = animation.status == AnimationStatus.reverse
+                      ? -_direction
+                      : _direction;
+                  return FractionalTranslation(
+                    translation: Offset(sign * (1 - animation.value), 0),
+                    child: w,
+                  );
+                },
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ClipRect(
-                  child: AnimatedSwitcher(
-                    duration: reducedMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 280),
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(.12, 0),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    ),
-                    child: Column(
-                      key: ValueKey(_index),
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Recommendation',
-                          style: TextStyle(
-                            color: homeHighlight,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                          ),
-                        ),
-                        Text(
-                          item.title,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          item.description,
-                          style: const TextStyle(
-                            color: Color(0xFFD0D0D0),
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              child: _Ticket(
+                key: ValueKey(_index),
+                item: item,
+                number: _index,
+                count: _items.length,
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+class _Ticket extends StatelessWidget {
+  const _Ticket({
+    super.key,
+    required this.item,
+    required this.number,
+    required this.count,
+  });
+  final _Recommendation item;
+  final int number, count;
+  static const palettes = [
+    [Color(0xffffb4c9), Color(0xffff92af), Color(0xffffa88c)],
+    [Color(0xff94ead5), Color(0xffa4efcc), Color(0xffd3f3bd)],
+    [Color(0xffc1b1ff), Color(0xffd1c4ff), Color(0xffffcef0)],
+    [Color(0xffffbd82), Color(0xffffd58a), Color(0xffffe3a3)],
+    [Color(0xff98ccff), Color(0xffaedbff), Color(0xffb3ede7)],
+    [Color(0xffffae91), Color(0xffffbaad), Color(0xffffc3cf)],
+  ];
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xff241d28);
+    return ClipPath(
+      clipper: const _TicketEdge(),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: palettes[number % palettes.length],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: CustomPaint(
+          foregroundPainter: const _Perforation(),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 12, right: 17),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 62,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(item.icon, size: 26, color: ink),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        child: Text(
+                          '${(number + 1).toString().padLeft(2, "0")} / $count',
+                          style: const TextStyle(
+                            color: ink,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 10,
+                            letterSpacing: .45,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Recommendation',
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 11,
+                          letterSpacing: .45,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        item.title,
+                        style: const TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          height: 1.35,
+                        ),
+                      ),
+                      Text(
+                        item.description,
+                        style: const TextStyle(
+                          color: ink,
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TicketEdge extends CustomClipper<Path> {
+  const _TicketEdge();
+  @override
+  Path getClip(Size size) {
+    final body = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(13)),
+      );
+    final holes = Path();
+    for (final y in [0.0, size.height]) {
+      holes.addOval(Rect.fromCircle(center: Offset(62, y), radius: 6));
+    }
+    for (final x in [0.0, size.width]) {
+      for (double y = size.height / 2; y >= 12; y -= 10) {
+        holes.addOval(Rect.fromCircle(center: Offset(x, y), radius: 2.5));
+        if (y != size.height / 2) {
+          holes.addOval(
+            Rect.fromCircle(center: Offset(x, size.height - y), radius: 2.5),
+          );
+        }
+      }
+    }
+    return Path.combine(PathOperation.difference, body, holes);
+  }
+
+  @override
+  bool shouldReclip(_TicketEdge oldClipper) => false;
+}
+
+class _Perforation extends CustomPainter {
+  const _Perforation();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xff514250)
+      ..strokeWidth = 1.25;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        (Offset.zero & size).deflate(7),
+        const Radius.circular(9),
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = const Color(0xff5b4352)
+        ..strokeWidth = .85,
+    );
+    for (double y = 10; y < size.height - 10; y += 7) {
+      canvas.drawLine(Offset(62, y), Offset(62, y + 3.5), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Perforation oldDelegate) => false;
 }

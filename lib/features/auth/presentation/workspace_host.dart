@@ -67,10 +67,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   }
 
   JournalCloud? _journals;
-  void _syncJournals() {
+  Future<void> _syncJournals({bool manual = false}) async {
     if (mounted && _syncForeground && !_loading) {
       _syncLive();
-      unawaited(_journals?.sync());
+      await _journals?.sync(connect: manual);
     }
   }
 
@@ -873,8 +873,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
               _syncUiStatus,
               () async {
                 if (mounted && identical(_active, active)) {
-                  _syncJournals();
-                  await _syncOnce(manual: true);
+                  await Future.wait([
+                    _syncJournals(manual: true),
+                    _syncOnce(manual: true),
+                  ]);
                 }
               },
               () {

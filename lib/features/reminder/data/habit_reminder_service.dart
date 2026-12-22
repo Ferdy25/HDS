@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -221,7 +222,7 @@ class HabitReminderService {
     );
 
     String payloadFor(HabitReminderPlan plan) {
-      return '$payloadPrefix${jsonEncode([plan.occurrenceId, plan.title, plan.scheduledAt.millisecondsSinceEpoch, zone.identifier, mode.name])}';
+      return '$payloadPrefix${jsonEncode([plan.occurrenceId, plan.title, plan.scheduledAt.millisecondsSinceEpoch, zone.identifier, mode.name, 2])}';
     }
 
     final desired = {for (final plan in plans) payloadFor(plan): plan};
@@ -264,8 +265,8 @@ class HabitReminderService {
 
       await _plugin.zonedSchedule(
         id: notificationId,
-        title: 'Time for ${plan.title}',
-        body: 'Your scheduled habit is ready to start.',
+        title: plan.title,
+        body: 'It’s time to begin. Open HDS and start your first minute.',
         scheduledDate: tz.TZDateTime.from(plan.scheduledAt, tz.local),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
@@ -276,6 +277,12 @@ class HabitReminderService {
             priority: Priority.high,
             visibility: NotificationVisibility.private,
             icon: 'ic_habit_reminder',
+            color: Color(0xffff8a14),
+            category: AndroidNotificationCategory.reminder,
+            styleInformation: BigTextStyleInformation(
+              'It’s time to begin. Open HDS and start your first minute.',
+              summaryText: 'Habit reminder',
+            ),
           ),
         ),
         androidScheduleMode: mode,

@@ -370,14 +370,14 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
               padding: const EdgeInsets.all(16),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: AdaptiveSections(
+                    first: [
                       _section('Habit & category', _titleFields()),
                       const SizedBox(height: 12),
                       _section('Schedule', _scheduleFields()),
-                      const SizedBox(height: 12),
+                    ],
+                    second: [
                       _section('Time & duration', _timeFields()),
                       const SizedBox(height: 12),
                       _section('Priority & settings', _priorityFields()),
@@ -389,7 +389,12 @@ class _CreateHabitScreenState extends ConsumerState<CreateHabitScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: _buildSaveButton(),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: _buildSaveButton(),
+              ),
+            ),
           ),
         ],
       ),

@@ -1,9 +1,13 @@
+import 'journal_import.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../domain/creative_document.dart';
+
+export 'journal_fonts.dart';
 
 const bookColors = [
   0xff202d48,
@@ -28,21 +32,6 @@ const paperColors = [
   0xff242833,
   0xffffffff,
 ];
-const bookFonts = {
-  'Sans': 'sans-serif',
-  'Serif': 'serif',
-  'Times New Roman': 'Times New Roman',
-  'Arial': 'Arial',
-  'Courier New': 'Courier New',
-  'Roboto': 'Roboto',
-  'Mono': 'monospace',
-  'Cursive': 'cursive',
-  'Condensed': 'sans-serif-condensed',
-  'Light': 'sans-serif-light',
-  'Georgia': 'Georgia',
-  'Verdana': 'Verdana',
-  'Trebuchet': 'Trebuchet MS',
-};
 const templates = [
   'Blank',
   'Goal planner',
@@ -176,11 +165,12 @@ class NotebookSetup extends StatefulWidget {
   const NotebookSetup({
     super.key,
     this.pageOnly = false,
+    this.initialLayout = 'Vertical',
     this.board = false,
     this.initialTitle = '',
   });
   final bool pageOnly, board;
-  final String initialTitle;
+  final String initialTitle, initialLayout;
   @override
   State<NotebookSetup> createState() => _NotebookSetupState();
 }
@@ -190,6 +180,7 @@ class _NotebookSetupState extends State<NotebookSetup> {
   @override
   void initState() {
     super.initState();
+    config.layout = widget.initialLayout;
     if (widget.board) {
       config.layout = 'Infinite';
       config.paper = 'Dotted';
@@ -252,15 +243,11 @@ class _NotebookSetupState extends State<NotebookSetup> {
   );
   Future<void> image() async {
     try {
-      final file = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 2000,
-        imageQuality: 91,
-      );
+      final file = await ImagePicker().pickImage(source: ImageSource.gallery);
       if (file == null) {
         return;
       }
-      final bytes = await file.readAsBytes();
+      final bytes = await prepareImage(await file.readAsBytes());
       if (mounted) {
         setState(() => config.image = bytes);
       }
@@ -425,11 +412,7 @@ class _NotebookSetupState extends State<NotebookSetup> {
                   ),
                 if (!widget.board) ...[
                   label('Navigation'),
-                  choices(
-                    ['Vertical', 'Book', 'Infinite'],
-                    c.layout,
-                    (v) => c.layout = v,
-                  ),
+                  choices(['Vertical', 'Book'], c.layout, (v) => c.layout = v),
                 ],
                 if (c.layout != 'Infinite') ...[
                   label('Size & orientation'),
