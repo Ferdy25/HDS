@@ -295,8 +295,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         child: Icon(icon, color: homeBackground),
       ),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: enabled ? hdsInk : hdsMuted,
+        ),
+      ),
+      subtitle: Text(
+        enabled ? subtitle : '$subtitle · Android only',
+        style: const TextStyle(color: hdsMuted),
+      ),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: enabled && !_busy ? () => _perform(onTap) : null,
     ),
@@ -425,12 +434,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 icon: Icons.security_outlined,
                 color: _pink,
                 title: 'Journal Security',
-                subtitle: 'Encryption and pairing',
+                subtitle: 'Encryption and account recovery',
                 onTap: () => _information(
                   'Journal Security',
                   'Creative Journal and Quick Notes use local AES-GCM encryption. '
                       'Do not clear app data or uninstall if you need your local notes. '
-                      'Use Data & Synchronization to pair devices. Store the code privately. Without a paired device or code, encrypted cloud copies cannot be unlocked. '
+                      'Account recovery lets signed-in devices sync automatically. The backend holds the recovery key after activation, so journal sync is not end-to-end encrypted against HDS. Protect your account and the backend database. '
                       'Journal content is not intended for analytics.',
                 ),
               ),
@@ -524,53 +533,80 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Edit profile'),
-    content: SingleChildScrollView(
-      child: Form(
-        key: _form,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: _name,
-              maxLength: 60,
-              decoration: const InputDecoration(labelText: 'Display name'),
-              validator: (value) =>
-                  (value ?? '').trim().isEmpty ? 'Enter a name' : null,
+  Widget build(BuildContext context) => Theme(
+    data: hdsDarkTheme(context),
+    child: AlertDialog(
+      backgroundColor: homeGlass,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: hdsLine),
+      ),
+      title: const Row(
+        children: [
+          CircleAvatar(
+            backgroundColor: hdsSelected,
+            foregroundColor: homeHighlight,
+            child: Icon(Icons.person_outline),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Edit profile',
+              style: TextStyle(color: hdsInk, fontWeight: FontWeight.w600),
             ),
-            TextFormField(
-              controller: _bio,
-              maxLength: 160,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Bio (optional)'),
-            ),
-          ],
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _name,
+                style: const TextStyle(color: hdsInk),
+                maxLength: 60,
+                decoration: const InputDecoration(labelText: 'Display name'),
+                validator: (value) =>
+                    (value ?? '').trim().isEmpty ? 'Enter a name' : null,
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _bio,
+                style: const TextStyle(color: hdsInk),
+                maxLength: 160,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Bio (optional)'),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (_form.currentState!.validate()) {
-            try {
-              Navigator.pop(
-                context,
-                LocalProfile(name: _name.text, bio: _bio.text),
-              );
-            } on FormatException catch (error) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(SnackBar(content: Text(error.message)));
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_form.currentState!.validate()) {
+              try {
+                Navigator.pop(
+                  context,
+                  LocalProfile(name: _name.text, bio: _bio.text),
+                );
+              } on FormatException catch (error) {
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text(error.message)));
+              }
             }
-          }
-        },
-        child: const Text('Save'),
-      ),
-    ],
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    ),
   );
 }
 

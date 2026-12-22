@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../features/journal/data/journal_cloud.dart';
 
@@ -425,74 +424,6 @@ class _SyncPanel extends StatelessWidget {
 class _JournalPanel extends StatelessWidget {
   const _JournalPanel(this.cloud);
   final JournalCloud cloud;
-  Future<void> _pair(BuildContext context) async {
-    if (!cloud.needsCode && !cloud.paired) {
-      await cloud.sync(connect: true);
-    }
-    if (!context.mounted || cloud.busy) {
-      return;
-    }
-    final code = cloud.code;
-    if (code == null && !cloud.needsCode) {
-      return;
-    }
-    var draft = '';
-    final entered = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _SyncPanel(
-        title: code == null ? 'Pair this device' : 'Pair another device',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              code == null
-                  ? 'Sign in to the same account. Paste the private code from the other device.'
-                  : 'Keep this code private. Save it before clearing app or browser data. Only paste it into HDS on your own device.',
-              style: const TextStyle(color: hdsMuted),
-            ),
-            const SizedBox(height: 12),
-            if (code == null) ...[
-              TextField(
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                onChanged: (v) => draft = v,
-                decoration: const InputDecoration(labelText: 'Pairing code'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, draft),
-                child: const Text('Pair & sync'),
-              ),
-            ] else ...[
-              SelectableText(
-                code,
-                style: const TextStyle(color: hdsInk, fontFamily: 'monospace'),
-              ),
-              FilledButton.icon(
-                icon: const Icon(Icons.copy),
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: code));
-                  if (ctx.mounted) {
-                    Navigator.pop(ctx);
-                  }
-                },
-                label: const Text('Copy private code'),
-              ),
-            ],
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (entered != null && entered.trim().isNotEmpty && context.mounted) {
-      await cloud.sync(connect: true, entered: entered);
-    }
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: cloud,
@@ -524,25 +455,12 @@ class _JournalPanel extends StatelessWidget {
             cloud.message,
             style: const TextStyle(color: hdsMuted, fontSize: 13),
           ),
-          Wrap(
-            children: [
-              TextButton(
-                onPressed: cloud.busy ? null : () => _pair(c),
-                child: Text(
-                  cloud.paired
-                      ? 'Pairing code'
-                      : cloud.needsCode
-                      ? 'Enter code'
-                      : 'Connect journals',
-                ),
-              ),
-              if (cloud.paired)
-                IconButton(
-                  tooltip: 'Sync journals',
-                  onPressed: cloud.busy ? null : () => cloud.sync(),
-                  icon: const Icon(Icons.sync, color: homeHighlight),
-                ),
-            ],
+          const SizedBox(height: 9),
+          Text(
+            cloud.paired && !cloud.needsConnection
+                ? 'Automatic sync on this account is on.'
+                : 'Sync now enables account recovery. HDS stores your journal key on the backend; journals are no longer end-to-end private from the server.',
+            style: const TextStyle(color: hdsMuted, fontSize: 12),
           ),
         ],
       ),

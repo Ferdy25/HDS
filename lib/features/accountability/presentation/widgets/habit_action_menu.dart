@@ -201,7 +201,10 @@ Future<void> showHabitActionMenu(
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(label, style: const TextStyle(fontSize: 12)),
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 12, color: hdsInk),
+                ),
               ],
             ),
           );
@@ -224,6 +227,7 @@ Future<void> showHabitActionMenu(
                                 habit['title']?.toString() ?? 'Habit',
                                 style: const TextStyle(
                                   fontSize: 22,
+                                  color: hdsInk,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -231,6 +235,7 @@ Future<void> showHabitActionMenu(
                                 partial
                                     ? '$actual / $original min · Done (Small Step)'
                                     : '$original min · ${high ? "High" : "Low"} · ${accountabilityLabel(status)}',
+                                style: const TextStyle(color: hdsMuted),
                               ),
                             ],
                           ),
@@ -303,7 +308,10 @@ Future<void> showHabitActionMenu(
                       const SizedBox(height: 24),
                       const Text(
                         'Start with something small.',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: hdsInk,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
@@ -315,6 +323,7 @@ Future<void> showHabitActionMenu(
                     if (high && pending)
                       const Text(
                         'Starts automatically at the scheduled time. App Lock requires selected apps and Android Accessibility permission.',
+                        style: TextStyle(color: hdsMuted),
                       ),
                     if (high &&
                         (pending || status == AccountabilityStatus.missed) &&

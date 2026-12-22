@@ -80,9 +80,15 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Test');
     await tester.tap(find.text('Next').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Infinite'));
+    expect(find.text('Infinite'), findsNothing);
+    final book = find.widgetWithText(ChoiceChip, 'Book');
+    await tester.ensureVisible(book);
+    await tester.tap(book);
     await tester.pumpAndSettle();
-    expect(find.text('Create new page'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(book).selected, isTrue);
+    final create = find.text('Create new page');
+    await tester.ensureVisible(create);
+    expect(create, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   for (final infinite in [false, true]) {

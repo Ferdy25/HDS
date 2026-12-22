@@ -74,6 +74,80 @@ dev_dependencies:
 flutter:
   assets:
     - android/app/src/main/res/drawable-nodpi/hds_book.jpg
+    - assets/journal_fonts/
+  fonts:
+    - family: HdsSans
+      fonts:
+        - asset: assets/journal_fonts/LiberationSans-Regular.ttf
+        - asset: assets/journal_fonts/LiberationSans-Bold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/LiberationSans-Italic.ttf
+          style: italic
+        - asset: assets/journal_fonts/LiberationSans-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: HdsSerif
+      fonts:
+        - asset: assets/journal_fonts/LiberationSerif-Regular.ttf
+        - asset: assets/journal_fonts/LiberationSerif-Bold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/LiberationSerif-Italic.ttf
+          style: italic
+        - asset: assets/journal_fonts/LiberationSerif-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: HdsMono
+      fonts:
+        - asset: assets/journal_fonts/LiberationMono-Regular.ttf
+        - asset: assets/journal_fonts/LiberationMono-Bold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/LiberationMono-Italic.ttf
+          style: italic
+        - asset: assets/journal_fonts/LiberationMono-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: HdsModern
+      fonts:
+        - asset: assets/journal_fonts/OpenSans-Regular.ttf
+        - asset: assets/journal_fonts/OpenSans-Bold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/OpenSans-Italic.ttf
+          style: italic
+        - asset: assets/journal_fonts/OpenSans-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: HdsBook
+      fonts:
+        - asset: assets/journal_fonts/DejaVuSerif.ttf
+        - asset: assets/journal_fonts/DejaVuSerif-Bold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/DejaVuSerif-Italic.ttf
+          style: italic
+        - asset: assets/journal_fonts/DejaVuSerif-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: HdsCondensed
+      fonts:
+        - asset: assets/journal_fonts/OpenSans-CondLight.ttf
+        - asset: assets/journal_fonts/OpenSans-CondBold.ttf
+          weight: 700
+        - asset: assets/journal_fonts/OpenSans-CondLightItalic.ttf
+          style: italic
+    - family: HdsLight
+      fonts:
+        - asset: assets/journal_fonts/OpenSans-Light.ttf
+        - asset: assets/journal_fonts/OpenSans-Regular.ttf
+          weight: 700
+        - asset: assets/journal_fonts/OpenSans-LightItalic.ttf
+          style: italic
+        - asset: assets/journal_fonts/OpenSans-Italic.ttf
+          weight: 700
+          style: italic
+    - family: HdsHand
+      fonts:
+        - asset: assets/journal_fonts/Caveat_400Regular.ttf
+        - asset: assets/journal_fonts/Caveat_700Bold.ttf
+          weight: 700
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

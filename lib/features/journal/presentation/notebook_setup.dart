@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../domain/creative_document.dart';
 
+export 'journal_fonts.dart';
+
 const bookColors = [
   0xff202d48,
   0xff233f37,
@@ -28,21 +30,6 @@ const paperColors = [
   0xff242833,
   0xffffffff,
 ];
-const bookFonts = {
-  'Sans': 'sans-serif',
-  'Serif': 'serif',
-  'Times New Roman': 'Times New Roman',
-  'Arial': 'Arial',
-  'Courier New': 'Courier New',
-  'Roboto': 'Roboto',
-  'Mono': 'monospace',
-  'Cursive': 'cursive',
-  'Condensed': 'sans-serif-condensed',
-  'Light': 'sans-serif-light',
-  'Georgia': 'Georgia',
-  'Verdana': 'Verdana',
-  'Trebuchet': 'Trebuchet MS',
-};
 const templates = [
   'Blank',
   'Goal planner',
@@ -425,11 +412,7 @@ class _NotebookSetupState extends State<NotebookSetup> {
                   ),
                 if (!widget.board) ...[
                   label('Navigation'),
-                  choices(
-                    ['Vertical', 'Book', 'Infinite'],
-                    c.layout,
-                    (v) => c.layout = v,
-                  ),
+                  choices(['Vertical', 'Book'], c.layout, (v) => c.layout = v),
                 ],
                 if (c.layout != 'Infinite') ...[
                   label('Size & orientation'),

@@ -342,34 +342,15 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                       note.color,
                       note.data['fontColor'] as int?,
                     );
-                    final code = note.data['code'] == true;
-                    final family = code
-                        ? 'monospace'
-                        : bookFonts[note.data['font']];
+                    final family = journalFont(note.data['font']);
                     final size = ((note.data['textSize'] as num? ?? 17) * .65)
-                        .clamp(9.0, 15.0)
+                        .clamp(9.0, 22.0)
                         .toDouble();
-                    final lines = (note.data['paragraphs'] as List? ?? const [])
-                        .whereType<int>();
-                    final flags = lines.isEmpty ? 0 : lines.first;
                     final previewStyle = TextStyle(
                       color: ink,
                       fontFamily: family,
-                      height: 1.15,
-                      fontSize: (flags & 3) == 1
-                          ? 16
-                          : (flags & 3) == 2
-                          ? 14
-                          : size,
-                      fontWeight: (flags & 7) != 0
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                      fontStyle: (flags & 8) != 0
-                          ? FontStyle.italic
-                          : FontStyle.normal,
-                      decoration: (flags & 16) != 0
-                          ? TextDecoration.underline
-                          : TextDecoration.none,
+                      height: 1.25,
+                      fontSize: size,
                     );
                     final preview = _notePreview(note);
                     Future<void> hideNote() async {
@@ -487,33 +468,26 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                                                 color: ink,
                                                 fontSize: 12,
                                                 fontFamily: family,
-                                                fontWeight: FontWeight.w800,
+                                                fontWeight: FontWeight.w500,
                                               ),
                                             ),
                                           Expanded(
                                             child: Text.rich(
-                                              code && preview.isNotEmpty
-                                                  ? syntaxSpan(
-                                                      preview,
-                                                      previewStyle,
-                                                      color.computeLuminance() <
-                                                          .28,
+                                              preview.isEmpty
+                                                  ? TextSpan(
+                                                      text: 'Write something…',
+                                                      style: previewStyle,
                                                     )
-                                                  : richRuns(
-                                                      preview.isEmpty
-                                                          ? 'Write something…'
-                                                          : preview,
+                                                  : notePreviewSpan(
+                                                      preview,
+                                                      note.data,
                                                       previewStyle,
-                                                      readRuns(
-                                                        note.data['runs'],
-                                                      ),
                                                       dark:
                                                           color
                                                               .computeLuminance() <
                                                           .28,
-                                                      factor: .65,
                                                     ),
-                                              maxLines: 2,
+                                              maxLines: 5,
                                               overflow: TextOverflow.ellipsis,
                                               textAlign: switch (note
                                                   .data['alignment']) {
@@ -1104,7 +1078,10 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 18,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: doc.isNote ? FontWeight.w500 : FontWeight.w800,
+                    fontFamily: doc.isNote
+                        ? journalFont(doc.data['font'])
+                        : null,
                     color: ink,
                   ),
                 ),
@@ -1112,13 +1089,28 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
               ],
               if (doc.isNote)
                 Expanded(
-                  child: Text(
+                  child: Text.rich(
                     _notePreview(doc).isEmpty
-                        ? 'Write a quick note…'
-                        : _notePreview(doc),
+                        ? TextSpan(
+                            text: 'Write a quick note…',
+                            style: TextStyle(color: ink),
+                          )
+                        : notePreviewSpan(
+                            _notePreview(doc),
+                            doc.data,
+                            TextStyle(
+                              color: ink,
+                              fontSize:
+                                  ((doc.data['textSize'] as num? ?? 17) * .72)
+                                      .toDouble(),
+                              fontFamily: journalFont(doc.data['font']),
+                              height: 1.25,
+                            ),
+                            factor: .72,
+                            dark: Color(doc.color).computeLuminance() < .28,
+                          ),
                     maxLines: 5,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: ink, fontSize: 13),
                   ),
                 )
               else ...[

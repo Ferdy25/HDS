@@ -47,8 +47,35 @@ ThemeData hdsDarkTheme(BuildContext context) {
       surfaceTintColor: Colors.transparent,
     ),
     dividerColor: hdsLine,
+    dialogTheme: const DialogThemeData(
+      backgroundColor: homeGlass,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: TextStyle(
+        color: hdsInk,
+        fontSize: 21,
+        fontWeight: FontWeight.w600,
+      ),
+      contentTextStyle: TextStyle(color: hdsInk, fontSize: 14),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: homeGlass,
+      surfaceTintColor: Colors.transparent,
+    ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: homeGlass,
+      textStyle: TextStyle(color: hdsInk),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: homeHighlight),
+    ),
+    textTheme: ThemeData.dark().textTheme.apply(
+      bodyColor: hdsInk,
+      displayColor: hdsInk,
+    ),
+    iconTheme: const IconThemeData(color: hdsInk),
     inputDecorationTheme: const InputDecorationTheme(
       hintStyle: TextStyle(color: hdsMuted),
+      labelStyle: TextStyle(color: hdsMuted),
       filled: true,
       fillColor: hdsField,
       border: OutlineInputBorder(

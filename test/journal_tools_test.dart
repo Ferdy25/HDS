@@ -7,9 +7,83 @@ import 'package:hds/features/journal/domain/creative_document.dart';
 import 'package:hds/features/journal/presentation/creative_editor.dart';
 import 'package:hds/features/journal/presentation/creative_library.dart';
 
+import 'package:hds/features/journal/presentation/book_page_turn.dart';
+import 'package:hds/features/journal/presentation/journal_fonts.dart';
+
 import 'journal_studio_test.dart' show example, isolated;
 
 void main() {
+  test('Legacy fonts map to identical bundled assets across platforms', () {
+    expect(journalFont('Times New Roman'), 'HdsSerif');
+    expect(journalFont('cursive'), 'HdsHand');
+    expect(journalFont('HdsHand'), 'HdsHand');
+  });
+  test('Code mode only changes new characters, existing snippets persist', () {
+    final c = StyledNoteController('print(1)', {'code': true});
+    c.selection = const TextSelection.collapsed(offset: 8);
+    c.mark('code', false);
+    c.value = const TextEditingValue(
+      text: 'print(1) normal',
+      selection: TextSelection.collapsed(offset: 15),
+    );
+    expect(markAt(c.runs, 2)['code'], isTrue);
+    expect(markAt(c.runs, 11)['code'], isFalse);
+    final saved = StyledNoteController(c.text, {'runs': c.runs, 'code': false});
+    expect(markAt(saved.runs, 2)['code'], isTrue);
+    expect(markAt(saved.runs, 11)['code'], isFalse);
+    c.dispose();
+    saved.dispose();
+  });
+  test('Fold crease follows all four corners and reflects dragged corner', () {
+    for (final corner in [
+      Offset.zero,
+      const Offset(300, 0),
+      const Offset(0, 500),
+      const Offset(300, 500),
+    ]) {
+      const finger = Offset(150, 210);
+      final f = PaperFold(const Size(300, 500), corner, finger);
+      expect((f.reflect(corner) - finger).distance, lessThan(.0001));
+      expect(f.front().getBounds().isEmpty, isFalse);
+      expect(f.back().getBounds().isEmpty, isFalse);
+    }
+  });
+
+  testWidgets(
+    'Book folds from touched corner and commits only deliberate drags',
+    (t) async {
+      t.view.physicalSize = const Size(390, 820);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final original = example();
+      final doc = original.withData({...original.data, 'layout': 'Book'});
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [creativeRepositoryProvider.overrideWithValue(isolated())],
+          child: MaterialApp(
+            home: CreativeEditorScreen(document: doc, initialPage: 1),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      final edge = find.byKey(const ValueKey('edge-true-true'));
+      expect(edge, findsOneWidget);
+      await t.drag(edge, const Offset(-8, 0));
+      await t.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      await t.drag(edge, const Offset(-210, -30));
+      await t.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      await t.drag(
+        find.byKey(const ValueKey('edge-false-false')),
+        const Offset(210, 30),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
   test('Fonts follow insertion, selection, deletion and save/reload', () {
     for (final c in [
       RunController('aku', {}),
@@ -206,8 +280,10 @@ void main() {
           (w) => w is Text && w.textSpan?.toPlainText() == 'Body line',
         ),
       );
-      expect(text.textSpan?.style?.fontFamily, 'serif');
-      expect(text.textSpan?.style?.fontStyle, FontStyle.italic);
+      expect(text.textSpan?.style?.fontFamily, 'HdsSerif');
+      final para = (text.textSpan! as TextSpan).children!.first as TextSpan;
+      final line = para.children!.first as TextSpan;
+      expect(line.style?.fontStyle, FontStyle.italic);
       expect(t.takeException(), isNull);
     },
   );
