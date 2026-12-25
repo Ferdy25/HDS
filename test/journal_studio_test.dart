@@ -116,7 +116,9 @@ void main() {
       await tester.tap(find.text('Page 1'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.text('Zoom / Pan'));
+      await tester.tap(find.byTooltip('Tools'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tool-option-Zoom / Pan')));
       await tester.pumpAndSettle();
       await tester.drag(find.byType(PageView), const Offset(-175, -145));
       await tester.pumpAndSettle();

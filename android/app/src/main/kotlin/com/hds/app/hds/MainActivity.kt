@@ -154,6 +154,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy(){stopAudio();super.onDestroy()}
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        JournalPoster.install(this, engine.dartExecutor.binaryMessenger)
+        JournalHandwriting.install(engine.dartExecutor.binaryMessenger)
         android.util.Log.i("HDSFocus", "HDS native channel version 7 registered")
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.hds.app.hds/focus_lock").setMethodCallHandler { call, result ->
             try {

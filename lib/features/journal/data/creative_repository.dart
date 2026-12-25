@@ -2,6 +2,8 @@ import '../../../core/database/compact_payload.dart';
 
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
+
 import 'package:drift/drift.dart' show Variable;
 
 import '../../../core/database/workspace_key.dart';
@@ -29,6 +31,72 @@ final creativeLibraryProvider = StreamProvider<List<CreativeDocument>>((ref) {
 
 bool isCreativeId(String id) =>
     id.startsWith('hds-book-') || id.startsWith('hds-note-');
+
+// Old erasers stored identical paths on every touched stroke. Reuse exact
+// equal point sequences after decoding. On-disk content and history fingerprints
+// stay unchanged. No page or account references are retained after decoding.
+JournalMap _decodeDocument(List<int> bytes) {
+  final doc = jsonDecode(utf8.decode(expandJsonBytes(bytes))) as JournalMap;
+
+  final buckets = <int, List<List>>{};
+  void share(dynamic record) {
+    if (record is! Map || record['points'] is! List) return;
+    final path = record['points'] as List;
+    if (path.length < 20) return;
+    final code = Object.hash(
+      path.length,
+      path.first.toString(),
+      path[path.length ~/ 2].toString(),
+      path.last.toString(),
+    );
+    final bucket = buckets.putIfAbsent(code, () => []);
+    for (final prior in bucket) {
+      if (prior.length != path.length) continue;
+      var same = true;
+      for (var i = 0; i < prior.length && same; i++) {
+        final a = prior[i], b = path[i];
+        if (a is! List || b is! List || a.length != b.length) {
+          same = false;
+          break;
+        }
+        for (var j = 0; j < a.length; j++) {
+          if (a[j] != b[j] || a[j].runtimeType != b[j].runtimeType) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (same) {
+        record['points'] = prior;
+        return;
+      }
+    }
+    if (bucket.length < 4) bucket.add(path);
+  }
+
+  void visit(dynamic snapshot) {
+    if (snapshot is! Map || snapshot['pages'] is! List) return;
+    for (final page in snapshot['pages']) {
+      if (page is! Map || page['strokes'] is! List) continue;
+      for (final stroke in page['strokes']) {
+        share(stroke);
+        if (stroke is Map && stroke['cuts'] is List) {
+          for (final mask in stroke['cuts']) {
+            share(mask);
+          }
+        }
+      }
+    }
+  }
+
+  visit(doc);
+  if (doc['revisions'] is List) {
+    for (final entry in doc['revisions']) {
+      if (entry is Map) visit(entry['snapshot']);
+    }
+  }
+  return doc;
+}
 
 class JournalCipher {
   JournalCipher(this.key);
@@ -63,8 +131,20 @@ class JournalCipher {
       secretKey: key,
       aad: utf8.encode(id),
     );
-    return (jsonDecode(utf8.decode(expandJsonBytes(bytes))) as Map)
-        .cast<String, dynamic>();
+    final compressed =
+        bytes.length >= 18 &&
+        bytes[0] == 31 &&
+        bytes[1] == 139 &&
+        bytes[2] == 8;
+    final n = bytes.length;
+    final expanded = compressed
+        ? bytes[n - 4] +
+              bytes[n - 3] * 256 +
+              bytes[n - 2] * 65536 +
+              bytes[n - 1] * 16777216
+        : n;
+    if (expanded > 256 * 1024) return compute(_decodeDocument, bytes);
+    return _decodeDocument(bytes);
   }
 }
 
@@ -151,38 +231,50 @@ class CreativeRepository {
   }
 
   Future<Uint8List> _readAsset(String owner, String id) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final block in assetBlocks(owner, id)) {
+      bytes.add(block);
+    }
+    return bytes.takeBytes();
+  }
+
+  // Decrypt one small batch at a time. Video playback streams to a private
+  // temporary file instead of allocating a second copy of the complete movie.
+  Stream<Uint8List> assetBlocks(String owner, String id) async* {
     await _mediaTable();
     final cipher = await _getCipher();
-    final rows = await db
-        .customSelect(
-          'SELECT seq,payload FROM creative_assets_v1 WHERE owner=? AND asset=? ORDER BY seq',
-          variables: [Variable.withString(owner), Variable.withString(id)],
-        )
-        .get();
-    if (rows.isEmpty) {
-      throw StateError('Media is unavailable');
-    }
-    final bytes = BytesBuilder(copy: false);
     var seq = 0;
-    for (final row in rows) {
-      if (row.read<int>('seq') != seq) {
-        throw StateError('Missing media block');
-      }
-      final box = SecretBox.fromConcatenation(
-        row.read<Uint8List>('payload'),
-        nonceLength: 12,
-        macLength: 16,
-      );
-      bytes.add(
-        await cipher._algorithm.decrypt(
+    while (true) {
+      final rows = await db
+          .customSelect(
+            'SELECT seq,payload FROM creative_assets_v1 WHERE owner=? AND asset=? AND seq>=? ORDER BY seq LIMIT 2',
+            variables: [
+              Variable.withString(owner),
+              Variable.withString(id),
+              Variable.withInt(seq),
+            ],
+          )
+          .get();
+      if (rows.isEmpty && seq == 0) throw StateError('Media is unavailable');
+      for (final row in rows) {
+        if (row.read<int>('seq') != seq) {
+          throw StateError('Missing media block');
+        }
+        final box = SecretBox.fromConcatenation(
+          row.read<Uint8List>('payload'),
+          nonceLength: 12,
+          macLength: 16,
+        );
+        final plain = await cipher._algorithm.decrypt(
           box,
           secretKey: cipher.key,
           aad: utf8.encode('$owner/$id/$seq'),
-        ),
-      );
-      seq++;
+        );
+        yield plain is Uint8List ? plain : Uint8List.fromList(plain);
+        seq++;
+      }
+      if (rows.length < 2) break;
     }
-    return bytes.takeBytes();
   }
 
   Future<void> transferMedia(
@@ -222,6 +314,10 @@ class CreativeRepository {
   }
 
   Future<void> removeMedia(String owner) async {
+    await _historyTable();
+    await db.customStatement('DELETE FROM creative_history WHERE id=?', [
+      owner,
+    ]);
     await _mediaTable();
     await db.customStatement('DELETE FROM creative_assets_v1 WHERE owner=?', [
       owner,
@@ -265,7 +361,7 @@ class CreativeRepository {
           result.add(cached.$2);
           continue;
         }
-        final doc = CreativeDocument(
+        final doc = CreativeDocument.owned(
           row.id,
           row.createdAt,
           row.updatedAt,
@@ -317,32 +413,71 @@ class CreativeRepository {
     );
   }
 
-  Future<void> save(CreativeDocument document) => _serialize(
-    () => db.transaction(() async {
-      // Lazily capture the last clean version on the first edit after upgrading.
-      await _clock();
-      final clean = await db
-          .customSelect(
-            'SELECT c.version,j.content FROM creative_clock c JOIN journals j ON j.id=c.id LEFT JOIN creative_base b ON b.id=c.id AND b.version=c.version WHERE c.id=? AND c.dirty=0 AND b.id IS NULL',
-            variables: [Variable.withString(document.id)],
-          )
-          .getSingleOrNull();
-      if (clean != null) {
-        final data = await (await _getCipher()).open(
-          document.id,
-          clean.read<String>('content'),
-        );
-        await _JournalBase.write(
-          this,
-          document.id,
-          clean.read<int>('version'),
-          document.withData(data),
-        );
-      }
-      await _write(document);
-      await _dirty(document.id, false);
-    }),
+  Future<void> _historyTable() => db.customStatement(
+    'CREATE TABLE IF NOT EXISTS creative_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
   );
+  Future<String> _fingerprint(CreativeDocument d) async => base64Encode(
+    (await Sha256().hash(
+      utf8.encode(jsonEncode({...d.data}..remove('revisions'))),
+    )).bytes,
+  );
+
+  Future<JournalMap?> loadHistory(CreativeDocument document) async {
+    await flush();
+    await _historyTable();
+    final row = await db
+        .customSelect(
+          'SELECT payload FROM creative_history WHERE id=?',
+          variables: [Variable.withString(document.id)],
+        )
+        .getSingleOrNull();
+    if (row == null) return null;
+    final data = await (await _getCipher()).open(
+      'history/${document.id}',
+      row.read<String>('payload'),
+    );
+    // A replacement from sync or a duplicate must never inherit stale edits.
+    return data['base'] == await _fingerprint(document) ? data : null;
+  }
+
+  Future<void> save(CreativeDocument document, {JournalMap? history}) =>
+      _serialize(
+        () => db.transaction(() async {
+          // Lazily capture the last clean version on the first edit after upgrading.
+          await _clock();
+          final clean = await db
+              .customSelect(
+                'SELECT c.version,j.content FROM creative_clock c JOIN journals j ON j.id=c.id LEFT JOIN creative_base b ON b.id=c.id AND b.version=c.version WHERE c.id=? AND c.dirty=0 AND b.id IS NULL',
+                variables: [Variable.withString(document.id)],
+              )
+              .getSingleOrNull();
+          if (clean != null) {
+            final data = await (await _getCipher()).open(
+              document.id,
+              clean.read<String>('content'),
+            );
+            await _JournalBase.write(
+              this,
+              document.id,
+              clean.read<int>('version'),
+              document.withData(data),
+            );
+          }
+          if (history != null && !document.isNote) {
+            await _historyTable();
+            final payload = await (await _getCipher()).seal(
+              'history/${document.id}',
+              {...history, 'base': await _fingerprint(document)},
+            );
+            await db.customStatement(
+              'INSERT OR REPLACE INTO creative_history(id,payload) VALUES(?,?)',
+              [document.id, payload],
+            );
+          }
+          await _write(document);
+          await _dirty(document.id, false);
+        }),
+      );
   Future<void> _write(CreativeDocument document) async {
     final cipher = await _getCipher();
     final content = await cipher.seal(document.id, document.data);

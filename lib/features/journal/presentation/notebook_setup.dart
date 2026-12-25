@@ -76,7 +76,7 @@ class BookSetup {
       pattern = 'Marble';
   int color = bookColors.first, tint = paperColors.first;
   double longSide = 660;
-  bool landscape = false;
+  bool landscape = false, autoLines = false;
   Uint8List? image;
   JournalMap page() {
     final p = newJournalPage()
@@ -86,7 +86,8 @@ class BookSetup {
         'landscape': landscape,
         'infinite': layout == 'Infinite',
         'size': size,
-        'longSide': longSide,
+        if (size != 'Device') 'longSide': longSide,
+        if (paper == 'Lined' && autoLines) 'autoLines': true,
         'binding': binding,
       });
     if (template != 'Blank') {
@@ -424,11 +425,12 @@ class _NotebookSetupState extends State<NotebookSetup> {
                           Orientation.landscape;
                     }
                   }),
-                  choices(
-                    ['Portrait', 'Landscape'],
-                    c.landscape ? 'Landscape' : 'Portrait',
-                    (v) => c.landscape = v == 'Landscape',
-                  ),
+                  if (c.size != 'Device')
+                    choices(
+                      ['Portrait', 'Landscape'],
+                      c.landscape ? 'Landscape' : 'Portrait',
+                      (v) => c.landscape = v == 'Landscape',
+                    ),
                   label('Book'),
                   choices(
                     ['Plain', 'Spiral', 'Spread'],
@@ -444,6 +446,12 @@ class _NotebookSetupState extends State<NotebookSetup> {
                   c.paper,
                   (v) => c.paper = v,
                 ),
+                if (c.paper == 'Lined')
+                  SwitchListTile(
+                    title: const Text('Auto layout on lines'),
+                    value: c.autoLines,
+                    onChanged: (v) => setState(() => c.autoLines = v),
+                  ),
               ],
             ],
           ),

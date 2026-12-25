@@ -58,7 +58,12 @@ Future<CreativeDocument Function()> openJournal(
 }
 
 Future<void> press(WidgetTester t, String tooltip) async {
-  final target = find.byTooltip(tooltip);
+  var target = find.byTooltip(tooltip);
+  if(target.evaluate().isEmpty){
+    await t.tap(find.byTooltip('Tools'));
+    await t.pumpAndSettle();
+    target=find.byKey(ValueKey('tool-option-$tooltip'));
+  }
   await t.ensureVisible(target);
   await t.pumpAndSettle();
   expect(target.hitTestable(), findsOneWidget, reason: tooltip);
@@ -226,6 +231,10 @@ void main() {
       expect(ink(current).last['pattern'], 'Stars');
       expect(ink(current).last['points'], hasLength(2));
       await press(t, 'Eraser');
+      await press(t, 'Eraser settings');
+      await t.tap(find.text('Stroke'));
+      await t.pumpAndSettle();
+      await press(t, 'Close settings');
       final a = await t.startGesture(center);
       final b = await t.startGesture(center + const Offset(50, 0));
       await t.pump();
