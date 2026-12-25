@@ -43,5 +43,6 @@ flutter {
 }
 
 dependencies {
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

@@ -5,7 +5,8 @@ IconData _toolIcon(String name) => switch (name) {
   'Ball Pen' => Icons.edit_rounded,
   'Brush Pen' => Icons.brush_outlined,
   'Pencil' => Icons.create_outlined,
-  'Marker' => Icons.border_color_outlined,
+  'Marker' => Icons.edit_rounded,
+  'Handwriting' => Icons.gesture,
   'Highlighter' => Icons.drive_file_rename_outline_rounded,
   'Stamps' => Icons.auto_awesome_rounded,
   'Tape' => Icons.confirmation_number_outlined,
@@ -97,7 +98,21 @@ class _NibArt extends CustomPainter {
       tip.cubicTo(-7, 7, -1, 10, -4, 14);
       tip.cubicTo(4, 12, 7, 6, 4, 1);
       c.drawPath(tip, color);
-    } else if (name == 'Marker' || name == 'Highlighter') {
+    } else if (name == 'Marker') {
+      c.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(-3, 3, 3, 14),
+          const Radius.circular(3),
+        ),
+        color,
+      );
+      tip
+        ..moveTo(-5, 1)
+        ..lineTo(-3, 7)
+        ..lineTo(3, 7)
+        ..lineTo(5, 1);
+      c.drawLine(const Offset(-5, -4), const Offset(5, -4), edge);
+    } else if (name == 'Highlighter') {
       tip.moveTo(-4, 1);
       tip.lineTo(-6, 5);
       tip.lineTo(-6, 8);
@@ -491,14 +506,16 @@ extension _JournalTools on _CreativeEditorScreenState {
                         selected: true,
                         button: true,
                         child: IconButton(
-                          tooltip: _mode == 'Draw'
+                          tooltip: _mode == 'Draw' && _pen != 'Handwriting'
                               ? '$name settings'
                               : 'Active tool · $name',
                           style: IconButton.styleFrom(
                             backgroundColor: homeHighlight,
                             minimumSize: const Size.square(46),
                           ),
-                          onPressed: _mode == 'Draw' ? _openNib : _toggleCanvas,
+                          onPressed: _mode == 'Draw' && _pen != 'Handwriting'
+                              ? _openNib
+                              : _toggleCanvas,
                           icon: _nibIcon(name, Color(_nib.ink), active: true),
                         ),
                       ),
@@ -824,11 +841,36 @@ extension _JournalTools on _CreativeEditorScreenState {
                     ),
                 ],
               ),
-            if (name == 'Eraser')
-              const Text(
-                'Swipe across ink, stamps or tape to erase whole strokes.',
-                style: TextStyle(color: hdsInk),
+            if (name == 'Eraser') ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final mode in ['Partial', 'Stroke', 'Object'])
+                    ChoiceChip(
+                      label: Text(mode),
+                      selected: b.eraseMode == mode,
+                      onSelected: (_) => edit(() => b.eraseMode = mode),
+                    ),
+                ],
               ),
+              if (b.eraseMode != 'Object')
+                toggle(
+                  'Highlighter only',
+                  b.onlyHighlight,
+                  (v) => edit(() => b.onlyHighlight = v),
+                ),
+              Center(
+                child: Container(
+                  height: b.width,
+                  width: b.width,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: homeHighlight, width: 2),
+                  ),
+                ),
+              ),
+            ],
             if (name != 'Eraser')
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1014,80 +1056,64 @@ extension _JournalTools on _CreativeEditorScreenState {
   Widget _drawingBar() {
     final b = _nib;
     final current = Color(b.ink);
-    final family = _nibs.contains(_pen);
     return Material(
       key: const ValueKey('journal-toolbar'),
       color: homeGlass,
-      child: LayoutBuilder(
-        builder: (c, box) {
-          final roomy = box.maxWidth >= 540;
-          final available = box.maxWidth;
-          final choices = [
-            if (!family) _lastNib,
-            if (_pen != 'Highlighter') 'Highlighter',
-            if (_pen != 'Stamps') 'Stamps',
-            if (_pen != 'Tape') 'Tape',
-            if (_pen != 'Eraser') 'Eraser',
-            if (_pen != 'Shapes') 'Shapes',
-            for (final name in _nibs)
-              if (_pen != name && (family || _lastNib != name)) name,
-          ];
-          return SizedBox(
-            height: 56,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (available >= 350)
+      child: Row(
+        children: [
+          Expanded(
+            child: Center(
+              child: _StudioStrip(
+                controls: [
                   IconButton(
                     tooltip: 'Object',
                     icon: const Icon(Icons.highlight_alt, color: hdsInk),
                     onPressed: () => _switchTool('Object'),
                   ),
-                if (roomy)
-                  IconButton(
-                    tooltip: 'Type',
-                    icon: const Icon(Icons.text_fields, color: hdsInk),
-                    onPressed: () => _switchTool('Type'),
-                  ),
-                Semantics(
-                  selected: true,
-                  button: true,
-                  child: Tooltip(
-                    message: '$_pen settings',
-                    child: Material(
-                      color: homeHighlight,
-                      borderRadius: BorderRadius.circular(14),
-                      child: InkWell(
+                  Semantics(
+                    selected: true,
+                    button: true,
+                    child: Tooltip(
+                      message: '$_pen settings',
+                      child: Material(
+                        color: homeHighlight,
                         borderRadius: BorderRadius.circular(14),
-                        onTap: _openNib,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: SizedBox(
-                            height: 46,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _nibIcon(_pen, current, active: true, size: 29),
-                                const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 18,
-                                  color: homeBackground,
-                                ),
-                              ],
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _openNib,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: SizedBox(
+                              height: 46,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _nibIcon(
+                                    _pen,
+                                    current,
+                                    active: true,
+                                    size: 29,
+                                  ),
+                                  const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 18,
+                                    color: homeBackground,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                if (_pen != 'Eraser')
-                  IconButton(
-                    tooltip: 'Ink',
-                    onPressed: _inkPicker,
-                    icon: _swatch(b.ink),
-                  ),
-                if (available >= 460)
+                  if (_pen != 'Eraser')
+                    IconButton(
+                      tooltip: 'Ink',
+                      onPressed: _inkPicker,
+                      icon: _swatch(b.ink),
+                    ),
+
                   IconButton(
                     tooltip: 'Thickness',
                     onPressed: () => _quickWidths(b),
@@ -1107,70 +1133,22 @@ extension _JournalTools on _CreativeEditorScreenState {
                       ],
                     ),
                   ),
-                const SizedBox(
-                  height: 26,
-                  child: VerticalDivider(color: hdsLine, width: 8),
-                ),
-                Flexible(
-                  child: _StudioStrip(
-                    key: ValueKey('nibs-$_pen'),
-                    cellWidth: 48,
-                    controls: [
-                      for (final name in choices)
-                        IconButton(
-                          tooltip: name,
-                          icon: _nibIcon(name, Color(_nibFor(name).ink)),
-                          onPressed: () => _switchTool(name),
-                        ),
-                      if (!roomy)
-                        IconButton(
-                          tooltip: 'Type',
-                          icon: const Icon(Icons.text_fields, color: hdsInk),
-                          onPressed: () => _switchTool('Type'),
-                        ),
-                      if (available < 350)
-                        IconButton(
-                          tooltip: 'Object',
-                          icon: const Icon(Icons.highlight_alt, color: hdsInk),
-                          onPressed: () => _switchTool('Object'),
-                        ),
-                      IconButton(
-                        tooltip: 'Zoom / Pan',
-                        icon: const Icon(
-                          Icons.pan_tool_outlined,
-                          color: hdsInk,
-                        ),
-                        onPressed: () => _switchTool('Pan'),
-                      ),
-                      if (available >= 680 && _pen != 'Eraser')
-                        for (final value in _inkPalette.take(6))
-                          IconButton(
-                            tooltip:
-                                'Ink #${value.toRadixString(16).substring(2)}',
-                            icon: _swatch(
-                              value,
-                              size: 22,
-                              selected: b.ink == value,
-                            ),
-                            onPressed: () => _refreshTools(() => b.ink = value),
-                          ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Tools',
-                  onPressed: _moreTools,
-                  icon: Icon(
-                    _ruler
-                        ? Icons.straighten
-                        : Icons.expand_circle_down_outlined,
-                    color: _ruler ? homeHighlight : hdsInk,
-                  ),
-                ),
-              ],
+                  if (_ruler)
+                    IconButton(
+                      tooltip: 'Turn off ruler',
+                      onPressed: () => _refreshTools(() => _ruler = false),
+                      icon: const Icon(Icons.straighten, color: homeHighlight),
+                    ),
+                ],
+              ),
             ),
-          );
-        },
+          ),
+          IconButton(
+            tooltip: 'Tools',
+            onPressed: _moreTools,
+            icon: const Icon(Icons.expand_circle_down_outlined, color: hdsInk),
+          ),
+        ],
       ),
     );
   }

@@ -33,6 +33,8 @@ class _Nib {
     'Highlighter' || 'Brush Pen' || 'Marker' => 64,
     _ => 24,
   };
+  String eraseMode = "Partial";
+  bool onlyHighlight = false;
   bool darkPaper = false;
   int? _chosen;
   set ink(int value) => _chosen = value;
@@ -61,6 +63,10 @@ class _Nib {
   bool get variable => name == 'Fountain Pen' || name == 'Brush Pen';
   JournalMap style() => {
     'tool': name,
+    if (name == 'Eraser') ...{
+      'eraseMode': eraseMode,
+      'onlyHighlight': onlyHighlight,
+    },
     'smooth': true,
     if (name == 'Shapes') ...{'shape': shape, 'snap': snap, 'solid': filled},
     if (darkPaper && name == 'Highlighter') 'lighten': true,
@@ -68,6 +74,7 @@ class _Nib {
     'width': width,
     'highlight': name == 'Highlighter',
     if (variable) ...{
+      'nibVersion': 2,
       'sharpness': sharpness,
       'sensitivity': sensitivity,
       if (name == 'Fountain Pen') 'flatness': flatness,
@@ -102,6 +109,7 @@ class _LiveInk extends ChangeNotifier {
   JournalMap style = {};
   final points = <Offset>[];
   final pressure = <double>[];
+  final times = <int>[];
   final erased = <String>{};
   void clear() {
     if (pointer == null) return;
@@ -110,6 +118,7 @@ class _LiveInk extends ChangeNotifier {
     points.clear();
     pressure.clear();
     erased.clear();
+    times.clear();
     notifyListeners();
   }
 
@@ -124,36 +133,31 @@ class _LiveInk extends ChangeNotifier {
     }
     if (style['tool'] == 'Eraser') {
       final previous = points.lastOrNull ?? point;
-      final n = math.max(
-        1,
-        ((point - previous).distance /
-                math.max(2, _number(style, 'width', 26) * .35))
-            .ceil(),
-      );
-      for (var i = 1; i <= n; i++) {
-        final p = Offset.lerp(previous, point, i / n)!;
-        for (final s in strokes.reversed) {
-          if ((hideTape && s['tool'] == 'Tape') || erased.contains(s['id'])) {
+      if (style['eraseMode'] != 'Object') {
+        final radius = _number(style, 'width', 26) / 2;
+        for (final stroke in strokes) {
+          if ((style['onlyHighlight'] == true &&
+                  stroke['tool'] != 'Highlighter' &&
+                  stroke['highlight'] != true) ||
+              (hideTape && stroke['tool'] == 'Tape') ||
+              erased.contains(stroke['id'])) {
             continue;
           }
-          final r = (_number(style, 'width', 26) + _number(s, 'width', 4)) * .5;
-          Offset? a;
-          for (final sample in s['points'] as List) {
-            final b = _sample(sample);
-            if (_distance2(p, a ?? b, b) <= r * r) {
-              erased.add(s['id'] as String);
-              break;
-            }
-            a = b;
+          if (_inkHit(stroke, previous, point, radius)) {
+            erased.add(stroke['id'] as String);
           }
         }
       }
-      points.clear();
+      if (points.length >= 2 &&
+          _distance2(previous, points[points.length - 2], point) < .025) {
+        points.removeLast();
+      }
     }
     if (straight && points.length == 2) {
       points.removeLast();
       if (pressure.isNotEmpty) pressure.removeLast();
     }
+    if (style['tool'] == 'Handwriting') times.add(e.timeStamp.inMilliseconds);
     points.add(point);
     if (style.containsKey('sensitivity') &&
         e.kind == PointerDeviceKind.stylus &&
@@ -198,6 +202,18 @@ void _ribbon(
   final sensitivity = _number(s, 'sensitivity', .68);
   final flatness = _number(s, 'flatness', 0);
   final brush = s['tool'] == 'Brush Pen';
+  final modern = s['nibVersion'] == 2;
+  if (modern && pts.length == 2) {
+    pts = [
+      for (int i = 0; i <= 12; i++) Offset.lerp(pts.first, pts.last, i / 12)!,
+    ];
+    if (pressure.length == 2) {
+      pressure = [
+        for (int i = 0; i <= 12; i++)
+          pressure.first + (pressure.last - pressure.first) * i / 12,
+      ];
+    }
+  }
   final left = <Offset>[], right = <Offset>[];
   final w = paint.strokeWidth * .5;
   double last = w;
@@ -219,7 +235,29 @@ void _ribbon(
     final radius =
         w * (1 + sensitivity * (force - .5) * (brush ? 1.8 : 1.45)) * angle;
     last = i == 0 ? radius : last * .46 + radius * .54;
-    final delta = normal * math.max(.12, last * edge);
+    var half = last * edge;
+    if (modern) {
+      final u = i / (pts.length - 1);
+      if (brush) {
+        final belly = math.pow(math.sin(math.pi * u).abs(), .64).toDouble();
+        final load = .90 + sensitivity * (force - .46);
+        half =
+            (w + .34) *
+            (.08 + 1.46 * belly) *
+            load.clamp(.28, 1.4) *
+            (1.12 - .32 * u);
+        half *= 1 - sharp * .8 * (1 - belly);
+      } else {
+        final slant = (normal.dx * .84 - normal.dy * .54).abs();
+        half =
+            (w + .14) *
+            (.31 + .94 * slant) *
+            (1 + sensitivity * (force - .5)) *
+            (1 - .8 * flatness * (1 - slant)) *
+            (1 - sharp * .38 * (1 - taper));
+      }
+    }
+    final delta = normal * math.max(.09, half);
     left.add(pts[i] + delta);
     right.add(pts[i] - delta);
   }
@@ -237,6 +275,26 @@ void _ribbon(
   }
   ribbon.lineTo(reverse.last.dx, reverse.last.dy);
   c.drawPath(ribbon..close(), paint);
+  if (modern && brush && left.length > 2) {
+    final hairs = Paint()
+      ..color = paint.color.withValues(alpha: .52)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = (w * .14).clamp(.24, 1.2);
+    for (final side in [-1, 1]) {
+      final strand = <Offset>[];
+      for (var i = 1; i < left.length - 1; i++) {
+        final u = i / (left.length - 1);
+        final off = (left[i] - right[i]) * .5;
+        strand.add(
+          (left[i] + right[i]) * .5 +
+              off * side.toDouble() * (1.12 + .12 * math.sin(u * 8 + side)),
+        );
+      }
+      c.drawPath(_inkPath(strand), hairs);
+    }
+    return;
+  }
   for (final i in [0, left.length - 1]) {
     c.drawCircle(
       (left[i] + right[i]) * .5,
@@ -396,7 +454,13 @@ void _pattern(
   );
 }
 
-void _drawInk(Canvas c, List<Offset> pts, List<double> pressure, JournalMap s) {
+void _drawInk(
+  Canvas c,
+  List<Offset> pts,
+  List<double> pressure,
+  JournalMap s, {
+  bool isolated = false,
+}) {
   if (pts.isEmpty) return;
   final name = s['tool'];
   final width = _number(s, 'width', 4).clamp(.25, 256.0);
@@ -456,7 +520,7 @@ void _drawInk(Canvas c, List<Offset> pts, List<double> pressure, JournalMap s) {
     paint.color = color.withValues(
       alpha: _number(s, 'opacity', .35).clamp(.06, 1.0),
     );
-    if (s['opacity'] != null) {
+    if (!isolated && s['opacity'] != null) {
       paint.blendMode = s['lighten'] == true
           ? BlendMode.screen
           : BlendMode.multiply;
@@ -536,18 +600,9 @@ class _StrokePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(origin.dx, origin.dy);
+    final viewport = canvas.getLocalClipBounds();
     for (final stroke in strokes) {
-      if (eraser?.erased.contains(stroke['id']) == true) continue;
-      final raw = stroke['points'] as List;
-      _drawInk(
-        canvas,
-        [for (final p in raw) _sample(p)],
-        [
-          for (final p in raw)
-            if (p.length >= 3) (p[2] as num) / 255,
-        ],
-        stroke,
-      );
+      _paintStroke(canvas, stroke, eraser, viewport);
     }
     canvas.restore();
   }
@@ -572,4 +627,29 @@ class _LivePainter extends CustomPainter {
   @override
   bool shouldRepaint(_LivePainter old) =>
       live != old.live || old.origin != origin;
+}
+
+bool _touchesObject(JournalMap obj, List<Offset> points, double r) {
+  if (obj['locked'] == true) return false;
+  final rect = Rect.fromLTWH(
+    _number(obj, 'x', 0),
+    _number(obj, 'y', 0),
+    _number(obj, 'w', 100),
+    _number(obj, 'h', 100),
+  );
+  final angle = -_number(obj, 'rotation', 0);
+  final c = math.cos(angle), s = math.sin(angle);
+  Offset? last;
+  for (final value in points) {
+    final v = value - rect.center;
+    final p = rect.center + Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+    final n = last == null ? 1 : math.max(1, ((last - p).distance / r).ceil());
+    for (var i = 1; i <= n; i++) {
+      if (rect.inflate(r).contains(Offset.lerp(last ?? p, p, i / n)!)) {
+        return true;
+      }
+    }
+    last = p;
+  }
+  return false;
 }

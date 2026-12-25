@@ -57,6 +57,8 @@ class CreativeDocument {
   CreativeDocument(this.id, this.createdAt, this.updatedAt, JournalMap data)
     : data = copyJournalMap(data);
 
+  // The caller transfers a freshly decoded or copy-on-write tree.
+  CreativeDocument.owned(this.id,this.createdAt,this.updatedAt,this.data);
   final String id;
   final DateTime createdAt;
   final DateTime updatedAt;
