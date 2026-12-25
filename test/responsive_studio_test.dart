@@ -177,7 +177,8 @@ void main() {
         await t.pumpAndSettle();
         final toolbar = find.byKey(const ValueKey('journal-toolbar'));
         expect(toolbar, findsOneWidget);
-        expect(find.byTooltip('Quick Note'), findsOneWidget);
+        expect(find.byTooltip('Tools'), findsOneWidget);
+        expect(find.text('Quick Note'), findsNothing);
         await t.tap(find.text('Draw'));
         await t.pumpAndSettle();
         expect(toolbar, findsOneWidget);

@@ -222,6 +222,10 @@ class CreativeRepository {
   }
 
   Future<void> removeMedia(String owner) async {
+    await _historyTable();
+    await db.customStatement('DELETE FROM creative_history WHERE id=?', [
+      owner,
+    ]);
     await _mediaTable();
     await db.customStatement('DELETE FROM creative_assets_v1 WHERE owner=?', [
       owner,
@@ -317,32 +321,71 @@ class CreativeRepository {
     );
   }
 
-  Future<void> save(CreativeDocument document) => _serialize(
-    () => db.transaction(() async {
-      // Lazily capture the last clean version on the first edit after upgrading.
-      await _clock();
-      final clean = await db
-          .customSelect(
-            'SELECT c.version,j.content FROM creative_clock c JOIN journals j ON j.id=c.id LEFT JOIN creative_base b ON b.id=c.id AND b.version=c.version WHERE c.id=? AND c.dirty=0 AND b.id IS NULL',
-            variables: [Variable.withString(document.id)],
-          )
-          .getSingleOrNull();
-      if (clean != null) {
-        final data = await (await _getCipher()).open(
-          document.id,
-          clean.read<String>('content'),
-        );
-        await _JournalBase.write(
-          this,
-          document.id,
-          clean.read<int>('version'),
-          document.withData(data),
-        );
-      }
-      await _write(document);
-      await _dirty(document.id, false);
-    }),
+  Future<void> _historyTable() => db.customStatement(
+    'CREATE TABLE IF NOT EXISTS creative_history(id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
   );
+  Future<String> _fingerprint(CreativeDocument d) async => base64Encode(
+    (await Sha256().hash(
+      utf8.encode(jsonEncode({...d.data}..remove('revisions'))),
+    )).bytes,
+  );
+
+  Future<JournalMap?> loadHistory(CreativeDocument document) async {
+    await flush();
+    await _historyTable();
+    final row = await db
+        .customSelect(
+          'SELECT payload FROM creative_history WHERE id=?',
+          variables: [Variable.withString(document.id)],
+        )
+        .getSingleOrNull();
+    if (row == null) return null;
+    final data = await (await _getCipher()).open(
+      'history/${document.id}',
+      row.read<String>('payload'),
+    );
+    // A replacement from sync or a duplicate must never inherit stale edits.
+    return data['base'] == await _fingerprint(document) ? data : null;
+  }
+
+  Future<void> save(CreativeDocument document, {JournalMap? history}) =>
+      _serialize(
+        () => db.transaction(() async {
+          // Lazily capture the last clean version on the first edit after upgrading.
+          await _clock();
+          final clean = await db
+              .customSelect(
+                'SELECT c.version,j.content FROM creative_clock c JOIN journals j ON j.id=c.id LEFT JOIN creative_base b ON b.id=c.id AND b.version=c.version WHERE c.id=? AND c.dirty=0 AND b.id IS NULL',
+                variables: [Variable.withString(document.id)],
+              )
+              .getSingleOrNull();
+          if (clean != null) {
+            final data = await (await _getCipher()).open(
+              document.id,
+              clean.read<String>('content'),
+            );
+            await _JournalBase.write(
+              this,
+              document.id,
+              clean.read<int>('version'),
+              document.withData(data),
+            );
+          }
+          if (history != null && !document.isNote) {
+            await _historyTable();
+            final payload = await (await _getCipher()).seal(
+              'history/${document.id}',
+              {...history, 'base': await _fingerprint(document)},
+            );
+            await db.customStatement(
+              'INSERT OR REPLACE INTO creative_history(id,payload) VALUES(?,?)',
+              [document.id, payload],
+            );
+          }
+          await _write(document);
+          await _dirty(document.id, false);
+        }),
+      );
   Future<void> _write(CreativeDocument document) async {
     final cipher = await _getCipher();
     final content = await cipher.seal(document.id, document.data);

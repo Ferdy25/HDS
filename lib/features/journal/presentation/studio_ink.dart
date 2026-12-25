@@ -33,6 +33,8 @@ class _Nib {
     'Highlighter' || 'Brush Pen' || 'Marker' => 64,
     _ => 24,
   };
+  String eraseMode = "Partial";
+  bool onlyHighlight = false;
   bool darkPaper = false;
   int? _chosen;
   set ink(int value) => _chosen = value;
@@ -61,6 +63,10 @@ class _Nib {
   bool get variable => name == 'Fountain Pen' || name == 'Brush Pen';
   JournalMap style() => {
     'tool': name,
+    if (name == 'Eraser') ...{
+      'eraseMode': eraseMode,
+      'onlyHighlight': onlyHighlight,
+    },
     'smooth': true,
     if (name == 'Shapes') ...{'shape': shape, 'snap': snap, 'solid': filled},
     if (darkPaper && name == 'Highlighter') 'lighten': true,
@@ -102,6 +108,7 @@ class _LiveInk extends ChangeNotifier {
   JournalMap style = {};
   final points = <Offset>[];
   final pressure = <double>[];
+  final times = <int>[];
   final erased = <String>{};
   void clear() {
     if (pointer == null) return;
@@ -110,6 +117,7 @@ class _LiveInk extends ChangeNotifier {
     points.clear();
     pressure.clear();
     erased.clear();
+    times.clear();
     notifyListeners();
   }
 
@@ -133,6 +141,12 @@ class _LiveInk extends ChangeNotifier {
       for (var i = 1; i <= n; i++) {
         final p = Offset.lerp(previous, point, i / n)!;
         for (final s in strokes.reversed) {
+          if (style['eraseMode'] == 'Object' ||
+              (style['onlyHighlight'] == true &&
+                  s['tool'] != 'Highlighter' &&
+                  s['highlight'] != true)) {
+            continue;
+          }
           if ((hideTape && s['tool'] == 'Tape') || erased.contains(s['id'])) {
             continue;
           }
@@ -148,12 +162,12 @@ class _LiveInk extends ChangeNotifier {
           }
         }
       }
-      points.clear();
     }
     if (straight && points.length == 2) {
       points.removeLast();
       if (pressure.isNotEmpty) pressure.removeLast();
     }
+    if (style['tool'] == 'Handwriting') times.add(e.timeStamp.inMilliseconds);
     points.add(point);
     if (style.containsKey('sensitivity') &&
         e.kind == PointerDeviceKind.stylus &&
@@ -537,7 +551,37 @@ class _StrokePainter extends CustomPainter {
     canvas.save();
     canvas.translate(origin.dx, origin.dy);
     for (final stroke in strokes) {
-      if (eraser?.erased.contains(stroke['id']) == true) continue;
+      final hit = eraser?.erased.contains(stroke['id']) == true;
+      if (hit && eraser!.style['eraseMode'] != 'Partial') continue;
+      final masks = stroke['cuts'] as List?;
+      final cut = hit || masks != null;
+      if (cut) {
+        canvas.save();
+        final areas = Path();
+        if (masks != null) {
+          for (final mask in masks) {
+            _sweep(
+              areas,
+              (mask['points'] as List).map((p) => _sample(p)),
+              (mask['r'] as num).toDouble(),
+            );
+          }
+        }
+        if (hit) {
+          _sweep(
+            areas,
+            eraser!.points,
+            _number(eraser!.style, 'width', 26) / 2,
+          );
+        }
+        canvas.clipPath(
+          Path.combine(
+            PathOperation.difference,
+            Path()..addRect(canvas.getLocalClipBounds().inflate(2)),
+            areas,
+          ),
+        );
+      }
       final raw = stroke['points'] as List;
       _drawInk(
         canvas,
@@ -548,6 +592,7 @@ class _StrokePainter extends CustomPainter {
         ],
         stroke,
       );
+      if (cut) canvas.restore();
     }
     canvas.restore();
   }
@@ -572,4 +617,44 @@ class _LivePainter extends CustomPainter {
   @override
   bool shouldRepaint(_LivePainter old) =>
       live != old.live || old.origin != origin;
+}
+
+// Clip only the affected ink. This also works with multiply highlighters,
+// variable-width nibs, images underneath, and strokes drawn afterwards.
+void _sweep(Path path, Iterable<Offset> points, double radius) {
+  Offset? last;
+  for (final p in points) {
+    path.addOval(Rect.fromCircle(center: p, radius: radius));
+    if (last != null && last != p) {
+      final delta = p - last;
+      final n = Offset(-delta.dy, delta.dx) * (radius / delta.distance);
+      path.addPolygon([last - n, p - n, p + n, last + n], true);
+    }
+    last = p;
+  }
+}
+
+bool _touchesObject(JournalMap obj, List<Offset> points, double r) {
+  if (obj['locked'] == true) return false;
+  final rect = Rect.fromLTWH(
+    _number(obj, 'x', 0),
+    _number(obj, 'y', 0),
+    _number(obj, 'w', 100),
+    _number(obj, 'h', 100),
+  );
+  final angle = -_number(obj, 'rotation', 0);
+  final c = math.cos(angle), s = math.sin(angle);
+  Offset? last;
+  for (final value in points) {
+    final v = value - rect.center;
+    final p = rect.center + Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+    final n = last == null ? 1 : math.max(1, ((last - p).distance / r).ceil());
+    for (var i = 1; i <= n; i++) {
+      if (rect.inflate(r).contains(Offset.lerp(last ?? p, p, i / n)!)) {
+        return true;
+      }
+    }
+    last = p;
+  }
+  return false;
 }

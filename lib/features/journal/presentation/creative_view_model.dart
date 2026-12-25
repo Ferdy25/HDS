@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/edit_history.dart';
 import '../data/creative_repository.dart';
 import '../domain/creative_document.dart';
 
@@ -28,8 +29,36 @@ class CreativeEditorState {
 class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   CreativeEditorViewModel(this.initial);
   final CreativeDocument initial;
-  final _undo = <JournalMap>[];
-  final _redo = <JournalMap>[];
+  final _history = EditHistory();
+  late final Future<void> _loaded;
+  Future<void> get historyReady => _loaded;
+  Future<void> _load() async {
+    if (initial.isNote) return;
+    try {
+      final saved = await _repository.loadHistory(initial);
+      if (saved == null) return;
+      if (_dirtyDocument == null && _generation == 0) {
+        _history.restore(saved);
+      } else {
+        _history.prepend(saved);
+      }
+      if (_disposed) return;
+      state = CreativeEditorState(
+        state.document,
+        state.status,
+        _history.canUndo,
+        _history.canRedo,
+      );
+    } catch (_) {
+      // An unreadable optional history never blocks access to the journal.
+    }
+  }
+
+  Future<void> _save(CreativeDocument doc) async {
+    final history = doc.isNote ? null : _history.export();
+    await _repository.save(doc, history: history);
+  }
+
   JournalMap? _gestureBase;
   Timer? _timer;
   int _generation = 0;
@@ -41,13 +70,16 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   CreativeEditorState build() {
     _repository = ref.watch(creativeRepositoryProvider);
     _repository.editing.add(initial.id);
+    _loaded = _load();
     ref.onDispose(() {
       _repository.editing.remove(initial.id);
       _disposed = true;
       _timer?.cancel();
       final pending = _dirtyDocument;
       if (pending != null) {
-        unawaited(_repository.save(pending).catchError((Object _) {}));
+        unawaited(
+          _loaded.then((_) => _save(pending)).catchError((Object _) {}),
+        );
       }
     });
     return CreativeEditorState(initial, 'Saved', false, false);
@@ -59,8 +91,8 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     state = CreativeEditorState(
       next,
       status,
-      _undo.isNotEmpty,
-      _redo.isNotEmpty,
+      _history.canUndo,
+      _history.canRedo,
     );
   }
 
@@ -84,11 +116,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void _checkpoint(JournalMap previous, JournalMap next) {
-    _undo.add(journalSnapshot(previous));
-    if (_undo.length > 40) {
-      _undo.removeAt(0);
-    }
-    _redo.clear();
+    _history.record(previous, next);
     _remember(previous, next);
   }
 
@@ -131,22 +159,16 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void undo() {
-    if (_undo.isEmpty) {
-      return;
-    }
-    _redo.add(state.document.snapshot());
-    final next = _undo.removeLast();
+    if (!_history.canUndo) return;
+    final next = _history.apply(state.document.data, forward: false);
     next['revisions'] = state.document.revisions;
     _publish(next, 'Saving…');
     _schedule();
   }
 
   void redo() {
-    if (_redo.isEmpty) {
-      return;
-    }
-    _undo.add(state.document.snapshot());
-    final next = _redo.removeLast();
+    if (!_history.canRedo) return;
+    final next = _history.apply(state.document.data, forward: true);
     next['revisions'] = state.document.revisions;
     _publish(next, 'Saving…');
     _schedule();
@@ -206,16 +228,17 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     _timer?.cancel();
     final generation = ++_generation;
     final doc = state.document;
-    final repository = _repository;
+
     try {
-      await repository.save(doc);
+      await _loaded;
+      await _save(doc);
       if (!_disposed && generation == _generation) {
         _dirtyDocument = null;
         state = CreativeEditorState(
           state.document,
           'Saved',
-          _undo.isNotEmpty,
-          _redo.isNotEmpty,
+          _history.canUndo,
+          _history.canRedo,
         );
       }
       return true;
@@ -224,8 +247,8 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
         state = CreativeEditorState(
           state.document,
           'Save failed — retry',
-          _undo.isNotEmpty,
-          _redo.isNotEmpty,
+          _history.canUndo,
+          _history.canRedo,
         );
       }
       return false;

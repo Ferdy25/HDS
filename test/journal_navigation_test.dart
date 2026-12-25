@@ -67,6 +67,8 @@ void main() {
         expect(find.text('3 / 3'), findsOneWidget);
         await press('Tools');
         expect(find.text('Laser Pointer'), findsOneWidget);
+        await t.ensureVisible(find.text('Fit page'));
+        await t.pumpAndSettle();
         await t.tap(find.text('Fit page'));
         await t.pumpAndSettle();
         await press('All pages');

@@ -222,9 +222,13 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Tools'));
+      await t.pumpAndSettle();
       expect(find.text('Code Note'), findsOneWidget);
       expect(find.text('Import PDF'), findsOneWidget);
-      await t.tap(find.byTooltip('Quick Note'));
+      await t.ensureVisible(find.text('Quick Note'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Quick Note'));
       await t.pumpAndSettle();
       final field = find.byType(TextFormField);
       expect(field, findsOneWidget);

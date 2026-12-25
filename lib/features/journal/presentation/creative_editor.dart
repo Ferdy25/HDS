@@ -1,3 +1,7 @@
+import 'package:flutter/services.dart'
+    show MethodChannel, DefaultSpellCheckService;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+
 import '../../../core/sync/habit_sync_status.dart';
 import 'journal_import.dart';
 
@@ -26,6 +30,8 @@ import 'creative_view_model.dart';
 
 part 'studio_ink.dart';
 part 'studio_tools.dart';
+part 'studio_handwriting.dart';
+part 'studio_page.dart';
 
 const _selectionAccent = Color(0xffbc5400);
 const _ink = Color(0xFF222222);
@@ -240,6 +246,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   _Nib _nibFor(String name) =>
       _nibCache.putIfAbsent(name, () => _Nib(name))..darkPaper = _darkPaper;
   _Nib get _nib => _nibFor(_pen);
+  final _hand = _Handwriting();
   final _liveInk = _LiveInk();
   bool _fullCanvas = false;
   Alignment _compactAnchor = Alignment.topRight;
@@ -271,6 +278,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _hand.reset();
     _liveInk.dispose();
     _title.dispose();
     _counter?.cancel();
@@ -936,8 +944,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         .clamp(32, _infinite ? double.infinity : 1400)
         .toDouble();
     final page = _doc.pages[_pageIndex];
-    final pw = sheetSize(page).width;
-    final ph = sheetSize(page).height;
+    final pw = _sizeOf(page).width;
+    final ph = _sizeOf(page).height;
     _editElement(id, (e) {
       e['w'] = nw;
       if (factor != 1) {
@@ -1073,6 +1081,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     setState(() {
       _pinching = true;
       _liveInk.clear();
+      if (_hand.ids.isNotEmpty) _scheduleWord();
       _moving = null;
       _start = null;
       _focal = null;
@@ -1151,6 +1160,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _activate(int i) {
+    _hand.reset();
     if (i == _page) {
       return;
     }
@@ -1271,7 +1281,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         box.maxWidth / size.width,
         math.max(0.0, box.maxHeight - 10) / size.height,
       );
-      _foldSize = Size(size.width * fit, size.height * fit);
+      _foldSize = page['size'] == 'Device'
+          ? box.biggest
+          : Size(size.width * fit, size.height * fit);
       if (_foldSize.isEmpty) return const SizedBox.shrink();
       final corner = _foldCorner, finger = _foldFinger, target = _foldTarget;
       final fold = corner != null && finger != null
@@ -1340,14 +1352,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               if (fold != null && target != null) ...[
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: PagePreview(doc, doc.pages[target]),
+                    child: PagePreview(doc, doc.pages[target], live: true),
                   ),
                 ),
                 Positioned.fill(
                   child: IgnorePointer(
                     child: ClipPath(
                       clipper: FoldFrontClip(fold),
-                      child: PagePreview(doc, page),
+                      child: PagePreview(doc, page, live: true),
                     ),
                   ),
                 ),
@@ -1594,13 +1606,16 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         itemCount: doc.pages.length,
         itemBuilder: (c, i) => Padding(
           padding: EdgeInsets.symmetric(
-            vertical: _infinite || _fullCanvas ? 0 : 5,
+            vertical:
+                _infinite || _fullCanvas || doc.pages[i]['size'] == 'Device'
+                ? 0
+                : 5,
           ),
           child: i == index
               ? _canvas(doc.pages[i])
               : GestureDetector(
                   onTap: () => _switchPage(i),
-                  child: PagePreview(doc, doc.pages[i]),
+                  child: PagePreview(doc, doc.pages[i], live: true),
                 ),
         ),
       ),
@@ -1634,10 +1649,18 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   Widget _canvas(JournalMap page) {
-    final size = sheetSize(page);
     return LayoutBuilder(
       key: _canvasFrame,
       builder: (c, box) {
+        final device = page['size'] == 'Device' && !_infinite;
+        final typing = _element(_typing);
+        final keyboard =
+            device && typing != null && MediaQuery.viewInsetsOf(c).bottom > 0;
+        if (!keyboard || _deviceArea.width != box.maxWidth) {
+          _deviceArea = box.biggest;
+        }
+        final size = _surface = _deviceSheet(page, _deviceArea);
+        _writingShift = 0;
         if (_infinite) {
           final view = Size(box.maxWidth / _zoom, box.maxHeight / _zoom);
           _pageScale = _zoom;
@@ -1682,16 +1705,33 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         }
         final fit = math.min(
           box.maxWidth / size.width,
-          box.maxHeight / size.height,
+          _deviceArea.height / size.height,
         );
         _placePage(_pageOffset, box.biggest);
         _pageScale = fit * _zoom;
-        final sheet = Center(
-          child: SizedBox(
-            width: size.width * fit,
-            height: size.height * fit,
-            child: FittedBox(
-              child: SizedBox.fromSize(size: size, child: _scene(page)),
+        if (keyboard) {
+          final bottom =
+              (_number(typing, 'y', 0) + _number(typing, 'h', 48)) *
+                  _pageScale +
+              _pageOffset.dy;
+          _writingShift = (bottom + 68 - box.maxHeight).clamp(
+            0.0,
+            math.max(0.0, _deviceArea.height - box.maxHeight + 68),
+          );
+        }
+        final sheet = OverflowBox(
+          alignment: Alignment.topCenter,
+          minWidth: _deviceArea.width,
+          maxWidth: _deviceArea.width,
+          minHeight: _deviceArea.height,
+          maxHeight: _deviceArea.height,
+          child: Center(
+            child: SizedBox(
+              width: size.width * fit,
+              height: size.height * fit,
+              child: FittedBox(
+                child: SizedBox.fromSize(size: size, child: _scene(page)),
+              ),
             ),
           ),
         );
@@ -1708,7 +1748,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   }
                 : null,
             child: Transform(
-              transform: _pageMatrix,
+              transform: Matrix4.translationValues(0, -_writingShift, 0)
+                ..multiply(_pageMatrix),
               child: RepaintBoundary(child: sheet),
             ),
           ),
@@ -1730,7 +1771,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             onTapUp: (d) {
               if (_pinching) return;
               if (_mode == 'Type') {
-                final size = _infinite ? _view : sheetSize(page);
+                final size = _infinite ? _view : _sizeOf(page);
                 final start = Offset(
                   d.localPosition.dx.clamp(
                     0.0,
@@ -1744,7 +1785,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 _newElement(
                   'text',
                   at: _world(start),
-                  extra: {'w': 96.0, 'h': 56.0, 'autoWidth': true},
+                  extra: _textPreset(_world(start)),
                 );
                 setState(() => _typing = _selected);
               } else {
@@ -1806,13 +1847,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 if (_pen == 'Tape' && _seeTape) {
                   setState(() => _seeTape = false);
                 }
+                if (_pen == 'Handwriting') {
+                  _hand.pause?.cancel();
+                  _hand.generation++;
+                }
                 _liveInk.pointer = event.pointer;
                 _liveInk.pageId = page['id'] as String?;
                 _liveInk.style = _nib.style();
-                _liveInk.straight =
-                    _pen == 'Shapes' ||
-                    _nib.straight ||
-                    (_ruler && _pen != 'Eraser');
+                _liveInk.straight = _pen == 'Shapes' || _nib.straight;
                 _sampleInk(event, page);
               },
               onPointerMove: (event) => _sampleInk(event, page),
@@ -1830,6 +1872,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 child: CustomPaint(painter: _LivePainter(_liveInk, origin)),
               ),
             ),
+          if (_ruler && _mode == 'Draw') _straightedge(),
         ],
       ),
     );
@@ -1841,12 +1884,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         _liveInk.pageId != page['id']) {
       return;
     }
-    _liveInk.add(
-      _world(e.localPosition),
-      e,
-      _objects(page, 'strokes'),
-      _seeTape,
-    );
+    final pos = _ruler && _guide.center != null && _pen != 'Eraser'
+        ? _guide.project(e.localPosition, _liveInk.points.isEmpty)
+        : e.localPosition;
+    _liveInk.add(_world(pos), e, _objects(page, 'strokes'), _seeTape);
   }
 
   Future<void> _insertMedia() async {
@@ -1904,7 +1945,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     final box = _canvasFrame.currentContext?.findRenderObject() as RenderBox?;
     if (box != null && box.hasSize && _zoom > 1) {
       final center = _toPage(box.localToGlobal(box.size.center(Offset.zero)));
-      final size = sheetSize(_doc.pages[_pageIndex]);
+      final size = _sizeOf(_doc.pages[_pageIndex]);
       return Offset(
         (center.dx - 100).clamp(0.0, size.width - 200),
         (center.dy - 72).clamp(0.0, size.height - 150),
@@ -2331,7 +2372,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               'Grid',
               'Vintage',
               'Black paper',
-              'Toggle orientation',
+              if (_doc.pages[_pageIndex]['size'] != 'Device')
+                'Toggle orientation',
               'Background color',
             ])
               ListTile(
@@ -2534,14 +2576,39 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         return;
       }
       if (_pen == 'Eraser') {
-        final removed = Set<String>.of(_liveInk.erased);
-        if (removed.isNotEmpty) {
-          _editPage(
-            (page) => _objects(
-              page,
-              'strokes',
-            ).removeWhere((s) => removed.contains(s['id'])),
-          );
+        final radius = _nib.width / 2;
+        if (_nib.eraseMode == 'Object') {
+          final ids = _objects(_doc.pages[_pageIndex], 'elements')
+              .where((obj) => _touchesObject(obj, _liveInk.points, radius))
+              .map((obj) => obj['id'])
+              .toSet();
+          if (ids.isNotEmpty) {
+            _editPage(
+              (page) => _objects(
+                page,
+                'elements',
+              ).removeWhere((obj) => ids.contains(obj['id'])),
+            );
+          }
+        } else if (_liveInk.erased.isNotEmpty) {
+          _editPage((page) {
+            final strokes = _objects(page, 'strokes');
+            if (_nib.eraseMode == 'Stroke') {
+              strokes.removeWhere((s) => _liveInk.erased.contains(s['id']));
+            } else {
+              final mask = {
+                'r': radius,
+                'points': [
+                  for (final p in _liveInk.points) [p.dx, p.dy],
+                ],
+              };
+              for (final s in strokes) {
+                if (_liveInk.erased.contains(s['id'])) {
+                  (s['cuts'] ??= <dynamic>[]).add(mask);
+                }
+              }
+            }
+          });
         }
         return;
       }
@@ -2565,6 +2632,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       }
       final stroke = _liveInk.finish();
       _editPage((page) => _objects(page, 'strokes').add(stroke));
+      if (_pen == 'Handwriting') _queueWord(stroke);
     } finally {
       _liveInk.clear();
     }
@@ -2632,7 +2700,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
 
   Widget _strip(List<Widget> children, {bool navigation = false}) {
     final controls = <Widget>[
-      if (!navigation) ...[
+      if (!navigation && children.isEmpty) ...[
         _tool(
           'Object',
           Icons.highlight_alt,
@@ -2681,6 +2749,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _switchTool(String v) {
+    _hand.reset();
+    if (v == 'Draw' && _pen == 'Handwriting') v = _lastNib;
     setState(() {
       _selected = _typing = null;
       _liveInk.clear();
@@ -2696,6 +2766,49 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   bool _ruler = false;
+  final _guide = _Guide();
+  Size _surface = Size.zero, _deviceArea = Size.zero;
+  double _writingShift = 0;
+  Size _sizeOf(JournalMap p) =>
+      p['size'] == 'Device' && !_surface.isEmpty ? _surface : sheetSize(p);
+  bool get _lined =>
+      _doc.pages[_pageIndex]['paper'] == 'Lined' &&
+      _doc.pages[_pageIndex]['cover'] != true;
+  bool get _autoLines => _lined && _doc.pages[_pageIndex]['autoLines'] == true;
+  double get _lineStep =>
+      _doc.pages[_pageIndex]['tint'] == null && !_infinite ? 24 : 28;
+  String _typeFont = 'Sans';
+  double _typeSize = 23;
+  int? _typeInk;
+  JournalMap _textPreset(Offset at, {String? text}) {
+    final w = math.max(
+      85.0,
+      (_infinite
+              ? _view.width - _origin.dx
+              : _sizeOf(_doc.pages[_pageIndex]).width) -
+          at.dx -
+          3,
+    );
+    final pitch = _lineStep * math.max(1, (_typeSize / _lineStep).ceil());
+    final height = _autoLines ? pitch : _typeSize * 1.25;
+    final y = _autoLines
+        ? (at.dy / _lineStep).round() * _lineStep - 6.0
+        : at.dy;
+    return {
+      'font': _typeFont,
+      'fontSize': _typeSize,
+      if (_typeInk != null) 'ink': _typeInk,
+      'w': _autoLines || text != null ? w : 96.0,
+      'h': height + 19,
+      'autoWidth': !_autoLines && text == null,
+      if (_autoLines) ...{
+        'y': _infinite ? y : math.max(0.0, y),
+        'lineHeight': height / _typeSize,
+        'lineGrid': _lineStep,
+      },
+    };
+  }
+
   bool _seeTape = false;
   final _clock = Stopwatch();
   Timer? _counter;
@@ -2713,91 +2826,146 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   Future<void> _moreTools() async {
-    final list = <(String, IconData, VoidCallback)>[
-      ('Laser Pointer', Icons.gesture, () => _switchTool('Laser Pointer')),
-      (
-        'Ruler',
-        Icons.straighten,
-        () {
-          _switchTool(_lastNib);
-          setState(() => _ruler = !_ruler);
-        },
-      ),
-      (
-        _clock.isRunning ? 'Pause time keeper' : 'Time keeper',
-        Icons.timer_outlined,
-        _timeKeeper,
-      ),
-      ('Fit page', Icons.fit_screen_outlined, () => setState(_resetView)),
-      if (_mode == 'Draw') ...[
-        ('Select objects', Icons.highlight_alt, () => _switchTool('Object')),
-        ('Type on page', Icons.text_fields, () => _switchTool('Type')),
-        ('Move canvas', Icons.pan_tool_outlined, () => _switchTool('Pan')),
+    final groups = <String, List<(String, IconData, VoidCallback)>>{
+      'Tools': [
+        ('Object', Icons.highlight_alt, () => _switchTool('Object')),
+        ('Type', Icons.text_fields, () => _switchTool('Type')),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+          ('Handwriting', Icons.gesture, _prepareWriting),
+        ('Eraser', Icons.auto_fix_normal, () => _switchTool('Eraser')),
+        ('Zoom / Pan', Icons.pan_tool_outlined, () => _switchTool('Pan')),
+        if (_lined)
+          (
+            'Auto layout on lines',
+            Icons.format_line_spacing,
+            () => _editPage((p) => p['autoLines'] = !_autoLines),
+          ),
       ],
-      (
-        'Draw Shape',
-        Icons.category_outlined,
-        () {
-          _switchTool('Shapes');
-          _openNib();
-        },
-      ),
-      ('Sticky Notes', Icons.sticky_note_2_outlined, () => _addText('sticky')),
-      ('Images & video', Icons.photo_library_outlined, _insertMedia),
-      ('Stickers', Icons.emoji_emotions_outlined, () => _chooseObject(true)),
-      for (final name in [..._nibs, 'Highlighter', 'Stamps', 'Tape', 'Eraser'])
-        (name, _toolIcon(name), () => _switchTool(name)),
-      ('Hide toolbar', Icons.fullscreen_rounded, _toggleCanvas),
-    ];
-    final index = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: homeGlass,
-      isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .8,
-        maxWidth: 600,
-      ),
-      builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const Center(
+      'Draw': [
+        for (final name in [
+          ..._nibs,
+          'Highlighter',
+          'Stamps',
+          'Tape',
+          'Shapes',
+          'Laser Pointer',
+        ])
+          (name, _toolIcon(name), () => _switchTool(name)),
+      ],
+      'Insert': [
+        ('Quick Note', Icons.sticky_note_2_outlined, () => _addText('sticky')),
+        ('Code Note', Icons.code, () => _addText('code')),
+        ('Media', Icons.photo_library_outlined, _insertMedia),
+        ('Import PDF', Icons.picture_as_pdf_outlined, _insertPdf),
+        ('My notes', Icons.note_alt_outlined, _insertNote),
+        ('Widgets', Icons.dashboard_customize_outlined, _widgets),
+        if (_clipboard != null)
+          ('Paste', Icons.paste, () => _paste(_clipboard!)),
+        ('Saved', Icons.bookmarks_outlined, _collection),
+        ('Sticker', Icons.emoji_emotions_outlined, () => _chooseObject(true)),
+        ('Shape', Icons.category_outlined, () => _chooseObject(false)),
+      ],
+      'Accessories': [
+        (
+          'Ruler',
+          Icons.straighten,
+          () {
+            if (!_ruler &&
+                (_mode != 'Draw' || ['Eraser', 'Handwriting'].contains(_pen))) {
+              _switchTool(_lastNib);
+            }
+            setState(() {
+              _guide.center = null;
+              _ruler = !_ruler;
+            });
+          },
+        ),
+        (
+          _clock.isRunning ? 'Pause time keeper' : 'Time keeper',
+          Icons.timer_outlined,
+          _timeKeeper,
+        ),
+        ('Paper', Icons.description_outlined, _paper),
+        ('Fit page', Icons.fit_screen_outlined, () => setState(_resetView)),
+        ('Hide toolbar', Icons.fullscreen_rounded, _toggleCanvas),
+      ],
+    };
+    bool active(String name) => switch (name) {
+      'Ruler' => _ruler,
+      'Auto layout on lines' => _autoLines,
+      'Zoom / Pan' => _mode == 'Pan',
+      _ => name == (_mode == 'Draw' ? _pen : _mode),
+    };
+    final action = await _studioSheet<VoidCallback>(
+      context,
+      (c) => _ToolSheet('Tools', [
+        for (final group in groups.entries) ...[
+          if (group.key != 'Tools')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 20, 0, 8),
               child: Text(
-                'Tools',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: hdsInk,
+                group.key.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: hdsMuted,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
-            for (final (i, entry) in list.indexed)
-              ListTile(
-                iconColor: hdsInk,
-                textColor: hdsInk,
-                leading: Icon(entry.$2),
-                title: Text(entry.$1),
-                trailing:
-                    ((i == 1 && _ruler) ||
-                        (i == 2 && _clock.isRunning) ||
-                        (_mode == 'Draw' && entry.$1 == _pen))
-                    ? const Icon(Icons.check, color: homeHighlight)
-                    : null,
-                onTap: () => Navigator.pop(c, i),
-              ),
-          ],
-        ),
-      ),
+          Material(
+            color: hdsField,
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (i, row) in group.value.indexed) ...[
+                  if (i != 0)
+                    const Divider(height: 1, indent: 56, color: hdsLine),
+                  ListTile(
+                    key: ValueKey('tool-option-${row.$1}'),
+                    selected: active(row.$1),
+                    textColor: hdsInk,
+                    iconColor: hdsInk,
+                    selectedColor: homeHighlight,
+                    leading: group.key == 'Draw' || row.$1 == 'Eraser'
+                        ? _nibIcon(row.$1, Color(_nibFor(row.$1).ink))
+                        : Icon(row.$2),
+                    title: Text(row.$1),
+                    trailing: active(row.$1)
+                        ? const Icon(Icons.check_rounded)
+                        : null,
+                    onTap: () => Navigator.pop(c, row.$3),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ]),
     );
-    if (mounted && index != null) list[index].$3();
+    if (mounted && action != null) action();
   }
 
   Widget _typeBar(JournalMap e) {
     final ctrl = _forElement(e);
     void format(String k, dynamic value) {
+      if (k == 'size') _typeSize = (value as num).toDouble();
+      if (k == 'ink') _typeInk = value;
+      if (k == 'font') _typeFont = value;
       ctrl.mark(k, value);
-      _editElement(e['id'], (d) => d['runs'] = ctrl.runs);
+      _editElement(e['id'], (d) {
+        d['runs'] = ctrl.runs;
+        if (d['lineGrid'] != null && k == 'size') {
+          final step = _number(d, 'lineGrid', 28);
+          final size = _number(d, 'fontSize', 23);
+          final pitch = step * math.max(1, (_typeSize / step).ceil());
+          d['lineHeight'] = pitch / size;
+          d['h'] = math.max(
+            _number(d, 'h', 45),
+            pitch * (1 + '\n'.allMatches(ctrl.text).length) + 19,
+          );
+        }
+      });
       setState(() {});
     }
 
@@ -2932,6 +3100,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               () => format('code', active['code'] != true),
               selected: active['code'] == true,
             ),
+            if (_lined) _lineButton(),
             button(Icons.more_horiz, 'More styles', _style),
           ];
           final bottom = <Widget>[
@@ -2988,7 +3157,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom;
           return LayoutBuilder(
             builder: (c, box) {
-              final compact = height < 390 || box.maxWidth >= 820;
+              final compact = height < 390 || box.maxHeight < 175;
               Widget group(List<Widget> controls, bool light) => Material(
                 color: light ? const Color(0xfff7f3ed) : homeGlass,
                 borderRadius: BorderRadius.circular(28),
@@ -3008,19 +3177,44 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   ],
                 ),
               );
-              return Padding(
+              final margin = _infinite
+                  ? 0
+                  : math.max(
+                      0.0,
+                      (_zoom * box.maxHeight - _surface.height * _pageScale) /
+                          2,
+                    );
+              final y =
+                  (_number(e, 'y', 0) + (_infinite ? _origin.dy : 0)) *
+                      _pageScale +
+                  _pageOffset.dy +
+                  margin -
+                  _writingShift;
+              final pos = y >= 125
+                  ? y - 122
+                  : y + _number(e, 'h', 55) * _pageScale + 58;
+              return Stack(
                 key: const ValueKey('journal-toolbar'),
-                padding: const EdgeInsets.fromLTRB(5, 2, 5, 5),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    group([...top, if (compact) ...bottom], false),
-                    if (!compact) ...[
-                      const SizedBox(height: 5),
-                      group(bottom, true),
-                    ],
-                  ],
-                ),
+                children: [
+                  Positioned(
+                    left: 6,
+                    right: 6,
+                    top: compact
+                        ? null
+                        : pos.clamp(4.0, math.max(4.0, box.maxHeight - 120)),
+                    bottom: compact ? 4 : null,
+                    child: Center(
+                      child: group([...top, if (compact) ...bottom], false),
+                    ),
+                  ),
+                  if (!compact)
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 4,
+                      child: Center(child: group(bottom, true)),
+                    ),
+                ],
               );
             },
           );
@@ -3061,6 +3255,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             ? []
             : [NoteListInput()],
         autofocus: true,
+        autocorrect: e['type'] != 'code',
+        enableSuggestions: e['type'] != 'code',
+        strutStyle: _ruledStrut(e),
         expands: true,
         minLines: null,
         maxLines: null,
@@ -3106,7 +3303,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             final available =
                 (_infinite
                         ? 650
-                        : sheetSize(_doc.pages[_pageIndex]).width -
+                        : _sizeOf(_doc.pages[_pageIndex]).width -
                               _number(item, 'x', 0))
                     .toDouble();
             final line = TextPainter(
@@ -3151,7 +3348,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   ? needed
                   : math.min(
                       needed,
-                      sheetSize(_doc.pages[_pageIndex]).height -
+                      _sizeOf(_doc.pages[_pageIndex]).height -
                           _number(item, 'y', 0),
                     ),
             );
@@ -3245,7 +3442,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     final rotateBelow =
         _infinite ||
         _number(e, 'y', 0) + height + target * 1.5 <
-            sheetSize(_doc.pages[_pageIndex]).height;
+            _sizeOf(_doc.pages[_pageIndex]).height;
     final rotateY = rotateBelow
         ? height + extraY + target * 1.1
         : -extraY - target * 1.1;
@@ -3311,7 +3508,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   ),
                 ),
               ),
-            if (selected && !locked && typing) ...[
+            if (selected && !locked && typing && e['type'] != 'text') ...[
               handle(
                 'Move',
                 Icons.open_with,
@@ -3907,6 +4104,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                   'Undo',
                                   editor.canUndo
                                       ? () {
+                                          _hand.reset();
                                           _vm.undo();
                                           _syncNoteControllers();
                                         }
@@ -3917,6 +4115,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                   'Redo',
                                   editor.canRedo
                                       ? () {
+                                          _hand.reset();
                                           _vm.redo();
                                           _syncNoteControllers();
                                         }
@@ -4099,21 +4298,84 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     final wide =
         MediaQuery.sizeOf(context).width >= 940 &&
         MediaQuery.textScalerOf(context).scale(14) <= 18;
+    final device =
+        !doc.isNote && !_infinite && doc.pages[index]['size'] == 'Device';
     final writing =
         _typing != null && selected != null && selected['locked'] != true;
     final short =
         MediaQuery.sizeOf(context).height -
             MediaQuery.viewInsetsOf(context).bottom <
         350;
+    String pageLabel() => doc.pages[index]['cover'] == true
+        ? 'Cover'
+        : _infinite
+        ? '∞'
+        : '${index + 1 - (doc.pages.first['cover'] == true ? 1 : 0)} / ${doc.pages.length - (doc.pages.first['cover'] == true ? 1 : 0)}';
+    Widget navigation([BuildContext? sheet]) {
+      VoidCallback action(VoidCallback go) => () {
+        if (sheet != null) Navigator.pop(sheet);
+        go();
+      };
+      return Center(
+        child: _strip([
+          IconButton(
+            tooltip: 'All pages',
+            icon: const Icon(Icons.grid_view),
+            onPressed: action(_pages),
+          ),
+          IconButton(
+            tooltip: _book ? 'Switch to vertical' : 'Switch to book',
+            icon: Icon(_book ? Icons.menu_book : Icons.swap_vert),
+            onPressed: action(() {
+              _vm.change((d) => d['layout'] = _book ? 'Vertical' : 'Book');
+              setState(_replaceReader);
+              unawaited(_persistNavigation());
+            }),
+          ),
+          IconButton(
+            tooltip: 'Previous page',
+            onPressed: index > 0 ? action(() => _switchPage(index - 1)) : null,
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text(
+            pageLabel(),
+            style: const TextStyle(color: hdsInk, fontWeight: FontWeight.bold),
+          ),
+          IconButton(
+            tooltip: 'Next page',
+            onPressed: index + 1 < doc.pages.length
+                ? action(() => _switchPage(index + 1))
+                : null,
+            icon: const Icon(Icons.chevron_right),
+          ),
+          IconButton(
+            tooltip: 'Add page',
+            icon: const Icon(Icons.add_box_outlined),
+            onPressed: action(_newPage),
+          ),
+          IconButton(
+            tooltip: 'Back to last edit',
+            icon: const Icon(Icons.history),
+            onPressed: action(_backToEdit),
+          ),
+          IconButton(
+            tooltip: 'Page options',
+            icon: const Icon(Icons.more_horiz),
+            onPressed: action(_pageOptions),
+          ),
+        ], navigation: true),
+      );
+    }
+
     Widget tools() => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (_mode == 'Draw') _drawingBar(),
-
-        if (_typing != null && selected != null && selected['locked'] != true)
-          _typeBar(selected)
+        if (_mode == 'Draw' && _pen == 'Handwriting')
+          _textTools(gesture: true)
         else if (_mode == 'Draw')
-          const SizedBox.shrink()
+          _drawingBar()
+        else if (_mode == 'Type')
+          _textTools(gesture: false)
         else if (selected != null && _mode == 'Object') ...[
           _strip([
             _tool(
@@ -4173,30 +4435,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             ),
             _tool('Delete', Icons.delete_outline, _deleteElement),
           ]),
-        ] else ...[
-          _strip([
-            _tool(
-              'Quick Note',
-              Icons.sticky_note_2_outlined,
-              () => _addText('sticky'),
-            ),
-            _tool('Code Note', Icons.code, () => _addText('code')),
-            _tool('Media', Icons.photo_library_outlined, _insertMedia),
-            _tool('Import PDF', Icons.picture_as_pdf_outlined, _insertPdf),
-            _tool('My notes', Icons.note_alt_outlined, _insertNote),
-            _tool('Widgets', Icons.dashboard_customize_outlined, _widgets),
-            if (_clipboard != null)
-              _tool('Paste', Icons.paste, () => _paste(_clipboard!)),
-            _tool('Saved', Icons.bookmarks_outlined, _collection),
-            _tool(
-              'Sticker',
-              Icons.emoji_emotions_outlined,
-              () => _chooseObject(true),
-            ),
-            _tool('Shape', Icons.category_outlined, () => _chooseObject(false)),
-            _tool('Paper', Icons.description_outlined, _paper),
-          ]),
-        ],
+        ] else
+          _strip([]),
       ],
     );
     return PopScope(
@@ -4270,12 +4510,13 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                               tooltip: 'Undo',
                               onPressed: editor.canUndo
                                   ? () {
+                                      _hand.reset();
                                       _vm.undo();
                                       _syncNoteControllers();
                                       setState(() {
                                         _page = _pageIndex;
                                         _replaceReader();
-                                        _selected = null;
+                                        _selected = _typing = null;
                                         _resetView();
                                       });
                                     }
@@ -4286,12 +4527,13 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                               tooltip: 'Redo',
                               onPressed: editor.canRedo
                                   ? () {
+                                      _hand.reset();
                                       _vm.redo();
                                       _syncNoteControllers();
                                       setState(() {
                                         _page = _pageIndex;
                                         _replaceReader();
-                                        _selected = null;
+                                        _selected = _typing = null;
                                         _resetView();
                                       });
                                     }
@@ -4358,43 +4600,69 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                           ],
                         ),
                   body: SafeArea(
-                    top: _fullCanvas || (writing && short),
+                    top: !_fullCanvas && writing && short,
+                    bottom: !device && !_fullCanvas,
+                    left: !_fullCanvas && !device,
+                    right: !_fullCanvas && !device,
                     child: Column(
                       children: [
                         if (!wide && !_fullCanvas && !writing) tools(),
-                        if (_importing)
+                        if (_importing || _hand.loading)
                           const LinearProgressIndicator(
                             minHeight: 3,
                             color: homeOrange,
                             backgroundColor: hdsField,
-                            semanticsLabel: 'Preparing media',
+                            semanticsLabel: 'Preparing',
                           ),
                         if (!_fullCanvas && _clock.elapsedMilliseconds > 0)
                           Text(
                             _clock.elapsed.toString().split('.').first,
                             style: const TextStyle(color: Colors.white),
                           ),
-                        if (_fullCanvas || _mode != 'Type' || _typing != null)
-                          const SizedBox.shrink()
-                        else
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              'Tap the page to start writing',
-                              style: TextStyle(
-                                color: Color(0xffffbc73),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        // Changing the type hint and bottom controls must not
-                        // recreate the scroll position at the opening page.
                         Expanded(
                           key: const ValueKey('reader-body'),
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
                               _readerView(doc, index),
+                              if (writing && !_fullCanvas) _typeBar(selected),
+                              if (device &&
+                                  !_fullCanvas &&
+                                  !writing &&
+                                  _mode == 'Object' &&
+                                  selected == null)
+                                Positioned(
+                                  bottom:
+                                      MediaQuery.viewPaddingOf(context).bottom +
+                                      (_zoom == 1 ? 6 : 66),
+                                  left: 10,
+                                  child: Material(
+                                    color: homeGlass,
+                                    borderRadius: BorderRadius.circular(24),
+                                    child: TextButton.icon(
+                                      icon: const Icon(
+                                        Icons.layers_outlined,
+                                        color: hdsInk,
+                                        size: 17,
+                                      ),
+                                      label: Text(
+                                        pageLabel(),
+                                        style: const TextStyle(color: hdsInk),
+                                      ),
+                                      onPressed: () =>
+                                          showModalBottomSheet<void>(
+                                            context: context,
+                                            backgroundColor: homeGlass,
+                                            builder: (c) => SafeArea(
+                                              child: SizedBox(
+                                                height: 66,
+                                                child: navigation(c),
+                                              ),
+                                            ),
+                                          ),
+                                    ),
+                                  ),
+                                ),
                               if (_fullCanvas) _compactTools(),
                               if (!_fullCanvas &&
                                   (_infinite || _zoom != 1) &&
@@ -4433,76 +4701,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                             ],
                           ),
                         ),
-                        if (writing && !_fullCanvas) tools(),
-                        if (!_fullCanvas &&
+
+                        if (!device &&
+                            !_fullCanvas &&
                             _typing == null &&
                             (!_infinite || doc.pages.length > 1))
-                          Center(
-                            child: _strip([
-                              IconButton(
-                                tooltip: 'All pages',
-                                icon: const Icon(Icons.grid_view),
-                                onPressed: _pages,
-                              ),
-                              IconButton(
-                                tooltip: _book
-                                    ? 'Switch to vertical'
-                                    : 'Switch to book',
-                                icon: Icon(
-                                  _book ? Icons.menu_book : Icons.swap_vert,
-                                ),
-                                onPressed: () {
-                                  _vm.change(
-                                    (d) => d['layout'] = _book
-                                        ? 'Vertical'
-                                        : 'Book',
-                                  );
-                                  setState(_replaceReader);
-                                  unawaited(_persistNavigation());
-                                },
-                              ),
-                              IconButton(
-                                tooltip: 'Previous page',
-                                onPressed: index > 0
-                                    ? () => _switchPage(index - 1)
-                                    : null,
-                                icon: const Icon(Icons.chevron_left),
-                              ),
-                              Text(
-                                doc.pages[index]['cover'] == true
-                                    ? 'Cover'
-                                    : _infinite
-                                    ? '∞'
-                                    : '${index + 1 - (doc.pages.first['cover'] == true ? 1 : 0)} / ${doc.pages.length - (doc.pages.first['cover'] == true ? 1 : 0)}',
-                                style: const TextStyle(
-                                  color: hdsInk,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Next page',
-                                onPressed: index + 1 < doc.pages.length
-                                    ? () => _switchPage(index + 1)
-                                    : null,
-                                icon: const Icon(Icons.chevron_right),
-                              ),
-                              IconButton(
-                                tooltip: 'Add page',
-                                icon: const Icon(Icons.add_box_outlined),
-                                onPressed: _newPage,
-                              ),
-                              IconButton(
-                                tooltip: 'Back to last edit',
-                                icon: const Icon(Icons.history),
-                                onPressed: _backToEdit,
-                              ),
-                              IconButton(
-                                tooltip: 'Page options',
-                                icon: const Icon(Icons.more_horiz),
-                                onPressed: _pageOptions,
-                              ),
-                            ], navigation: true),
-                          ),
+                          navigation(),
                       ],
                     ),
                   ),
@@ -4749,6 +4953,7 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
                   readRuns(e['runs']),
                   dark: style.color!.computeLuminance() > .45,
                 ),
+                strutStyle: _ruledStrut(e),
                 textAlign: switch (e['align']) {
                   'Center' => TextAlign.center,
                   'Right' => TextAlign.right,
@@ -4758,6 +4963,7 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
             : Text(
                 text,
                 style: style,
+                strutStyle: _ruledStrut(e),
                 textAlign: type == 'sticker'
                     ? TextAlign.center
                     : switch (e['align']) {
@@ -4788,13 +4994,23 @@ class PagePreview extends StatelessWidget {
     this.page, {
     super.key,
     this.fit = BoxFit.contain,
+    this.live = false,
   });
   final CreativeDocument doc;
   final JournalMap page;
   final BoxFit fit;
+  final bool live;
   @override
   Widget build(BuildContext context) {
-    final size = sheetSize(page);
+    if (live && page['size'] == 'Device' && page['infinite'] != true) {
+      return LayoutBuilder(
+        builder: (_, box) => _paper(_deviceSheet(page, box.biggest)),
+      );
+    }
+    return _paper(sheetSize(page));
+  }
+
+  Widget _paper(Size size) {
     return RepaintBoundary(
       child: FittedBox(
         fit: fit,
