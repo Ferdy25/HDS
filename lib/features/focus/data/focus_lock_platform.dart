@@ -172,6 +172,12 @@ class FocusLockPlatform {
     }
   }
 
+  Future<bool> bannerReady() async =>
+      supported && (await _invoke<bool>('focusBannerReady') ?? false);
+  Future<void> openBannerSettings() async {
+    if (supported) await _invoke<void>('focusBannerSettings');
+  }
+
   Future<bool> takeBannerOpen() async =>
       supported && (await _invoke<bool>('takeBannerOpen') ?? false);
   Future<void> syncBanner(String title, int deadline, int breakUntil) async {

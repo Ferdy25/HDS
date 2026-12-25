@@ -128,6 +128,16 @@ internal object HdsFocusBannerVisibility {
 }
 
 class MainActivity : FlutterActivity() {
+    override fun onStart() {
+        super.onStart()
+        FocusPopup.enter(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) FocusPopup.leave(this)
+    }
+
     override fun onResume() {
         super.onResume()
         HdsFocusBannerVisibility.updateVisibility(true)
@@ -168,6 +178,7 @@ class MainActivity : FlutterActivity() {
                     notifications.activeNotifications
                         .filter { it.notification.channelId == "hds_habit_reminders" }
                         .forEach { notifications.cancel(it.tag, it.id) }
+                    FocusPopup.hide(this)
                     FocusLockPrefs.select(this, call.argument<String>("owner"),
                         call.argument<String>("lease") ?: error("Missing workspace lease"))
                     result.success(null)
@@ -307,9 +318,17 @@ class MainActivity : FlutterActivity() {
                         check(prefs.edit().putString(InterventionPrefs.EVENTS,remaining.toString()).commit())
                         result.success(null)
                     }
+                    "focusBannerReady" -> result.success(FocusPopup.ready(this))
+                    "focusBannerSettings" -> {
+                        if (!FocusPopup.ready(this)) {
+                            val screen = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+                            startActivity(screen)
+                        }
+                        result.success(null)
+                    }
                     "setFocusBanner" -> {
                         val end = call.argument<Number>("deadline")?.toLong() ?: 0L
-                        val allowed = prefs.getBoolean(FocusLockPrefs.CONSENT,false) && end > System.currentTimeMillis()
+                        val allowed = end > System.currentTimeMillis()
                         val title = if (allowed) call.argument<String>("title") ?: "Focus Session" else ""
                         val breakUntil = if (allowed) call.argument<Number>("breakUntil")?.toLong() ?: 0L else 0L
                         val effectiveEnd = if (allowed) end else 0L
@@ -318,6 +337,7 @@ class MainActivity : FlutterActivity() {
                             prefs.getLong(FocusLockPrefs.BANNER_BREAK,0L) != breakUntil)
                             check(prefs.edit().putLong(FocusLockPrefs.BANNER_DEADLINE,effectiveEnd)
                                 .putString(FocusLockPrefs.BANNER_TITLE,title).putLong(FocusLockPrefs.BANNER_BREAK,breakUntil).commit())
+                        FocusPopup.update(this)
                         result.success(null)
                     }
                     "takeBannerOpen" -> {
