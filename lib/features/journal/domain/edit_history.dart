@@ -59,6 +59,9 @@ class EditHistory {
     }
   }
 
+  static bool sameContent(JournalMap a, JournalMap b) =>
+      _same({...a}..remove('revisions'), {...b}..remove('revisions'));
+
   static bool _same(dynamic a, dynamic b) {
     if (a == b) return true;
     if (a is Map && b is Map) {
@@ -126,12 +129,23 @@ class EditHistory {
   JournalMap apply(JournalMap current, {required bool forward}) {
     final from = forward ? _future : _past;
     final to = forward ? _past : _future;
-    final result = journalSnapshot(current);
+    // Copy the edited paths once. Undoing a label does not need a copy of
+    // every point of every stroke on all other pages.
+    final result = {...current}..remove('revisions');
+    final owned = Set<Object>.identity()..add(result);
     final entries = jsonDecode(from.last) as List;
     for (final entry in forward ? entries : entries.reversed) {
       dynamic parent = result;
       for (final part in entry[0]) {
-        parent = parent[part];
+        dynamic child = parent[part];
+        if (!owned.contains(child)) {
+          child = child is List
+              ? List<dynamic>.of(child)
+              : JournalMap.of(child);
+          parent[part] = child;
+          owned.add(child);
+        }
+        parent = child;
       }
       final key = entry[1];
       final before = entry[forward ? 2 : 3] as List;

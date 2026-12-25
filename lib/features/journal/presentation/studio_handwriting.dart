@@ -276,7 +276,7 @@ extension _WritingTools on _CreativeEditorScreenState {
   Widget _lineButton() => IconButton(
     tooltip: 'Auto layout on lines',
     isSelected: _autoLines,
-    onPressed: () => _editPage((p) => p['autoLines'] = !_autoLines),
+    onPressed: _toggleLines,
     icon: Icon(
       Icons.format_line_spacing,
       color: _autoLines ? homeHighlight : hdsInk,

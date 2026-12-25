@@ -20,6 +20,7 @@ import 'book_page_turn.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 
 import 'dart:async';
+import 'dart:ui' show ClipOp;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -32,6 +33,7 @@ part 'studio_ink.dart';
 part 'studio_tools.dart';
 part 'studio_handwriting.dart';
 part 'studio_page.dart';
+part 'ink_masks.dart';
 
 const _selectionAccent = Color(0xffbc5400);
 const _ink = Color(0xFF222222);
@@ -354,7 +356,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     if (preview) {
       _vm.preview(apply);
     } else {
-      _vm.change(apply);
+      _vm.changePage(index, apply);
     }
   }
 
@@ -764,9 +766,36 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                         },
                       ),
                     ],
-                    if (draft['type'] == 'image') ...[
+                    if (draft['type'] == 'image' ||
+                        draft['type'] == 'video') ...[
+                      SizedBox(
+                        height: math.min(
+                          220,
+                          MediaQuery.sizeOf(context).height * .32,
+                        ),
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio:
+                                _number(draft, 'w', 260) /
+                                _number(draft, 'h', 180),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.all(color: homeHighlight),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(1),
+                                child: elementFace(_doc.id, draft),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                       SwitchListTile(
-                        title: const Text('Fit entire image'),
+                        title: Text(
+                          draft['type'] == 'image'
+                              ? 'Fit entire image'
+                              : 'Fit entire video',
+                        ),
                         value: draft['contain'] == true,
                         onChanged: (v) => setLocal(() => draft['contain'] = v),
                       ),
@@ -1958,16 +1987,35 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _play(JournalMap e) async {
+  Future<void> _play(JournalMap e, {bool trim = false}) async {
     final repo = ref.read(creativeRepositoryProvider);
     final owner = _doc.id;
-    await Navigator.push<void>(
+    final result = await Navigator.push<(int, int)>(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            JournalVideo(repo, owner, e['asset'], e['mime'] ?? 'video/mp4'),
+        builder: (_) => JournalVideo(
+          repo,
+          owner,
+          e['asset'],
+          e['mime'] ?? 'video/mp4',
+          from: e['clipIn'] ?? 0,
+          to: e['clipOut'],
+          trim: trim,
+          crop: _number(e, 'crop', 1),
+          ax: _number(e, 'ax', 0),
+          ay: _number(e, 'ay', 0),
+          frameRatio: e['crop'] != null || e['contain'] == false
+              ? _number(e, 'w', 260) / _number(e, 'h', 180)
+              : null,
+          contain: e['contain'] != false,
+        ),
       ),
     );
+    if (!mounted || !trim || result == null || _closing) return;
+    _editElement(e['id'], (item) {
+      item['clipIn'] = result.$1;
+      item['clipOut'] = result.$2;
+    });
   }
 
   Future<void> _insertNote() async {
@@ -2596,15 +2644,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             if (_nib.eraseMode == 'Stroke') {
               strokes.removeWhere((s) => _liveInk.erased.contains(s['id']));
             } else {
-              final mask = {
-                'r': radius,
-                'points': [
-                  for (final p in _liveInk.points) [p.dx, p.dy],
-                ],
-              };
               for (final s in strokes) {
                 if (_liveInk.erased.contains(s['id'])) {
-                  (s['cuts'] ??= <dynamic>[]).add(mask);
+                  final extra = _nearbyCuts(s, _liveInk.points, radius);
+                  if (extra.isNotEmpty) {
+                    s['cuts'] = [...?s['cuts'] as List?, ...extra];
+                  }
                 }
               }
             }
@@ -2809,6 +2854,45 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     };
   }
 
+  void _toggleLines() {
+    final enable = !_autoLines, step = _lineStep;
+    final current = _typing;
+    _editPage((p) {
+      p['autoLines'] = enable;
+      if (current == null) return;
+      for (final item in _objects(p, 'elements')) {
+        if (item['id'] != current) continue;
+        if (!enable) {
+          item.remove('lineGrid');
+          item['lineHeight'] = 1.25;
+        } else {
+          final size = _number(item, 'fontSize', 23);
+          item['lineGrid'] = step;
+          item['lineHeight'] = math.max(1, (size / step).ceil()) * step / size;
+          final y = (_number(item, 'y', 0) / step).round() * step - 6.0;
+          item['y'] = _infinite ? y : math.max(0.0, y);
+        }
+        _measureLines(item);
+      }
+    });
+  }
+
+  void _measureLines(JournalMap item) {
+    if (item['lineGrid'] == null || _inline == null) return;
+    final painter = TextPainter(
+      text: _inline!.buildTextSpan(
+        context: context,
+        withComposing: false,
+        style: _gridStyle(item),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      strutStyle: _ruledStrut(item),
+    )..layout(maxWidth: math.max(10.0, _number(item, 'w', 220) - 18));
+    item['h'] = math.max(_number(item, 'h', 45), painter.height + 20);
+    painter.dispose();
+  }
+
   bool _seeTape = false;
   final _clock = Stopwatch();
   Timer? _counter;
@@ -2835,11 +2919,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         ('Eraser', Icons.auto_fix_normal, () => _switchTool('Eraser')),
         ('Zoom / Pan', Icons.pan_tool_outlined, () => _switchTool('Pan')),
         if (_lined)
-          (
-            'Auto layout on lines',
-            Icons.format_line_spacing,
-            () => _editPage((p) => p['autoLines'] = !_autoLines),
-          ),
+          ('Auto layout on lines', Icons.format_line_spacing, _toggleLines),
       ],
       'Draw': [
         for (final name in [
@@ -2965,6 +3045,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             pitch * (1 + '\n'.allMatches(ctrl.text).length) + 19,
           );
         }
+        _measureLines(d);
       });
       setState(() {});
     }
@@ -3284,18 +3365,24 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           focusedBorder: InputBorder.none,
           contentPadding: const EdgeInsets.all(8),
         ),
-        style: TextStyle(
-          fontFamily: journalFont(e['font']),
-          fontSize: _number(e, 'fontSize', 23),
-          color: ink,
-          fontWeight: e['bold'] == true ? FontWeight.bold : FontWeight.normal,
-          height: _number(e, 'lineHeight', 1.25),
-          letterSpacing: _number(e, 'spacing', 0),
-          fontStyle: e['italic'] == true ? FontStyle.italic : FontStyle.normal,
-          decoration: e['underline'] == true
-              ? TextDecoration.underline
-              : TextDecoration.none,
-        ),
+        style: e['lineGrid'] != null
+            ? _gridStyle(e)
+            : TextStyle(
+                fontFamily: journalFont(e['font']),
+                fontSize: _number(e, 'fontSize', 23),
+                color: ink,
+                fontWeight: e['bold'] == true
+                    ? FontWeight.bold
+                    : FontWeight.normal,
+                height: _number(e, 'lineHeight', 1.25),
+                letterSpacing: _number(e, 'spacing', 0),
+                fontStyle: e['italic'] == true
+                    ? FontStyle.italic
+                    : FontStyle.normal,
+                decoration: e['underline'] == true
+                    ? TextDecoration.underline
+                    : TextDecoration.none,
+              ),
         onChanged: (v) => _editElement(id, (item) {
           item['text'] = v;
           item['runs'] = _inline!.runs;
@@ -3325,6 +3412,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           }
           if (['text', 'code', 'sticky'].contains(item['type'])) {
             final measure = TextPainter(
+              strutStyle: _ruledStrut(item),
+              textScaler: MediaQuery.textScalerOf(context),
               text: _inline!.buildTextSpan(
                 context: context,
                 withComposing: false,
@@ -4385,6 +4474,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             ),
             if (selected['type'] == 'video')
               _tool('Play', Icons.play_circle_outline, () => _play(selected)),
+            if (selected['type'] == 'video')
+              _tool(
+                'Trim',
+                Icons.content_cut,
+                selected['locked'] == true
+                    ? null
+                    : () => _play(selected, trim: true),
+              ),
             if (['text', 'sticky', 'code', 'widget'].contains(selected['type']))
               _tool(
                 'Edit',
@@ -4394,8 +4491,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     : () => _editText(selected['id'] as String),
               ),
             _tool(
-              selected['type'] == 'image' ? 'Crop' : 'Style',
-              Icons.palette,
+              ['image', 'video'].contains(selected['type']) ? 'Crop' : 'Style',
+              ['image', 'video'].contains(selected['type'])
+                  ? Icons.crop
+                  : Icons.palette,
               selected['locked'] == true ? null : _style,
             ),
             _tool(
@@ -4888,45 +4987,49 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
     bottomRight: Radius.circular(_number(e, 'br', r)),
   );
   Widget child;
-  if (type == 'image') {
-    child = ClipRect(
+  if (type == 'image' || type == 'video') {
+    final video = type == 'video';
+    final start = (e['clipIn'] as int?) ?? 0;
+    final end = (e['clipOut'] as int?) ?? (start + 1000);
+    final anchor = Alignment(_number(e, 'ax', 0), _number(e, 'ay', 0));
+    final image = ClipRect(
       child: Transform.scale(
         scale: _number(e, 'crop', 1),
-        alignment: Alignment(_number(e, 'ax', 0), _number(e, 'ay', 0)),
+        alignment: anchor,
         child: JournalImage(
           owner,
           e['asset'],
-          alignment: Alignment(_number(e, 'ax', 0), _number(e, 'ay', 0)),
-          pixels: preview ? 420 : 1440,
+          alignment: anchor,
+          pixels: video
+              ? 512
+              : preview
+              ? 360
+              : _number(e, 'w', 260) > 460
+              ? 1440
+              : 960,
           fit: e['contain'] == true ? BoxFit.contain : BoxFit.cover,
+          videoMime: video ? (e['mime'] ?? 'video/mp4') : null,
+          posterMs: start + math.min(350, (end - start) ~/ 3),
         ),
       ),
     );
-  } else if (type == 'video') {
-    child = ColoredBox(
-      color: const Color(0xff222735),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Flexible(
-              child: Icon(
-                Icons.play_circle_fill,
-                color: Colors.white,
-                size: 40,
+    child = video
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              const ColoredBox(color: Color(0xff364559)),
+              image,
+              const Center(
+                child: Icon(
+                  Icons.play_circle_fill,
+                  color: Colors.white,
+                  size: 34,
+                  shadows: [Shadow(color: Colors.black54, blurRadius: 9)],
+                ),
               ),
-            ),
-            Flexible(
-              child: Text(
-                text,
-                style: const TextStyle(color: Colors.white),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+            ],
+          )
+        : image;
   } else if (type == 'shape') {
     child = CustomPaint(
       painter: _ShapePainter(
@@ -4943,7 +5046,25 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
       alignment: type == 'sticker' ? Alignment.center : Alignment.topLeft,
       child: SizedBox(
         width: double.infinity,
-        child: type == 'code' && !e.containsKey('runs')
+        child: e['lineGrid'] != null
+            ? Builder(
+                builder: (context) => RichText(
+                  text: richRuns(
+                    text,
+                    _gridStyle(e),
+                    readRuns(e['runs']),
+                    dark: style.color!.computeLuminance() > .45,
+                  ),
+                  textAlign: switch (e['align']) {
+                    'Center' => TextAlign.center,
+                    'Right' => TextAlign.right,
+                    _ => TextAlign.left,
+                  },
+                  textScaler: MediaQuery.textScalerOf(context),
+                  strutStyle: _ruledStrut(e),
+                ),
+              )
+            : type == 'code' && !e.containsKey('runs')
             ? Text.rich(syntaxSpan(text, style, base.computeLuminance() < .28))
             : (e['runs'] as List? ?? const []).isNotEmpty
             ? Text.rich(

@@ -10,10 +10,11 @@ Size _deviceSheet(JournalMap page, Size area) {
     h = math.max(h, _number(e, 'y', 0) + _number(e, 'h', 0));
   }
   for (final s in _objects(page, 'strokes')) {
-    for (final p in s['points'] as List) {
-      final v = _sample(p);
-      w = math.max(w, v.dx);
-      h = math.max(h, v.dy);
+    final raw = s['points'];
+    if (raw is List) {
+      final bounds = _inkBounds(raw);
+      w = math.max(w, bounds.right);
+      h = math.max(h, bounds.bottom);
     }
   }
   final k = math.max(
@@ -221,11 +222,26 @@ extension _RulerTools on _CreativeEditorScreenState {
   );
 }
 
-StrutStyle? _ruledStrut(JournalMap e) => e['lineGrid'] == null
+StrutStyle? _ruledStrut(JournalMap e) =>
+    e['lineGrid'] == null && e['type'] != 'text'
     ? null
     : StrutStyle(
         fontFamily: journalFont(e['font']),
         fontSize: _number(e, 'fontSize', 23),
         height: _number(e, 'lineHeight', 1.25),
-        forceStrutHeight: true,
+        forceStrutHeight: e['lineGrid'] != null,
       );
+
+TextStyle _gridStyle(JournalMap e) => TextStyle(
+  fontFamily: journalFont(e['font']),
+  fontSize: _number(e, 'fontSize', 23),
+  height: _number(e, 'lineHeight', 1.25),
+  color: _color(e, 'ink', 0xff222222),
+  letterSpacing: _number(e, 'spacing', 0),
+  fontWeight: e['bold'] == true ? FontWeight.bold : FontWeight.normal,
+  fontStyle: e['italic'] == true ? FontStyle.italic : FontStyle.normal,
+  decoration: TextDecoration.combine([
+    if (e['underline'] == true) TextDecoration.underline,
+    if (e['strike'] == true) TextDecoration.lineThrough,
+  ]),
+);

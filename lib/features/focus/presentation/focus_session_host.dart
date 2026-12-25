@@ -28,6 +28,13 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
   Timer? _timer;
   String? _sessionId;
   bool _expanded = true;
+  FocusLook? _finale;
+  String? _celebrated;
+  void _dismissFinale(){
+    if(_finale==null||!mounted)return;
+    setState(()=>_finale=null);
+    if(_foreground)unawaited(_offerNext());
+  }
   bool _stopDialog = false;
   List<int> _breaks = [];
   DateTime? _stoppedAt;
@@ -120,8 +127,15 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     if (!_stopDialog && !_busy) unawaited(_readBreakRequest());
     if (session.isExpiredAt(DateTime.now()) && !_busy) {
       final vm = ref.read(focusSessionViewModelProvider);
+      final look=_garden.look;
+      final key='${session.id}/${session.startedAt.microsecondsSinceEpoch}';
+      final visible=_expanded;
       await _run(() async {
         final result = await vm.complete(session);
+        if(result==null && mounted && _foreground && visible && _celebrated!=key && look!=FocusLook.timer){
+          _celebrated=key;
+          setState(()=>_finale=look);
+        }
         if (result == null &&
             !session.highPriority &&
             (session.target.snapshot['smallStepMinutes'] != null ||
@@ -167,7 +181,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
 
   Future<void> _offerNext() async {
     final target = _pendingSmallStep;
-    if (target == null || !_foreground || !mounted || _offeringNext || _busy) {
+    if (_finale!=null || target == null || !_foreground || !mounted || _offeringNext || _busy) {
       return;
     }
     _offeringNext = true;
@@ -525,12 +539,64 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
     final data = session.target.snapshot;
     final duration = data['sessionDurationMinutes'] ?? data['smallStepMinutes'] ?? data['duration'];
     final timed = duration is int && duration > 0;
+    final dark=hdsDarkTheme(context);
+    final mode=onBreak?'Break Mode':data['smallStepMinutes']!=null?'Small Step':'Focus Mode';
+    final display=_format(onBreak ? session.breakRemainingAt(now) : session.remainingAt(now));
+    final art=timed && _garden.look!=FocusLook.timer;
+    void select(FocusLook look)=>setState(()=>_garden.look=look);
+    Widget controls()=>Column(mainAxisSize:MainAxisSize.min,children:[
+      if(art&&onBreak)Text('Focus remaining: ${_format(session.remainingAt(now))}'),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _control(
+                          _muted ? Icons.volume_off : Icons.volume_up,
+                          _muted ? 'Unmute' : 'Mute',
+                          () => _toggleAudio(session),
+                        ),
+                        _control(
+                          session.highPriority
+                              ? Icons.stop_rounded
+                              : Icons.pause_rounded,
+                          onBreak ? 'End break' : session.highPriority ? 'Stop' : 'Options',
+                          _busy || expired ? null : () => _askStop(session),
+                          main: true,
+                        ),
+                        _control(
+                          Icons.music_note,
+                          'Music',
+                          () => _audioSelect(session),
+                        ),
+                      ],
+                    ),
+                    if (session.target.snapshot['appLockEnabled'] == true)
+                      TextButton.icon(
+                        style:art?TextButton.styleFrom(foregroundColor:const Color(0xff164669)):null,
+                        onPressed: () => _showLockedApps(session),
+                        icon: const Icon(Icons.lock_outline),
+                        label: const Text('View App Lock'),
+                      ),
+                    if (_busy) const LinearProgressIndicator(),
+                    if (_error != null)
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+
+    ]);
+    if(art){
+      return Theme(data:dark,child:FocusLandscape(look:_garden.look,
+        level:_garden.look==FocusLook.ship?session.progressAt(now):_garden.level,lost:_garden.lost,
+        title:'${session.title}  ·  $mode',time:display,paused:onBreak||!_foreground,
+        onSelect:select,onExit:()=>setState(()=>_expanded=false),
+        controls:controls()));
+    }
     return Theme(data: hdsDarkTheme(context), child: Material(
       color: homeBackground,
       child: SafeArea(
         child: LayoutBuilder(
           builder: (context, c) {
-            final diameter = (c.maxWidth - 48).clamp(0.0, 310.0).toDouble();
             return SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: ConstrainedBox(
@@ -577,154 +643,18 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                     ),
                     if (timed) Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: GardenChoice(selected: _garden.flowers,
-                        onChanged: (v) => setState(() => _garden.flowers = v)),
+                      child:GardenChoice(selected:_garden.look,onChanged:select),
                     ),
-                    const SizedBox(height: 24),
-                    if (timed && _garden.flowers) ...[
-                      Center(child: SizedBox(
-                        width: diameter * 1.14,
-                        child: FocusGarden(progress: _garden.level,lost: _garden.lost),
-                      )),
-                      Text(onBreak ? 'Break Mode' : 'Focus Mode',
-                        style: const TextStyle(color: hdsMuted), textAlign: TextAlign.center),
-                      FittedBox(fit: BoxFit.scaleDown, child: Text(
-                        _format(onBreak ? session.breakRemainingAt(now) : session.remainingAt(now)),
-                        style: const TextStyle(fontSize: 50, fontWeight: FontWeight.w800, color: hdsInk))),
-                    ] else Center(
-                      child: SizedBox(
-                        width: diameter,
-                        height: diameter,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            SizedBox.expand(
-                              child: CircularProgressIndicator(
-                                value: onBreak
-                                    ? (session
-                                                  .breakRemainingAt(now)
-                                                  .inMilliseconds /
-                                              session.breakDurationMs)
-                                          .clamp(0.0, 1.0)
-                                          .toDouble()
-                                    : 1 - session.progressAt(now),
-                                color: primary,
-                                backgroundColor: hdsSelected,
-                                strokeWidth: 9,
-                                strokeCap: StrokeCap.round,
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    onBreak
-                                        ? Icons.coffee_outlined
-                                        : Icons.spa_outlined,
-                                    color: primary,
-                                    size: 35,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    session.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  FittedBox(
-                                    child: Text(
-                                      _format(
-                                        onBreak
-                                            ? session.breakRemainingAt(now)
-                                            : session.remainingAt(now),
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: 56,
-                                        fontWeight: FontWeight.w800,
-                                        color: hdsInk,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: hdsSelected,
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      onBreak
-                                          ? 'Break Mode'
-                                          : session
-                                                    .target
-                                                    .snapshot['smallStepMinutes'] !=
-                                                null
-                                          ? 'Small Step'
-                                          : 'Focus Mode',
-                                      style: const TextStyle(
-                                        color: homeHighlight,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    const SizedBox(height:24),
+                    FocusDial(title:session.title,time:display,mode:mode,onBreak:onBreak,
+                      remaining:onBreak?session.breakRemainingAt(now).inMilliseconds/session.breakDurationMs:1-session.progressAt(now)),
                     if (onBreak)
                       Text(
                         'Focus remaining: ${_format(session.remainingAt(now))}',
                         textAlign: TextAlign.center,
                       ),
                     const SizedBox(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _control(
-                          _muted ? Icons.volume_off : Icons.volume_up,
-                          _muted ? 'Unmute' : 'Mute',
-                          () => _toggleAudio(session),
-                        ),
-                        _control(
-                          session.highPriority
-                              ? Icons.stop_rounded
-                              : Icons.pause_rounded,
-                          onBreak ? 'End break' : session.highPriority ? 'Stop' : 'Options',
-                          _busy || expired ? null : () => _askStop(session),
-                          main: true,
-                        ),
-                        _control(
-                          Icons.music_note,
-                          'Music',
-                          () => _audioSelect(session),
-                        ),
-                      ],
-                    ),
-                    if (session.target.snapshot['appLockEnabled'] == true)
-                      TextButton.icon(
-                        onPressed: () => _showLockedApps(session),
-                        icon: const Icon(Icons.lock_outline),
-                        label: const Text('View App Lock'),
-                      ),
-                    if (_busy) const LinearProgressIndicator(),
-                    if (_error != null)
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.red),
-                      ),
+                    controls(),
                     const SizedBox(height: 16),
 
                   ],
@@ -746,6 +676,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
       _garden.update(progress, present: _foreground && (_expanded || session.id != _sessionId));
     }
     if (session?.id != _sessionId) {
+      if(session!=null)_finale=null;
       _sessionId = session?.id;
       _audioMode = 'None';
       _muted = false;
@@ -783,6 +714,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
             ),
           if (session != null && _expanded)
             Positioned.fill(child: _fullScreen(session, now)),
+          if(_finale!=null && session==null) Positioned.fill(child:FocusFinale(look:_finale!,onDone:_dismissFinale)),
           if (session != null && _stopDialog && !session.isExpiredAt(now)) ...[
             Positioned.fill(
               child: ModalBarrier(

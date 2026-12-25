@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -86,7 +85,12 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void _publish(JournalMap data, String status) {
-    final next = state.document.withData(data);
+    final next = CreativeDocument.owned(
+      initial.id,
+      initial.createdAt,
+      DateTime.now(),
+      data,
+    );
     _dirtyDocument = next;
     state = CreativeEditorState(
       next,
@@ -106,7 +110,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     if (last == null || now.difference(last) >= const Duration(minutes: 1)) {
       revisions.add({
         'at': now.toIso8601String(),
-        'snapshot': journalSnapshot(previous),
+        'snapshot': {...previous}..remove('revisions'),
       });
       if (revisions.length > 20) {
         revisions.removeAt(0);
@@ -120,9 +124,39 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     _remember(previous, next);
   }
 
+  JournalMap _draft(JournalMap source) => {
+    ...journalSnapshot(source),
+    'revisions': List<dynamic>.of(source['revisions'] as List? ?? const []),
+  };
+
+  // Page edits own the object maps and list containers. Stroke samples,
+  // previous masks, other pages and checkpoint payloads remain immutable.
+  void changePage(int pageIndex, void Function(JournalMap) edit) {
+    final doc = state.document;
+    final pages = doc.pages.toList();
+    final old = pages[pageIndex];
+    pages[pageIndex] = {
+      ...old,
+      'elements': [for (final e in old['elements'] as List) copyJournalMap(e)],
+      'strokes': [for (final s in old['strokes'] as List) JournalMap.of(s)],
+    };
+    _applyChange(doc.data, {
+      ...doc.data,
+      'pages': pages,
+      'revisions': doc.revisions.toList(),
+    }, edit);
+  }
+
   void change(void Function(JournalMap data) edit) {
     final previous = state.document.data;
-    final next = copyJournalMap(previous);
+    _applyChange(previous, _draft(previous), edit);
+  }
+
+  void _applyChange(
+    JournalMap previous,
+    JournalMap next,
+    void Function(JournalMap) edit,
+  ) {
     edit(next);
     _checkpoint(previous, next);
     _publish(next, 'Saving…');
@@ -130,11 +164,11 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void beginGesture() {
-    _gestureBase ??= copyJournalMap(state.document.data);
+    _gestureBase ??= state.document.data;
   }
 
   void preview(void Function(JournalMap data) edit) {
-    final next = copyJournalMap(state.document.data);
+    final next = _draft(state.document.data);
     edit(next);
     _publish(next, 'Editing…');
   }
@@ -145,8 +179,9 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     if (previous == null) {
       return;
     }
-    final next = copyJournalMap(state.document.data);
-    if (jsonEncode(previous) == jsonEncode(next)) {
+    final next = _draft(state.document.data);
+    if (identical(previous, state.document.data) ||
+        EditHistory.sameContent(previous, next)) {
       if (state.status == 'Editing…') {
         _publish(next, 'Saving…');
         _schedule();

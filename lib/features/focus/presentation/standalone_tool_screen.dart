@@ -30,7 +30,9 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
   String? _error;
   Timer? _clock;
   late final GardenProgress _garden;
-  bool _flowers = false;
+  FocusLook _look=FocusLook.timer;
+  DateTime? _observedStart;
+  FocusLook? _finale;
   bool _visible = true;
 
   @override
@@ -39,7 +41,7 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
     if (!widget.appLock) _garden = ref.read(timerGardenProvider);
     WidgetsBinding.instance.addObserver(this);
     if (widget.appLock) unawaited(_loadLock());
-    _clock = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted && (widget.appLock?_lock!=null:ref.read(standaloneFocusProvider).asData?.value!=null)) {setState(() {});} });
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted && (widget.appLock?_lock!=null:_visible && ref.read(standaloneFocusProvider).asData?.value!=null)) {setState(() {});} });
   }
 
   @override
@@ -121,8 +123,8 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
       final now = DateTime.now();
       final session = _scheduled ? StandaloneSession.scheduled(now,_start,_end) : StandaloneSession(now,null);
       if (!widget.appLock && session.end != null) {
-        _garden.bind(session.start.toIso8601String(),0,selected:_flowers);
-        _garden.flowers=_flowers;
+        _garden.bind(session.start.toIso8601String(),0,selected:_look);
+        _garden.look=_look;
       }
       await _save(session);
     } on ArgumentError {
@@ -138,12 +140,54 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
     final session = widget.appLock ? _lock : value?.asData?.value;
     final now = DateTime.now();
     final timed = !widget.appLock && session != null && session.end != null && !session.finishedAt(now);
+    if(!widget.appLock && session!=null && session.end!=null && session.finishedAt(now)
+       && _observedStart==session.start && _visible){
+      _observedStart=null;
+      if(_garden.look!=FocusLook.timer)_finale=_garden.look;
+    }
+    if(_finale!=null){
+      return FocusFinale(look:_finale!,onDone:()=>setState(()=>_finale=null));
+    }
     if (timed) {
+      _observedStart=session.start;
       final progress = (now.difference(session.start).inMilliseconds /
         session.end!.difference(session.start).inMilliseconds).clamp(0.0,1.0);
       _garden.bind(session.start.toIso8601String(), progress);
       _garden.update(progress, present:_visible && (ModalRoute.isCurrentOf(context) ?? true));
+      final pending=session.pendingAt(now);
+      final display=StandaloneSession.format(session.displayAt(now));
+      final label=pending?'Starts in':'Time remaining';
+      final range='${_hour(session.start.hour*60+session.start.minute)} – ${_hour(session.end!.hour*60+session.end!.minute)}';
+      void select(FocusLook value)=>setState(()=>_garden.look=value);
+      Widget actions()=>Column(mainAxisSize:MainAxisSize.min,children:[
+        SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:_busy?null:()=>_save(null),
+          icon:const Icon(Icons.stop_rounded),label:Text(pending?'Cancel schedule':'Stop session'))),
+        if(_busy) const LinearProgressIndicator(),
+        if(_error!=null)Text(_error!,style:const TextStyle(color:Colors.red)),
+      ]);
+      if(_garden.look!=FocusLook.timer){
+        return FocusLandscape(look:_garden.look,level:_garden.look==FocusLook.ship?progress:_garden.level,lost:_garden.lost,
+          paused:pending||!_visible, title:'$label  ·  $range',time:display,
+          onSelect:select,onExit:()=>Navigator.maybePop(context),exitLabel:'Back',controls:actions());
+      }
+      return Scaffold(
+        appBar:AppBar(title:const Text('Focus Timer')),
+        body:SafeArea(child:LayoutBuilder(builder:(_,c)=>SingleChildScrollView(
+          padding:const EdgeInsets.all(20),child:Center(child:ConstrainedBox(
+            constraints:BoxConstraints(maxWidth:520,minHeight:(c.maxHeight-40).clamp(0.0,double.infinity)),
+            child:Column(mainAxisAlignment:MainAxisAlignment.spaceEvenly,crossAxisAlignment:CrossAxisAlignment.stretch,
+             children:[
+               GardenChoice(selected:_garden.look,onChanged:select),const SizedBox(height:24),
+               FocusDial(title:label,time:display,mode:pending?'Scheduled':'Focus Mode',remaining:1-progress),
+               const SizedBox(height:18),
+               Text('${session.start.day}/${session.start.month}  ·  $range',textAlign:TextAlign.center,style:const TextStyle(color:hdsMuted)),
+               const SizedBox(height:18),actions(),
+             ]),
+          )),
+        )))
+      );
     }
+    if(session==null)_observedStart=null;
     final loading = widget.appLock ? _loading : value?.isLoading == true;
     final title = widget.appLock ? 'App Lock' : 'Focus Timer';
     final motion = homeReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 220);
@@ -166,9 +210,7 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
                         colors: [hdsSelected,homeGlass]),
                     ),
                     child: Column(children: [
-                      if (timed && _garden.flowers)
-                        FocusGarden(progress: _garden.level, lost: _garden.lost)
-                      else Icon(widget.appLock ? Icons.lock_outline : Icons.timer_outlined,color: homeHighlight,size: 40),
+                      Icon(widget.appLock ? Icons.lock_outline : Icons.timer_outlined,color: homeHighlight,size: 40),
                       const SizedBox(height: 12),
                       if (session != null && !session.finishedAt(now)) ...[
                         Text(session.pendingAt(now) ? 'Starts in' : session.end == null ? 'Elapsed time' : 'Time remaining',style: const TextStyle(color:hdsMuted)),
@@ -184,10 +226,6 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
                     ]),
                   ),
                   const SizedBox(height: 18),
-                  if(timed)...[
-                    GardenChoice(selected:_garden.flowers,onChanged:(v)=>setState(()=>_garden.flowers=v)),
-                    const SizedBox(height:14),
-                  ],
                   if (loading) const Center(child: CircularProgressIndicator())
                   else if (value?.hasError == true) const Text('Unable to load the local timer.')
                   else if (session != null && !session.finishedAt(now))
@@ -226,7 +264,7 @@ class _StandaloneToolScreenState extends ConsumerState<StandaloneToolScreen>
                       ),
                     if (_scheduled) ...[
                       if (!widget.appLock)
-                        GardenChoice(selected:_flowers,onChanged:(v)=>setState(()=>_flowers=v)),
+                        GardenChoice(selected:_look,onChanged:(v)=>setState(()=>_look=v)),
                       Card(color:homeGlass,child:ListTile(onTap:_pick,
                         title:Text('${_hour(_start)} – ${_hour(_end)}',style:const TextStyle(color:hdsInk,fontWeight:FontWeight.bold)),
                         subtitle:Text('${(_end-_start)%1440} min${_end<=_start?" · next day":""}'),
