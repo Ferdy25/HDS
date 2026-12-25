@@ -469,8 +469,8 @@ class _PermissionOnboardingState extends State<PermissionOnboarding>
     if (!_consent) {
       final agreed = await _prompt(
         icon: Icons.verified_user_outlined,
-        title: 'Enable App Lock & Focus?',
-        subtitle: 'Stay focused on what matters.',
+        title: 'Enable App Lock & prompts?',
+        subtitle: 'Focus Session works without this permission.',
         details: [
           _disclosure(
             'Detect active apps',
@@ -841,9 +841,8 @@ class _PermissionOnboardingState extends State<PermissionOnboarding>
                               icon: Icons.verified_user_outlined,
                               iconBg: const Color(0xFFDCEFE1),
                               iconFg: _green,
-                              title: 'App Lock & Focus',
-                              description:
-                                  'Reduce distractions during your habits.',
+                              title: 'App Lock & prompts',
+                              description: 'Optional for blocking apps and showing habit prompts.',
                               statuses: [_status('Access', _lockReady)],
                               ready: _lockReady,
                               enable: () {

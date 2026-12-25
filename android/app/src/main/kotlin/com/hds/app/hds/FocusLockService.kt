@@ -212,6 +212,7 @@ class FocusLockService : AccessibilityService() {
         intervention?.hide()
         intervention = InterventionController(this,prefs,wm,protectedSet)
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        if (permitted()) FocusPopup.hide(this)
         HdsFocusBannerVisibility.onChanged = {
             if (HdsFocusBannerVisibility.visible) { foreground = packageName; observedAt=System.currentTimeMillis(); hideOverlay(); hideBanner() }
             else { verifyTransition();restartTicker() }
@@ -564,6 +565,7 @@ class FocusLockService : AccessibilityService() {
         destroyed=true
         worker.shutdownNow()
         HdsFocusBannerVisibility.onChanged = null
+        FocusPopup.update(this)
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(listener)
         handler.removeCallbacksAndMessages(null);hideBanner();hideOverlay();intervention?.hide();super.onDestroy()
     }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -47,6 +48,16 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
         body: jsonEncode({'device_id': deviceId}),
       );
 
+  Future<HabitSyncResponse> profile(
+    String access,
+    Map<String, dynamic> payload,
+  ) => _request(
+    'POST',
+    'profile',
+    access,
+    body: jsonEncode(payload),
+    maxBytes: 12 * 1024 * 1024,
+  );
   Future<HabitSyncResponse> live(String access, Map<String, dynamic> payload) =>
       _request('POST', 'live', access, body: jsonEncode(payload));
   Future<HabitSyncResponse> journal(
@@ -57,6 +68,7 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
     String method,
     String endpoint,
     String access, {
+    int maxBytes = 2 * 1024 * 1024,
     String? body,
     Map<String, String>? query,
   }) async {
@@ -76,14 +88,14 @@ class HttpHabitSyncTransport implements HabitSyncTransport {
       request.bodyBytes = utf8.encode(body);
     }
     final response = await _client.send(request).timeout(_timeout);
-    final bytes = <int>[];
+    final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.stream.timeout(_timeout)) {
-      bytes.addAll(chunk);
-      if (bytes.length > 2 * 1024 * 1024) {
+      bytes.add(chunk);
+      if (bytes.length > maxBytes) {
         throw const FormatException('Sync response too large');
       }
     }
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Invalid sync response');
     }

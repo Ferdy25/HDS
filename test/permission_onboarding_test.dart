@@ -77,7 +77,7 @@ void main() {
       expect(find.text("Let's get you ready."), findsOneWidget);
       expect(find.text('Notifications enabled'), findsOneWidget);
       expect(find.text('Exact alarms enabled'), findsOneWidget);
-      expect(find.text('App Lock & Focus'), findsOneWidget);
+      expect(find.text('App Lock & prompts'), findsOneWidget);
       expect(tester.takeException(), isNull);
       final continueButton = find.text('Continue to HDS');
       await tester.ensureVisible(continueButton);
