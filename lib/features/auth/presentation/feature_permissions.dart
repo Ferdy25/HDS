@@ -191,15 +191,14 @@ Future<void> requestHabitFeaturePermissions(
     return;
   }
   if (settings['appLockEnabled'] != true &&
-      settings['antiInterventionEnabled'] != true &&
       settings['reminderEnabled'] != true) {
     return;
   }
   final container = ProviderScope.containerOf(context, listen: false);
   final platform = container.read(focusLockPlatformProvider);
   final reminders = container.read(habitReminderServiceProvider);
-  if (settings['appLockEnabled'] == true ||
-      settings['antiInterventionEnabled'] == true) {
+  // Anti-Intervention is an implicit default, not a request for Accessibility.
+  if (settings['appLockEnabled'] == true) {
     final ready = await requestAppLockAccess(context, platform);
     // Avoid stacking a notification prompt over Android Accessibility Settings.
     if (!ready || !context.mounted) {

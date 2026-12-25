@@ -1,4 +1,5 @@
 import 'boot_logo.dart';
+import '../../profile/data/profile_appearance.dart';
 import '../../../core/sync/habit_live.dart';
 import '../../journal/data/journal_cloud.dart';
 
@@ -66,11 +67,26 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     }
   }
 
+  ProfileCloud? _profile;
+  HttpHabitSyncTransport? _profileHttp;
+  Timer? _profileTimer;
+  Future<void> _closeProfile() async {
+    final previous = _profile;
+    _profile = null;
+    _profileHttp?.close();
+    _profileHttp = null;
+    await previous?.close();
+  }
+
   JournalCloud? _journals;
   Future<void> _syncJournals({bool manual = false}) async {
     if (mounted && _syncForeground && !_loading) {
       _syncLive();
-      await _journals?.sync(connect: manual);
+      await Future.wait<void>([
+        if (_profile != null) _profile!.sync().then<void>((_) {}),
+        if (_journals != null)
+          _journals!.sync(connect: manual).then<void>((_) {}),
+      ]);
     }
   }
 
@@ -137,6 +153,11 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!kDebugMode || !_syncTest) {
+      _profileTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted && _syncForeground && !_loading) _profile?.sync();
+      });
+    }
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
     if (kDebugMode && _syncTest) {
       _liveTimer = Timer.periodic(
@@ -501,6 +522,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
           _lastSyncStatus = null;
           _deviceRegisteredAt = null;
           try {
+            await _closeProfile();
             await _live?.close();
             _live = null;
             await _journals?.close();
@@ -608,6 +630,21 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
         return session.accessToken;
       });
       _live = HabitLive(candidate.db, _journals!.access);
+    }
+    if (candidate.key != guestWorkspaceKey) {
+      final http = _profileHttp = HttpHabitSyncTransport();
+      _profile = ProfileCloud(candidate.db, () async {
+        if (!mounted || !identical(_active, candidate)) return null;
+        final session = await ref.read(identityRepositoryProvider).read();
+        if (!mounted ||
+            !identical(_active, candidate) ||
+            session == null ||
+            session.refreshPending ||
+            accountWorkspaceKey(session.account.id) != candidate.key) {
+          return null;
+        }
+        return session.accessToken;
+      }, http.profile);
     }
     setState(() {
       _active = candidate;
@@ -868,6 +905,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       return ProviderScope(
         key: ValueKey(active.platform.lease),
         overrides: [
+          profileCloudProvider.overrideWithValue(_profile),
           habitSyncStatusProvider.overrideWithValue(
             HabitSyncStatus(
               _syncUiStatus,
@@ -995,6 +1033,8 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _timer?.cancel();
     _syncTimer?.cancel();
     _liveTimer?.cancel();
+    _profileTimer?.cancel();
+    unawaited(_closeProfile());
     unawaited(_live?.close());
     _live = null;
     unawaited(_journals?.close());

@@ -72,6 +72,7 @@ func Mount(mux *http.ServeMux, db *sql.DB, identity Identity, logger *slog.Logge
 	mountActivity(mux, db, identity, logger)
 	mux.HandleFunc("POST /api/v1/sync/journal", journalHandler(db, identity))
 	mux.HandleFunc("POST /api/v1/sync/live", liveHandler(db, identity))
+	mux.HandleFunc("POST /api/v1/sync/profile", appearanceHandler(db, identity))
 }
 
 func validate(m mutation) bool {

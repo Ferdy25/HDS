@@ -102,10 +102,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     }
     if (!mounted || !identical(db, ref.read(hdsDatabaseProvider))) return;
-    await ProfileAppearanceStore(db).save(draft.look);
+    final cloud = ref.read(profileCloudProvider);
+    await ProfileAppearanceStore(db).save(draft.look, original: original);
     if (!mounted) return;
-    ref.invalidate(profileAppearanceProvider);
-    _message('Profile saved.');
+    final sent = await cloud?.sync();
+    if (mounted) {
+      _message(
+        sent == false
+            ? 'Saved on this device. Profile sync will retry.'
+            : 'Profile saved.',
+      );
+    }
   }
 
   Future<void> _notifications() async {

@@ -48,7 +48,9 @@ class _HabitExecutionSettingsState
     Future<void> change(String key, bool value) async {
       if (_requesting) return;
       widget.onChanged(normalizeHabitSettings({...v, key: value}, priority));
-      if (!value || !FocusLockPlatform.supported) return;
+      if (!value || !FocusLockPlatform.supported || key == 'focusEnabled') {
+        return;
+      }
       widget.onPermissionRequested?.call(key);
       setState(() => _requesting = true);
       try {
@@ -59,7 +61,7 @@ class _HabitExecutionSettingsState
             ref.read(habitReminderServiceProvider),
             platform,
           );
-        } else if (key == 'appLockEnabled' || key == 'focusEnabled') {
+        } else if (key == 'appLockEnabled') {
           await requestAppLockAccess(context, platform);
         }
       } finally {
