@@ -895,6 +895,19 @@ extension _JournalTools on _CreativeEditorScreenState {
               max: b.maxWidth,
               suffix: b.width.toStringAsFixed(1),
             ),
+            if (name == 'Pencil') ...[
+              _slider(
+                'Lead hardness',
+                b.hardness,
+                (v) => edit(() => b.hardness = v),
+                suffix: ['4B', '2B', 'HB', 'H', '2H'][(b.hardness * 4).round()],
+              ),
+              _slider(
+                'Pencil pressure',
+                b.sensitivity,
+                (v) => edit(() => b.sensitivity = v),
+              ),
+            ],
             if (b.variable) ...[
               _slider(
                 'Tip sharpness',
