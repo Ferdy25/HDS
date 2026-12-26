@@ -161,9 +161,24 @@ class MainActivity : FlutterActivity() {
         audio=MediaPlayer.create(this,resource)?.apply{isLooping=true;setVolume(.35f,.35f);start()}
         audioHandler.postDelayed({stopAudio()},(deadline-System.currentTimeMillis()).coerceAtLeast(1L))
     }
-    override fun onDestroy(){stopAudio();super.onDestroy()}
+    private var journalInput: JournalInput? = null
+
+    @Deprecated("Delegates other activity results to Flutter")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (journalInput?.receive(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onDestroy() {
+        journalInput?.dispose()
+        journalInput = null
+        stopAudio()
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        journalInput = JournalInput(this, engine.dartExecutor.binaryMessenger)
         JournalPoster.install(this, engine.dartExecutor.binaryMessenger)
         JournalHandwriting.install(engine.dartExecutor.binaryMessenger)
         android.util.Log.i("HDSFocus", "HDS native channel version 7 registered")

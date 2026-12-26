@@ -49,6 +49,7 @@ class _Nib {
         'Shapes' => 0xffe98c30,
         _ => darkPaper ? 0xfff9f7f4 : 0xff20212a,
       };
+  double hardness = .44;
   double sharpness = .52;
   double sensitivity = .68;
   double flatness = .26;
@@ -82,7 +83,12 @@ class _Nib {
     if (name == 'Highlighter') ...{'opacity': opacity, 'chisel': chisel},
     if (name == 'Tape') 'pattern': pattern,
     if (name == 'Stamps') ...{'stamp': stamp, 'spacing': spacing},
-    if (name == 'Pencil') 'grain': true,
+    if (name == 'Pencil') ...{
+      'grain': true,
+      'graphite': 1,
+      'hardness': hardness,
+      'sensitivity': sensitivity,
+    },
   };
 }
 
@@ -465,6 +471,10 @@ void _drawInk(
   final name = s['tool'];
   final width = _number(s, 'width', 4).clamp(.25, 256.0);
   final color = _color(s, 'ink', 0xff222222);
+  if (name == 'Pencil' && s['graphite'] == 1) {
+    _graphite(c, pts, pressure, s, width, color);
+    return;
+  }
   final paint = Paint()
     ..color = color
     ..style = PaintingStyle.stroke

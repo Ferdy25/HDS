@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
  [Parameter(Mandatory=$true,Position=0)]
- [ValidateSet('hp','emu','web','google')][string]$Target,
+ [ValidateSet('hp','emu','web','google','beta')][string]$Target,
  [string]$DeviceId,
  [switch]$Reuse
 )
@@ -29,6 +29,23 @@ if ($Target -eq 'google') {
 }
 function Assert-Exit([string]$Step) {
  if ($LASTEXITCODE -ne 0){throw "$Step failed with exit code $LASTEXITCODE"}
+}
+if ($Target -eq 'beta') {
+  $key = Join-Path $env:USERPROFILE 'hds-release.jks'
+  if (!(Test-Path -LiteralPath $key -PathType Leaf)) { throw 'Create the HDS beta keystore first.' }
+  $secure = Read-Host 'HDS beta keystore password' -AsSecureString
+  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+  try {
+    $env:HDS_BETA_KEYSTORE = $key
+    $env:HDS_BETA_STORE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    & flutter build apk --release --build-name=1.0.0-beta.14 --build-number=1301 '--dart-define=HDS_API_BASE_URL=https://api.habithds.sbs' "--dart-define=HDS_GOOGLE_CLIENT_ID=$clientId" '--dart-define=HDS_BETA_SYNC=true'
+    Assert-Exit 'Beta APK build'
+    Write-Host 'APK: build/app/outputs/flutter-apk/app-release.apk'
+  } finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+    Remove-Item Env:HDS_BETA_KEYSTORE,Env:HDS_BETA_STORE_PASSWORD -ErrorAction SilentlyContinue
+  }
+  return
 }
 function Test-HdsBackend {
   try {
@@ -179,3 +196,4 @@ Write-Host "Updating only $DeviceId via $api" -ForegroundColor Cyan
 Assert-Exit 'ADB update'
 & $adb -s $DeviceId shell am start -n 'com.hds.app.hds/.MainActivity'
 Assert-Exit 'Open HDS'
+

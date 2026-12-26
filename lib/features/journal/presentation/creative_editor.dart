@@ -1,9 +1,17 @@
 import 'package:flutter/services.dart'
-    show MethodChannel, DefaultSpellCheckService;
+    show
+        MethodChannel,
+        DefaultSpellCheckService,
+        FilteringTextInputFormatter,
+        PlatformException;
+
+import 'dart:typed_data' show Uint8List;
+
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 
 import '../../../core/sync/habit_sync_status.dart';
 import 'journal_import.dart';
+import 'dictation_io.dart' if (dart.library.js_interop) 'dictation_web.dart';
 
 import 'package:flutter/gestures.dart'
     show DragStartBehavior, PointerScrollEvent, PointerDeviceKind;
@@ -20,7 +28,7 @@ import 'book_page_turn.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 
 import 'dart:async';
-import 'dart:ui' show ClipOp;
+import 'dart:ui' show ClipOp, PointMode;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -30,10 +38,13 @@ import '../domain/creative_document.dart';
 import 'creative_view_model.dart';
 
 part 'studio_ink.dart';
+part 'graphite.dart';
 part 'studio_tools.dart';
 part 'studio_handwriting.dart';
 part 'studio_page.dart';
 part 'ink_masks.dart';
+part 'studio_pdf.dart';
+part 'studio_speech.dart';
 
 const _selectionAccent = Color(0xffbc5400);
 const _ink = Color(0xFF222222);
@@ -445,83 +456,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   bool _importing = false;
-  Future<void> _insertPdf() async {
-    if (_importing) return;
-    setState(() => _importing = true);
-    final repo = ref.read(creativeRepositoryProvider);
-    final owner = _doc.id;
-    final after = _doc.pages[_pageIndex]['id'];
-    try {
-      final file = await openFile(
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'PDF',
-            extensions: ['pdf'],
-            mimeTypes: ['application/pdf'],
-          ),
-        ],
-      );
-      if (file == null || !context.mounted) {
-        return;
-      }
-
-      _message('Importing PDF pages…');
-      final pages = <JournalMap>[];
-      await for (final page in Printing.raster(
-        await file.readAsBytes(),
-        dpi: 120,
-      )) {
-        if (!mounted) return;
-        final asset = await repo.putAsset(
-          owner,
-          await prepareImage(await page.toPng(), paper: true),
-        );
-        final wide = page.width > page.height;
-        pages.add(
-          newJournalPage()..addAll({
-            'paper': 'Blank',
-            'landscape': wide,
-            'tint': 0xffffffff,
-            'elements': [
-              makeBlock(
-                'image',
-                'PDF page ${pages.length + 1}',
-                0,
-                0,
-                wide ? 660 : 480,
-                wide ? 480 : 660,
-              )..addAll({
-                'asset': asset,
-                'radius': 0.0,
-                'locked': true,
-                'contain': true,
-              }),
-            ],
-          }),
-        );
-      }
-      if (!mounted) return;
-      if (pages.isEmpty) {
-        _message('No readable PDF pages');
-        return;
-      }
-      final current = _doc.pages.indexWhere((p) => p['id'] == after);
-      final index = current < 0 ? _doc.pages.length : current + 1;
-      _vm.change((d) => (d['pages'] as List).insertAll(index, pages));
-      setState(() {
-        _page = index;
-        _resetView();
-        _replaceReader();
-        _typing = _selected = null;
-        _mode = 'Object';
-      });
-      _message('Added ${pages.length} PDF pages');
-    } catch (_) {
-      if (mounted) _message('Could not read this PDF. Try an unlocked PDF.');
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
+  bool _voiceOpen = false;
+  bool _stopPdf = false, _choosingPdf = false;
+  int? _pdfDone, _pdfTotal;
 
   void _addText(String type) {
     if (type == 'text') {
@@ -548,6 +485,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       return;
     }
     setState(() {
+      _controllerId = null;
       _typing = _selected = id;
       _mode = 'Object';
     });
@@ -636,6 +574,34 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       return;
     }
     final draft = copyJournalMap(element);
+    final textBlock = const [
+      'text',
+      'sticky',
+      'code',
+      'widget',
+    ].contains(element['type']);
+    final editing = _typing == id && _controllerId == id;
+    final selection = editing ? _inline?.selection : null;
+    final range =
+        selection != null && selection.isValid && !selection.isCollapsed;
+    const fields = [
+      'font',
+      'fontSize',
+      'bold',
+      'italic',
+      'underline',
+      'strike',
+      'ink',
+      'spacing',
+    ];
+    if (range) {
+      draft['highlight'] = (_inline!.active['markInk'] ?? 0) != 0;
+      for (final key in fields) {
+        final v = _inline!.active[key == 'fontSize' ? 'size' : key];
+        if (v != null) draft[key] = v;
+      }
+    }
+    final initial = JournalMap.of(draft);
     final result = await showModalBottomSheet<JournalMap>(
       context: context,
       backgroundColor: homeGlass,
@@ -667,23 +633,22 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                       'widget',
                       'code',
                     ].contains(draft['type'])) ...[
-                      if (draft['type'] == 'sticker')
-                        DropdownButton<String>(
-                          isExpanded: true,
-                          value: journalFont(draft['font']),
-                          items: bookFonts.entries
-                              .map(
-                                (name) => DropdownMenuItem(
-                                  value: name.value,
-                                  child: Text(
-                                    name.key,
-                                    style: TextStyle(fontFamily: name.value),
-                                  ),
+                      DropdownButton<String>(
+                        isExpanded: true,
+                        value: journalFont(draft['font']),
+                        items: bookFonts.entries
+                            .map(
+                              (name) => DropdownMenuItem(
+                                value: name.value,
+                                child: Text(
+                                  name.key,
+                                  style: TextStyle(fontFamily: name.value),
                                 ),
-                              )
-                              .toList(),
-                          onChanged: (v) => setLocal(() => draft['font'] = v),
-                        ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) => setLocal(() => draft['font'] = v),
+                      ),
                       Text(
                         'Font size: ${_number(draft, "fontSize", 23).round()}',
                       ),
@@ -903,7 +868,43 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       ),
     );
     if (mounted && result != null) {
-      _editElement(id, (e) => e.addAll(result));
+      if (_element(id) == null || _selected != id) return;
+      if (!textBlock) {
+        _editElement(id, (e) => e.addAll(result));
+        return;
+      }
+      final ctrl = editing
+          ? _inline!
+          : RunController(element['text'] ?? '', element);
+      if (range) {
+        ctrl.selection = selection;
+        if (initial['highlight'] != result['highlight'] ||
+            (result['highlight'] == true &&
+                initial['fill'] != result['fill'])) {
+          ctrl.formatBlock(
+            'markInk',
+            result['highlight'] == true ? (result['fill'] ?? 0xffffe12c) : 0,
+          );
+        }
+      }
+      for (final key in fields) {
+        if (initial[key] == result[key]) continue;
+        ctrl.formatBlock(key == 'fontSize' ? 'size' : key, result[key]);
+      }
+      _editElement(id, (e) {
+        for (final key in result.keys) {
+          if (initial[key] != result[key] &&
+              (!range ||
+                  (!fields.contains(key) &&
+                      key != 'highlight' &&
+                      key != 'fill'))) {
+            e[key] = result[key];
+          }
+        }
+        e['runs'] = ctrl.runs;
+        _measureText(e, ctrl);
+      });
+      if (!editing) ctrl.dispose();
     }
   }
 
@@ -1188,11 +1189,37 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     _origin = Offset.zero;
   }
 
-  void _activate(int i) {
+  void _historyStep({required bool forward}) {
+    final index = _pageIndex;
+    final page = _doc.pages[index];
+    final layout = _book;
     _hand.reset();
-    if (i == _page) {
-      return;
+    _liveInk.clear();
+    if (forward) {
+      _vm.redo();
+    } else {
+      _vm.undo();
     }
+    setState(() {
+      _start = _moving = null;
+      _focal = null;
+      _controllerId = null;
+      _typing = _selected = null;
+      final pages = _doc.pages;
+      final found = pages[index.clamp(0, pages.length - 1)]['id'] == page['id']
+          ? index.clamp(0, pages.length - 1)
+          : pages.indexWhere((p) => p['id'] == page['id']);
+      _page = found < 0 ? index.clamp(0, pages.length - 1) : found;
+      if (found < 0 || (page['infinite'] == true) != _infinite) {
+        _resetView();
+      }
+      if (_page != index || layout != _book || found < 0) _replaceReader();
+    });
+  }
+
+  void _activate(int i) {
+    if (i == _page) return;
+    _hand.reset();
     setState(() {
       _page = i;
       _typing = null;
@@ -1877,6 +1904,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   setState(() => _seeTape = false);
                 }
                 if (_pen == 'Handwriting') {
+                  if (_hand.failed) _hand.reset();
+                  _hand.choices.clear();
                   _hand.pause?.cancel();
                   _hand.generation++;
                 }
@@ -1895,7 +1924,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 _finishStroke();
               },
               onPointerCancel: (e) {
-                if (e.pointer == _liveInk.pointer) _liveInk.clear();
+                if (e.pointer == _liveInk.pointer) {
+                  _liveInk.clear();
+                  if (_pen == 'Handwriting' && _hand.ids.isNotEmpty) {
+                    _scheduleWord();
+                  }
+                }
               },
               child: RepaintBoundary(
                 child: CustomPaint(painter: _LivePainter(_liveInk, origin)),
@@ -2456,6 +2490,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       _editPage((page) {
         if (result == 'Toggle orientation') {
           page['landscape'] = page['landscape'] != true;
+          if (page['size'] == 'PDF') {
+            final size = sheetSize(page);
+            for (final e in _objects(page, 'elements')) {
+              if (e['pdfPage'] != null && e['locked'] == true) {
+                e['w'] = size.width;
+                e['h'] = size.height;
+              }
+            }
+          }
         } else {
           page['paper'] = result;
           if (page['cover'] == true) {
@@ -2878,9 +2921,29 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _measureLines(JournalMap item) {
-    if (item['lineGrid'] == null || _inline == null) return;
+    if (_inline != null && item['id'] == _controllerId) {
+      _measureText(item, _inline!);
+    }
+  }
+
+  void _measureText(JournalMap item, RunController ctrl) {
+    if (!['text', 'code', 'sticky', 'widget'].contains(item['type'])) return;
+    if (item['lineGrid'] != null) {
+      final step = _number(item, 'lineGrid', 28);
+      final base = _number(item, 'fontSize', 23);
+      var largest = base;
+      for (final r in ctrl.runs) {
+        largest = math.max(
+          largest,
+          ((r['style']['size'] ?? base) as num).toDouble(),
+        );
+      }
+      if (base > 0 && step > 0) {
+        item['lineHeight'] = math.max(1, (largest / step).ceil()) * step / base;
+      }
+    }
     final painter = TextPainter(
-      text: _inline!.buildTextSpan(
+      text: ctrl.buildTextSpan(
         context: context,
         withComposing: false,
         style: _gridStyle(item),
@@ -2888,9 +2951,34 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       strutStyle: _ruledStrut(item),
-    )..layout(maxWidth: math.max(10.0, _number(item, 'w', 220) - 18));
-    item['h'] = math.max(_number(item, 'h', 45), painter.height + 20);
+    );
+    if (item['autoWidth'] == true) {
+      final space = _infinite
+          ? 650.0
+          : _sizeOf(_doc.pages[_pageIndex]).width - _number(item, 'x', 0);
+      painter.layout();
+      item['w'] = (painter.width + 31).clamp(85.0, math.max(85.0, space));
+    }
+    painter.layout(maxWidth: math.max(10.0, _number(item, 'w', 220) - 18));
+    final height = painter.height + 20;
     painter.dispose();
+    item['h'] = math.max(
+      _number(item, 'h', 45),
+      _infinite
+          ? height
+          : math.min(
+              height,
+              _sizeOf(_doc.pages[_pageIndex]).height - _number(item, 'y', 0),
+            ),
+    );
+  }
+
+  void _saveInline(String id, RunController ctrl) {
+    _editElement(id, (item) {
+      item['text'] = ctrl.text;
+      item['runs'] = ctrl.runs;
+      _measureText(item, ctrl);
+    });
   }
 
   bool _seeTape = false;
@@ -2914,6 +3002,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       'Tools': [
         ('Object', Icons.highlight_alt, () => _switchTool('Object')),
         ('Type', Icons.text_fields, () => _switchTool('Type')),
+        if (JournalSpeech.supported)
+          ('Voice to text', Icons.mic_none_rounded, _dictate),
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
           ('Handwriting', Icons.gesture, _prepareWriting),
         ('Eraser', Icons.auto_fix_normal, () => _switchTool('Eraser')),
@@ -3032,22 +3122,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       if (k == 'size') _typeSize = (value as num).toDouble();
       if (k == 'ink') _typeInk = value;
       if (k == 'font') _typeFont = value;
-      ctrl.mark(k, value);
+      final whole = !ctrl.selection.isValid || ctrl.selection.isCollapsed;
+      ctrl.formatBlock(k, value);
       _editElement(e['id'], (d) {
-        d['runs'] = ctrl.runs;
-        if (d['lineGrid'] != null && k == 'size') {
-          final step = _number(d, 'lineGrid', 28);
-          final size = _number(d, 'fontSize', 23);
-          final pitch = step * math.max(1, (_typeSize / step).ceil());
-          d['lineHeight'] = pitch / size;
-          d['h'] = math.max(
-            _number(d, 'h', 45),
-            pitch * (1 + '\n'.allMatches(ctrl.text).length) + 19,
-          );
+        if (whole && k != 'code' && k != 'markInk') {
+          d[k == 'size' ? 'fontSize' : k] = value;
         }
-        _measureLines(d);
+        d['runs'] = ctrl.runs;
+        _measureText(d, ctrl);
       });
-      setState(() {});
     }
 
     void prefix(String marker) {
@@ -3059,10 +3142,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         text: ctrl.text.replaceRange(pos, pos, marker),
         selection: TextSelection.collapsed(offset: offset + marker.length),
       );
-      _editElement(e['id'], (d) {
-        d['runs'] = ctrl.runs;
-        d['text'] = ctrl.text;
-      });
+      _saveInline(e['id'], ctrl);
     }
 
     Future<void> pickMark(String key) async {
@@ -3169,6 +3249,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 ),
               ),
             ),
+            if (JournalSpeech.supported)
+              button(Icons.mic_none_rounded, 'Voice to text', _dictate),
             button(
               Icons.border_color_outlined,
               'Highlight Text',
@@ -3365,84 +3447,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           focusedBorder: InputBorder.none,
           contentPadding: const EdgeInsets.all(8),
         ),
-        style: e['lineGrid'] != null
-            ? _gridStyle(e)
-            : TextStyle(
-                fontFamily: journalFont(e['font']),
-                fontSize: _number(e, 'fontSize', 23),
-                color: ink,
-                fontWeight: e['bold'] == true
-                    ? FontWeight.bold
-                    : FontWeight.normal,
-                height: _number(e, 'lineHeight', 1.25),
-                letterSpacing: _number(e, 'spacing', 0),
-                fontStyle: e['italic'] == true
-                    ? FontStyle.italic
-                    : FontStyle.normal,
-                decoration: e['underline'] == true
-                    ? TextDecoration.underline
-                    : TextDecoration.none,
-              ),
-        onChanged: (v) => _editElement(id, (item) {
-          item['text'] = v;
-          item['runs'] = _inline!.runs;
-          if (item['autoWidth'] == true) {
-            final available =
-                (_infinite
-                        ? 650
-                        : _sizeOf(_doc.pages[_pageIndex]).width -
-                              _number(item, 'x', 0))
-                    .toDouble();
-            final line = TextPainter(
-              text: _inline!.buildTextSpan(
-                context: context,
-                style: TextStyle(
-                  fontSize: _number(item, 'fontSize', 23),
-                  fontFamily: journalFont(item['font']),
-                ),
-                withComposing: false,
-              ),
-              textDirection: TextDirection.ltr,
-            )..layout();
-            item['w'] = (line.width + 31).clamp(
-              85.0,
-              math.max(85.0, available),
-            );
-            line.dispose();
-          }
-          if (['text', 'code', 'sticky'].contains(item['type'])) {
-            final measure = TextPainter(
-              strutStyle: _ruledStrut(item),
-              textScaler: MediaQuery.textScalerOf(context),
-              text: _inline!.buildTextSpan(
-                context: context,
-                withComposing: false,
-                style: TextStyle(
-                  fontFamily: journalFont(item['font']),
-                  fontSize: _number(item, 'fontSize', 23),
-                  height: _number(item, 'lineHeight', 1.25),
-                  fontWeight: item['bold'] == true
-                      ? FontWeight.bold
-                      : FontWeight.normal,
-                  letterSpacing: _number(item, 'spacing', 0),
-                ),
-              ),
-              textDirection: TextDirection.ltr,
-            )..layout(maxWidth: math.max(10.0, _number(item, 'w', 220) - 18));
-            final needed = measure.height + 20;
-            measure.dispose();
-            item['h'] = math.max(
-              _number(item, 'h', 100),
-              _infinite
-                  ? needed
-                  : math.min(
-                      needed,
-                      _sizeOf(_doc.pages[_pageIndex]).height -
-                          _number(item, 'y', 0),
-                    ),
-            );
-          }
-        }),
+        style: _gridStyle(e),
+        onChanged: (_) => _saveInline(id, _inline!),
       ),
     );
   }
@@ -3729,6 +3735,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   Future<void> _pickInk(CreativeDocument doc, Color current) async {
+    final original = _body.selection;
     final color = await quickJournalColor(
       context,
       current.toARGB32(),
@@ -3736,6 +3743,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       paper: doc.color,
     );
     if (mounted && color != null) {
+      if (original.isValid) _body.selection = original;
       _markBody('ink', color);
     }
   }
@@ -3745,7 +3753,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   String? _focusTask;
 
   void _markBody(String key, dynamic v) {
-    _body.mark(key, v);
+    _body.formatBlock(key, v, paragraph: true);
     setState(() {});
     _vm.change((d) {
       d['runs'] = _body.runs;
@@ -4188,6 +4196,12 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                   'Formatting',
                                   () => setState(() => _toolPage = 2),
                                 ),
+                                if (JournalSpeech.supported)
+                                  icon(
+                                    Icons.mic_none_rounded,
+                                    'Voice to text',
+                                    _dictate,
+                                  ),
                                 icon(
                                   Icons.undo,
                                   'Undo',
@@ -4472,6 +4486,35 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               Icons.check,
               () => setState(() => _selected = _typing = null),
             ),
+            if ([
+                  'text',
+                  'sticky',
+                  'code',
+                  'widget',
+                ].contains(selected['type']) &&
+                selected['locked'] != true)
+              _tool('Font', Icons.font_download_outlined, () async {
+                final id = selected['id'] as String;
+                final font = await journalFontSheet(context, selected['font']);
+                if (!mounted ||
+                    _closing ||
+                    font == null ||
+                    _selected != id ||
+                    _element(id)?['locked'] == true) {
+                  return;
+                }
+                final block = _element(id);
+                if (block == null) return;
+                final ctrl = RunController(block['text'] ?? '', block)
+                  ..formatBlock('font', font);
+                _editElement(id, (e) {
+                  e['font'] = font;
+                  e['runs'] = ctrl.runs;
+                  _measureText(e, ctrl);
+                });
+                ctrl.dispose();
+                _controllerId = null;
+              }),
             if (selected['type'] == 'video')
               _tool('Play', Icons.play_circle_outline, () => _play(selected)),
             if (selected['type'] == 'video')
@@ -4608,34 +4651,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                             IconButton(
                               tooltip: 'Undo',
                               onPressed: editor.canUndo
-                                  ? () {
-                                      _hand.reset();
-                                      _vm.undo();
-                                      _syncNoteControllers();
-                                      setState(() {
-                                        _page = _pageIndex;
-                                        _replaceReader();
-                                        _selected = _typing = null;
-                                        _resetView();
-                                      });
-                                    }
+                                  ? () => _historyStep(forward: false)
                                   : null,
                               icon: const Icon(Icons.undo),
                             ),
                             IconButton(
                               tooltip: 'Redo',
                               onPressed: editor.canRedo
-                                  ? () {
-                                      _hand.reset();
-                                      _vm.redo();
-                                      _syncNoteControllers();
-                                      setState(() {
-                                        _page = _pageIndex;
-                                        _replaceReader();
-                                        _selected = _typing = null;
-                                        _resetView();
-                                      });
-                                    }
+                                  ? () => _historyStep(forward: true)
                                   : null,
                               icon: const Icon(Icons.redo),
                             ),
@@ -4706,12 +4729,37 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     child: Column(
                       children: [
                         if (!wide && !_fullCanvas && !writing) tools(),
-                        if (_importing || _hand.loading)
-                          const LinearProgressIndicator(
+                        if ((_importing && !_choosingPdf) || _hand.loading)
+                          LinearProgressIndicator(
+                            value: _pdfTotal == null
+                                ? null
+                                : (_pdfDone ?? 0) / _pdfTotal!,
                             minHeight: 3,
                             color: homeOrange,
                             backgroundColor: hdsField,
                             semanticsLabel: 'Preparing',
+                          ),
+                        if (_pdfDone != null)
+                          Row(
+                            children: [
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Text(
+                                  _pdfTotal == null
+                                      ? 'PDF · $_pdfDone'
+                                      : 'PDF · $_pdfDone / $_pdfTotal',
+                                  style: const TextStyle(color: hdsInk),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _stopPdf
+                                    ? null
+                                    : () => setState(() => _stopPdf = true),
+                                child: Text(
+                                  _stopPdf ? 'Cancelling…' : 'Cancel',
+                                ),
+                              ),
+                            ],
                           ),
                         if (!_fullCanvas && _clock.elapsedMilliseconds > 0)
                           Text(
@@ -4829,6 +4877,7 @@ String documentText(CreativeDocument d) => [
 
 Size sheetSize(JournalMap p) {
   final h = switch (p['size']) {
+    'PDF' => _number(p, 'longSide', 660),
     'Device' => (p['longSide'] as num? ?? 660).toDouble(),
     'Square' => 480.0,
     'A4' => 679.0,
@@ -5004,10 +5053,13 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
               ? 512
               : preview
               ? 360
+              : e['pdfPage'] != null
+              ? 2160
               : _number(e, 'w', 260) > 460
               ? 1440
               : 960,
           fit: e['contain'] == true ? BoxFit.contain : BoxFit.cover,
+          paper: e['pdfPage'] != null,
           videoMime: video ? (e['mime'] ?? 'video/mp4') : null,
           posterMs: start + math.min(350, (end - start) ~/ 3),
         ),

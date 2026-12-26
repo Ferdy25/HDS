@@ -138,8 +138,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   DateTime? _deviceRegisteredAt;
   int? _keepLocalGeneration;
   int? _sharedReviewGeneration;
-  // No production activation until remote apply and conflict resolution ship.
+  // Explicit opt-in for development or signed beta builds.
   static const _syncTest = bool.fromEnvironment('HDS_SYNC_TRANSPORT_TEST');
+  static const _betaSync = bool.fromEnvironment('HDS_BETA_SYNC');
+  static const _syncEnabled = (kDebugMode && _syncTest) || _betaSync;
 
   String _lease() {
     final random = Random.secure();
@@ -153,13 +155,13 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (!kDebugMode || !_syncTest) {
+    if (!_syncEnabled) {
       _profileTimer = Timer.periodic(const Duration(seconds: 30), (_) {
         if (mounted && _syncForeground && !_loading) _profile?.sync();
       });
     }
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => _verify());
-    if (kDebugMode && _syncTest) {
+    if (_syncEnabled) {
       _liveTimer = Timer.periodic(
         const Duration(seconds: 3),
         (_) => _syncLive(),
@@ -172,7 +174,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
   }
 
   Future<void> _syncOnce({bool manual = false}) async {
-    if (!kDebugMode || !_syncTest) {
+    if (!_syncEnabled) {
       return;
     }
     // Keep the batch stable while a conflict or consent decision is open.
@@ -555,10 +557,10 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
     _remoteApplyIssue = null;
     _syncUiStatus.value = candidate.key == guestWorkspaceKey
         ? 'guest'
-        : kDebugMode && _syncTest
+        : _syncEnabled
         ? 'checking'
         : 'disabled';
-    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+    if (candidate.key != guestWorkspaceKey && _syncEnabled) {
       await candidate.persistence.flush();
       final keepLocal = _keepLocalGeneration == generation;
       _keepLocalGeneration = null;
@@ -614,7 +616,7 @@ class _WorkspaceHostState extends ConsumerState<WorkspaceHost>
       candidate.platform.lease!,
     );
     if (!_current(generation)) return;
-    if (candidate.key != guestWorkspaceKey && kDebugMode && _syncTest) {
+    if (candidate.key != guestWorkspaceKey && _syncEnabled) {
       _journals = JournalCloud(candidate.journal, candidate.key, () async {
         if (!mounted || !identical(_active, candidate)) {
           return null;

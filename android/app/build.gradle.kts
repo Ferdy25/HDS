@@ -1,4 +1,4 @@
-﻿
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -25,9 +25,20 @@ android {
         multiDexEnabled = true
     }
 
+    signingConfigs {
+        if (System.getenv("HDS_BETA_KEYSTORE") != null) {
+            create("beta") {
+                storeFile = file(System.getenv("HDS_BETA_KEYSTORE"))
+                storePassword = System.getenv("HDS_BETA_STORE_PASSWORD")
+                keyAlias = "hds"
+                keyPassword = System.getenv("HDS_BETA_STORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles("hds-workmanager.pro")
+            signingConfig = signingConfigs.findByName("beta") ?: signingConfigs.getByName("debug")
         }
     }
 }
@@ -46,3 +57,4 @@ dependencies {
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
+

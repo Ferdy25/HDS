@@ -95,6 +95,7 @@ TextSpan richRuns(
           : _runHighlight(marker, ink ?? Colors.black),
       fontFamily: m['font'] != null ? journalFont(m['font']) : base.fontFamily,
       fontFamilyFallback: const ['HdsSans'],
+      letterSpacing: (m['spacing'] as num?)?.toDouble(),
       fontSize: m['size'] == null
           ? null
           : (m['size'] as num).toDouble() * factor,
@@ -111,8 +112,14 @@ TextSpan richRuns(
       color: m['ink'] is int ? Color(m['ink']) : null,
       decoration: m.containsKey('underline') || m.containsKey('strike')
           ? TextDecoration.combine([
-              if (m['underline'] == true) TextDecoration.underline,
-              if (m['strike'] == true) TextDecoration.lineThrough,
+              if (m['underline'] ??
+                  base.decoration?.contains(TextDecoration.underline) ??
+                  false)
+                TextDecoration.underline,
+              if (m['strike'] ??
+                  base.decoration?.contains(TextDecoration.lineThrough) ??
+                  false)
+                TextDecoration.lineThrough,
             ])
           : null,
     );
@@ -151,7 +158,9 @@ class RunController extends TextEditingController {
       markAt(
         runs,
         selection.isValid
-            ? (selection.isCollapsed ? selection.start - 1 : selection.start)
+            ? (selection.isCollapsed && selection.start > 0
+                  ? selection.start - 1
+                  : selection.start)
             : text.length - 1,
       );
   void _replace(
@@ -205,6 +214,28 @@ class RunController extends TextEditingController {
       }
     }
     runs = list;
+  }
+
+  // A notebook element is one block. A quick note consists of paragraphs.
+  // Formatting the block never moves the caret or selects text on screen.
+  void formatBlock(String key, dynamic next, {bool paragraph = false}) {
+    if (text.isEmpty ||
+        (selection.isValid && !selection.isCollapsed) ||
+        key == 'code') {
+      mark(key, next);
+      return;
+    }
+    final cursor = selection.isValid ? selection.start : text.length;
+    var a = 0, b = text.length;
+    if (paragraph && selection.isValid) {
+      a = cursor == 0 ? 0 : text.lastIndexOf('\n', cursor - 1) + 1;
+      final end = text.indexOf('\n', cursor);
+      if (end != -1) b = end;
+    }
+    final style = {key: next};
+    if (b > a) _replace(a, b, b - a, style, merge: true);
+    _typingStyle = {...active, ...style};
+    notifyListeners();
   }
 
   void mark(String key, dynamic next) {
@@ -637,5 +668,29 @@ TextSpan syntaxSpan(String source, TextStyle style, bool dark) {
   return TextSpan(
     style: style.copyWith(fontFamily: 'HdsMono'),
     children: spans,
+  );
+}
+
+/// Android and browsers report offsets in UTF-16, like TextSelection.
+TextEditingValue insertSpeech(TextEditingValue previous, String speech) {
+  final original = previous.text;
+  final selection = previous.selection;
+  final text = speech.trim();
+  if (text.isEmpty) return previous;
+  final valid = selection.isValid && selection.end <= original.length;
+  final a = valid ? selection.start : original.length;
+  final b = valid ? selection.end : original.length;
+  final left = original.substring(0, a);
+  final right = original.substring(b);
+  final spaceLeft =
+      left.isNotEmpty &&
+      !RegExp(r'[\s(\[{/\-]$').hasMatch(left) &&
+      !RegExp(r'^[,.;!?:)\]}]').hasMatch(text);
+  final spaceRight =
+      right.isNotEmpty && !RegExp(r'^[\s,.;!?:)\]}/\-]').hasMatch(right);
+  final replacement = '${spaceLeft ? " " : ""}$text${spaceRight ? " " : ""}';
+  return TextEditingValue(
+    text: original.replaceRange(a, b, replacement),
+    selection: TextSelection.collapsed(offset: a + replacement.length),
   );
 }
