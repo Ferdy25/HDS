@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 
 import '../../../core/sync/habit_sync_status.dart';
 import 'journal_import.dart';
+import 'voice_session.dart';
 import 'dictation_io.dart' if (dart.library.js_interop) 'dictation_web.dart';
 
 import 'package:flutter/gestures.dart'
@@ -3249,8 +3250,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 ),
               ),
             ),
-            if (JournalSpeech.supported)
-              button(Icons.mic_none_rounded, 'Voice to text', _dictate),
+            if (JournalSpeech.supported) _VoiceButton(_dictate),
             button(
               Icons.border_color_outlined,
               'Highlight Text',
@@ -4197,10 +4197,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                   () => setState(() => _toolPage = 2),
                                 ),
                                 if (JournalSpeech.supported)
-                                  icon(
-                                    Icons.mic_none_rounded,
-                                    'Voice to text',
+                                  _VoiceButton(
                                     _dictate,
+                                    background: bg,
+                                    foreground: fg,
                                   ),
                                 icon(
                                   Icons.undo,

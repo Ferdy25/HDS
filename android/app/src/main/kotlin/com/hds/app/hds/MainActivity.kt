@@ -134,6 +134,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        voiceInput?.background()
         super.onStop()
         if (!isChangingConfigurations) FocusPopup.leave(this)
     }
@@ -161,6 +162,14 @@ class MainActivity : FlutterActivity() {
         audio=MediaPlayer.create(this,resource)?.apply{isLooping=true;setVolume(.35f,.35f);start()}
         audioHandler.postDelayed({stopAudio()},(deadline-System.currentTimeMillis()).coerceAtLeast(1L))
     }
+    private var voiceInput: JournalVoice? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (voiceInput?.permission(requestCode, grantResults) != true) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
+
     private var journalInput: JournalInput? = null
 
     @Deprecated("Delegates other activity results to Flutter")
@@ -171,6 +180,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        voiceInput?.dispose()
+        voiceInput = null
         journalInput?.dispose()
         journalInput = null
         stopAudio()
@@ -178,6 +189,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        voiceInput = JournalVoice(this, engine.dartExecutor.binaryMessenger)
         journalInput = JournalInput(this, engine.dartExecutor.binaryMessenger)
         JournalPoster.install(this, engine.dartExecutor.binaryMessenger)
         JournalHandwriting.install(engine.dartExecutor.binaryMessenger)

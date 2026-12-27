@@ -83,7 +83,272 @@ Future<CreativeDocument Function()> open(
   return () => c.read(creativeEditorProvider(doc)).document;
 }
 
+class _TestMic {
+  static const channel = MethodChannel('hds/journal/voice');
+  int id = 0, starts = 0, stops = 0, cancels = 0;
+  bool wait = false;
+  String engine = 'auto';
+  _TestMic() {
+    bridge(channel, (c) async {
+      if (c.method == 'status') return engine;
+      if (c.method == 'download') return engine = 'local';
+      if (c.method == 'remove') return engine = 'system';
+      if (c.method == 'start') {
+        if (c.arguments['lang'] != null) {
+          throw StateError('unexpected language');
+        }
+        id = c.arguments['id'];
+        starts++;
+        await send('ready');
+      }
+      if (c.method == 'cancel') cancels++;
+      if (c.method == 'stop') {
+        stops++;
+        if (!wait) await send('end');
+      }
+      return null;
+    });
+  }
+  Future<void> send(String kind, [String text = '', int? old]) async {
+    final data = channel.codec.encodeMethodCall(
+      MethodCall('event', {'id': old ?? id, 'kind': kind, 'text': text}),
+    );
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(channel.name, data, (_) {});
+  }
+}
+
+final holdMic = find.byKey(const ValueKey('voice-hold'));
+final review = find.byKey(const ValueKey('voice-review'));
+Future<TestGesture> holdDown(WidgetTester t) async {
+  final pointer = await t.startGesture(t.getCenter(holdMic));
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 90));
+  return pointer;
+}
+
+Future<void> tapText(WidgetTester t, String value) async {
+  await t.ensureVisible(find.text(value).last);
+  await t.pump();
+  await t.tap(find.text(value).last);
+  await t.pumpAndSettle();
+}
+
+Future<void> _dictate(WidgetTester t, _TestMic m, String text) async {
+  final pointer = await holdDown(t);
+  await m.send('final', text);
+  await t.pump();
+  expect(find.text('Apply'), findsNothing);
+  await pointer.up();
+  await t.pumpAndSettle();
+  expect(t.widget<TextField>(review).controller!.text, text);
+}
+
 void main() {
+  testWidgets(
+    'Toolbar slide keeps recording after lift and late results cannot replace manual edits',
+    (t) async {
+      final mic = _TestMic();
+      final get = await open(t, _PdfRepo(), quick: true);
+      final target = find.byTooltip('Voice to text');
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      final gesture = await t.startGesture(t.getCenter(target));
+      await t.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(0, -90));
+      await t.pump();
+      await gesture.up();
+      await t.pumpAndSettle();
+      expect(mic.stops, 0);
+      expect(find.text('Pause'), findsOneWidget);
+      await mic.send('partial', 'set reminder');
+      await tapText(t, 'Stop');
+      expect(t.widget<TextField>(review).controller!.text, 'set reminder');
+      await t.enterText(review, 'ingatkan aku');
+      await mic.send('final', 'stale');
+      await t.pump();
+      expect(t.widget<TextField>(review).controller!.text, 'ingatkan aku');
+      await tapText(t, 'Apply');
+      expect(get().body, 'ingatkan aku');
+      await closeJournal(t);
+    },
+  );
+  testWidgets(
+    'Silence while locked does not close, stop cancels pending restart and keeps preview',
+    (t) async {
+      final mic = _TestMic();
+      final get = await openDevice(t);
+      await press(t, 'Voice to text');
+      await tapText(t, 'Hands-free');
+      await mic.send('end');
+      await t.pump(const Duration(milliseconds: 300));
+      await mic.send('final', 'agenda');
+      await mic.send('end');
+      await t.pump();
+      await t.tap(find.text('Stop'));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      expect(mic.starts, 2);
+      expect(get().pages.last['elements'], isEmpty);
+      expect(t.widget<TextField>(review).controller!.text, 'agenda');
+      await press(t, 'Cancel dictation');
+      await closeJournal(t);
+    },
+  );
+  testWidgets(
+    'Small screen and keyboard can review, edit and add more speech',
+    (t) async {
+      final mic = _TestMic();
+      final get = await open(t, _PdfRepo(), quick: true);
+      t.view.physicalSize = const Size(320, 560);
+      await t.pumpAndSettle();
+      await press(t, 'Voice to text');
+      await _dictate(t, mic, 'today');
+      t.view.viewInsets = const FakeViewPadding(bottom: 265);
+      await t.enterText(review, 'hari ini');
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      await t.ensureVisible(holdMic);
+      await t.pumpAndSettle();
+      final pointer = await holdDown(t);
+      await mic.send('final', 'meeting');
+      await pointer.up();
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(review).controller!.text, 'hari ini meeting');
+      await tapText(t, 'Apply');
+      expect(get().body, 'hari ini meeting');
+      await closeJournal(t);
+    },
+  );
+  testWidgets(
+    'English silence restarts while held, ignores late text and waits for Apply',
+    (t) async {
+      final mic = _TestMic();
+      final get = await open(t, _PdfRepo(), quick: true);
+      await press(t, 'Voice to text');
+      final pointer = await holdDown(t);
+      final old = mic.id;
+      await mic.send('partial', 'Good');
+      await mic.send('final', 'Good morning');
+      await mic.send('end');
+      await t.pump(const Duration(milliseconds: 350));
+      expect(mic.starts, 2);
+      await mic.send('final', 'do not add', old);
+      await mic.send('partial', 'semua');
+      await t.pump();
+      expect(get().body, isEmpty);
+      mic.wait = true;
+      await pointer.up();
+      await t.pump();
+      await mic.send('final', 'semuanya');
+      await mic.send('end');
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(review).controller!.text,
+        'Good morning semuanya',
+      );
+      expect(get().body, isEmpty);
+      await t.enterText(review, 'Good morning, semuanya!');
+      await tapText(t, 'Apply');
+      expect(get().body, 'Good morning, semuanya!');
+      await closeJournal(t);
+    },
+  );
+  testWidgets('Slide to lock, pause, edit, resume, stop, cancel safely', (
+    t,
+  ) async {
+    final mic = _TestMic();
+    final get = await openDevice(t);
+    await press(t, 'Voice to text');
+    final pointer = await holdDown(t);
+    await pointer.moveBy(const Offset(0, -84));
+    await t.pump();
+    await pointer.up();
+    await t.pump();
+    expect(mic.stops, 0);
+    await mic.send('final', 'part one');
+    await tapText(t, 'Pause');
+    expect(mic.stops, 1);
+    await t.enterText(review, 'bagian satu');
+    await tapText(t, 'Resume');
+    await mic.send('final', 'part two');
+    await tapText(t, 'Stop');
+    expect(
+      t.widget<TextField>(review).controller!.text,
+      'bagian satu part two',
+    );
+    await press(t, 'Cancel dictation');
+    expect(get().pages.last['elements'], isEmpty);
+    await closeJournal(t);
+  });
+  testWidgets('Toolbar hold starts without opening a language dialog', (
+    t,
+  ) async {
+    final mic = _TestMic();
+    final get = await open(t, _PdfRepo(), quick: true);
+    final target = find.byTooltip('Voice to text');
+    await t.ensureVisible(target);
+    await t.pumpAndSettle();
+    final pointer = await t.startGesture(t.getCenter(target));
+    await t.pump(const Duration(milliseconds: 600));
+    await t.pump();
+    expect(mic.starts, 1);
+    await mic.send('final', 'hari ini');
+    await pointer.up();
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(review).controller!.text, 'hari ini');
+    expect(get().body, isEmpty);
+    await tapText(t, 'Apply');
+    expect(get().body, 'hari ini');
+    await closeJournal(t);
+  });
+  testWidgets(
+    'Hands free cancellation closes microphone and ignores old results',
+    (t) async {
+      final mic = _TestMic();
+      final get = await open(t, _PdfRepo(), quick: true);
+      await press(t, 'Voice to text');
+      await tapText(t, 'Hands-free');
+      await mic.send('partial', 'unconfirmed');
+      await press(t, 'Cancel dictation');
+      expect(mic.cancels, 1);
+      final old = mic.id;
+      await press(t, 'Voice to text');
+      await tapText(t, 'Hands-free');
+      await mic.send('final', 'stale', old);
+      await mic.send('final', 'hello');
+      await mic.send('background');
+      await t.pumpAndSettle();
+      expect(find.text('Resume'), findsOneWidget);
+      await tapText(t, 'Stop');
+      expect(t.widget<TextField>(review).controller!.text, 'hello');
+      await press(t, 'Cancel dictation');
+      expect(get().body, isEmpty);
+      await closeJournal(t);
+    },
+  );
+  testWidgets(
+    'Offline pack, permission denial, retry without touching the note',
+    (t) async {
+      final mic = _TestMic();
+      final get = await open(t, _PdfRepo(), quick: true);
+      await press(t, 'Voice to text');
+      await tapText(t, 'Download multilingual pack · 161 MB');
+      expect(mic.engine, 'local');
+      await tapText(t, 'Hands-free');
+      await mic.send('error', 'not-allowed');
+      await t.pumpAndSettle();
+      expect(find.textContaining('Allow microphone'), findsOneWidget);
+      await _dictate(t, mic, 'meeting nanti sore');
+      expect(get().body, isEmpty);
+      await tapText(t, 'Apply');
+      expect(get().body, 'meeting nanti sore');
+      await closeJournal(t);
+    },
+  );
+
   test(
     'Block formatting updates existing runs but preserves other attributes',
     () {
@@ -203,12 +468,7 @@ void main() {
   testWidgets(
     'Quick Note dictates into the selected range, can undo and cancel',
     (t) async {
-      var called = 0;
-      bridge(channel, (call) async {
-        expect(call.method, 'speak');
-        expect(call.arguments['lang'], 'id-ID');
-        return ++called == 1 ? 'aku' : null;
-      });
+      final mic = _TestMic();
       final get = await open(t, _PdfRepo(), quick: true);
       final body = find.byWidgetPredicate(
         (w) => w is TextField && w.controller is StyledNoteController,
@@ -221,14 +481,14 @@ void main() {
       );
       await t.pump();
       await press(t, 'Voice to text');
-      await t.tap(find.text('Bahasa Indonesia'));
-      await t.pumpAndSettle();
+      await _dictate(t, mic, 'aku');
+      await tapText(t, 'Apply');
       expect(get().body, 'Halo aku!');
       await press(t, 'Undo');
       expect(get().body, 'Halo kamu!');
       await press(t, 'Voice to text');
-      await t.tap(find.text('Bahasa Indonesia'));
-      await t.pumpAndSettle();
+      await _dictate(t, mic, 'cancelled');
+      await press(t, 'Cancel dictation');
       expect(get().body, 'Halo kamu!');
       await closeJournal(t);
     },
@@ -237,15 +497,11 @@ void main() {
   testWidgets(
     'Journal dictation creates one editable block on the current page and replaces a selection',
     (t) async {
-      var called = 0;
-      bridge(channel, (call) async {
-        expect(call.arguments['lang'], 'en-US');
-        return ++called == 1 ? 'Hello world' : 'HDS';
-      });
+      final mic = _TestMic();
       final get = await openDevice(t);
       await press(t, 'Voice to text');
-      await t.tap(find.text('English'));
-      await t.pumpAndSettle();
+      await _dictate(t, mic, 'Hello world');
+      await tapText(t, 'Apply');
       expect(get().pages.first['elements'], isEmpty);
       expect(get().pages.last['elements'].single['text'], 'Hello world');
       await press(t, 'Edit');
@@ -258,8 +514,8 @@ void main() {
       );
       await t.pump();
       await press(t, 'Voice to text');
-      await t.tap(find.text('English'));
-      await t.pumpAndSettle();
+      await _dictate(t, mic, 'HDS');
+      await tapText(t, 'Apply');
       expect(get().pages.last['elements'].single['text'], 'Hello HDS');
       await press(t, 'Done');
       await press(t, 'Undo');

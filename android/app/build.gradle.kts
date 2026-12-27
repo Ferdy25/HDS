@@ -37,6 +37,7 @@ android {
     }
     buildTypes {
         release {
+            proguardFiles("hds-voice.pro")
             proguardFiles("hds-workmanager.pro")
             signingConfig = signingConfigs.findByName("beta") ?: signingConfigs.getByName("debug")
         }
@@ -53,7 +54,18 @@ flutter {
     source = "../.."
 }
 
+// HDS dictation. Resolve only the pinned Android runtime from the upstream release.
+repositories {
+    ivy {
+        url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
+        patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+        metadataSources { artifact() }
+        content { includeModule("com.k2fsa", "sherpa-onnx") }
+    }
+}
+
 dependencies {
+    implementation("com.k2fsa:sherpa-onnx:1.13.2@aar")
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

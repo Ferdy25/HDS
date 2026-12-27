@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
@@ -10,53 +9,77 @@ class JournalSpeech {
       globalContext.getProperty<JSFunction?>('SpeechRecognition'.toJS) ??
       globalContext.getProperty<JSFunction?>('webkitSpeechRecognition'.toJS);
   static bool get supported => _factory != null;
+  final void Function(int, String, String) event;
+  JournalSpeech(this.event);
   web.SpeechRecognition? _session;
-  Completer<String?>? _reply;
+  int? _id;
+  Future<String> setting(String action) async => 'browser';
 
-  Future<String?> listen(String language) async {
+  Future<void> start(int id) async {
     final api = _factory;
     if (api == null) throw PlatformException(code: 'unavailable');
     final session = api.callAsConstructor<web.SpeechRecognition>();
-    final reply = Completer<String?>();
-    _reply = reply;
+    _id = id;
     _session = session;
+    var delivered = 0;
+    var problem = '';
     session
-      ..lang = language
-      ..continuous = false
-      ..interimResults = false
+      ..lang = web.window.navigator.language
+      ..continuous = true
+      ..interimResults = true
       ..maxAlternatives = 1
-      ..onresult = ((web.SpeechRecognitionEvent event) {
-        if (reply.isCompleted || event.results.length == 0) return;
-        final result = event.results.item(0);
-        if (result.length > 0) reply.complete(result.item(0).transcript);
+      ..onstart = ((web.Event _) {
+        event(id, 'ready', '');
       }).toJS
-      ..onerror = ((web.SpeechRecognitionErrorEvent event) {
-        if (!reply.isCompleted) {
-          reply.completeError(PlatformException(code: event.error));
+      ..onresult = ((web.SpeechRecognitionEvent e) {
+        if (_id != id) return;
+        final pending = <String>[];
+        for (int i = delivered; i < e.results.length; ++i) {
+          final result = e.results.item(i);
+          if (result.length == 0) continue;
+          final text = result.item(0).transcript.trim();
+          if (result.isFinal) {
+            delivered = i + 1;
+            event(id, 'final', text);
+          } else {
+            pending.add(text);
+          }
         }
+        event(id, 'partial', pending.join(' '));
+      }).toJS
+      ..onerror = ((web.SpeechRecognitionErrorEvent e) {
+        if (e.error != 'no-speech' && e.error != 'aborted') problem = e.error;
       }).toJS
       ..onend = ((web.Event _) {
-        if (!reply.isCompleted) reply.complete(null);
+        if (_id != id) return;
+        _detach();
+        event(id, problem.isEmpty ? 'end' : 'error', problem);
       }).toJS;
-    try {
-      session.start();
-      return await reply.future.timeout(const Duration(seconds: 60));
-    } finally {
-      dispose();
-    }
+    session.start();
   }
 
-  void dispose() {
-    final session = _session;
-    _session = null;
-    if (session == null) return;
-    final reply = _reply;
-    _reply = null;
-    if (reply != null && !reply.isCompleted) reply.complete(null);
-    session
+  Future<void> stop(int id) async {
+    if (id == _id) _session?.stop();
+  }
+
+  void _detach() {
+    _session
+      ?..onstart = null
       ..onresult = null
       ..onerror = null
       ..onend = null;
-    session.abort();
+    _session = null;
+    _id = null;
+  }
+
+  void cancel(int id) {
+    if (id != _id) return;
+    final session = _session;
+    _detach();
+    session?.abort();
+  }
+
+  void dispose() {
+    if (_id != null) cancel(_id!);
   }
 }
