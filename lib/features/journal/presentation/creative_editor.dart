@@ -15,7 +15,11 @@ import 'voice_session.dart';
 import 'dictation_io.dart' if (dart.library.js_interop) 'dictation_web.dart';
 
 import 'package:flutter/gestures.dart'
-    show DragStartBehavior, PointerScrollEvent, PointerDeviceKind;
+    show
+        DeviceGestureSettings,
+        DragStartBehavior,
+        PointerScrollEvent,
+        PointerDeviceKind;
 import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
 import 'package:printing/printing.dart' show Printing;
 import 'package:image_picker/image_picker.dart';
@@ -41,6 +45,7 @@ import 'creative_view_model.dart';
 part 'studio_ink.dart';
 part 'graphite.dart';
 part 'studio_tools.dart';
+part 'journal_controls.dart';
 part 'studio_handwriting.dart';
 part 'studio_page.dart';
 part 'ink_masks.dart';
@@ -153,62 +158,6 @@ Future<String?> journalFontSheet(BuildContext context, Object? current) {
   );
 }
 
-Future<double?> journalSizeSheet(BuildContext context, double initial) {
-  var value = initial.clamp(8.0, 160.0);
-  return showModalBottomSheet<double>(
-    context: context,
-    backgroundColor: homeGlass,
-    showDragHandle: true,
-    builder: (c) => Theme(
-      data: hdsDarkTheme(c),
-      child: StatefulBuilder(
-        builder: (c, update) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Font size · ${value.round()}',
-                  style: const TextStyle(
-                    color: hdsInk,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Slider(
-                  min: 8,
-                  max: 160,
-                  divisions: 152,
-                  value: value,
-                  onChanged: (v) => update(() => value = v),
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final n in [12, 16, 20, 24, 32, 48, 64, 96])
-                      ChoiceChip(
-                        label: Text('$n'),
-                        selected: value.round() == n,
-                        onSelected: (_) => update(() => value = n.toDouble()),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => Navigator.pop(c, value),
-                  child: const Text('Apply'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 class CreativeEditorScreen extends ConsumerStatefulWidget {
   const CreativeEditorScreen({
     super.key,
@@ -231,10 +180,82 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   final _bookArea = GlobalKey();
   late final _foldAnimation = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 360),
+    duration: const Duration(milliseconds: 280),
   );
   Offset? _foldCorner, _foldFinger;
-  double _dragStartX = 0, _dragTravel = 0;
+  Offset? _swipeOrigin;
+  double _dragTravel = 0;
+  bool get _canFlip => _book && !_infinite && !_settlingFold && !_pinching &&
+      _typing == null && _selected == null && _zoom == 1 &&
+      (_mode == 'Object' || _mode == 'Type');
+
+  // The edge and the sheet can both see the first touch. Cancelling the
+  // losing recognizer must not cancel the winner's fold.
+  bool _swipeFromEdge = false;
+
+  Widget _pageSwipe({Widget? child}) {
+    final edge = child == null;
+    final enabled = _canFlip;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: edge,
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: !enabled
+          ? null
+          : (d) {
+              _swipeFromEdge = edge;
+              _swipeOrigin = d.globalPosition;
+              _dragTravel = 0;
+            },
+      onHorizontalDragUpdate: enabled ? _swipeUpdate : null,
+      onHorizontalDragEnd: enabled ? _swipeEnd : null,
+      onHorizontalDragCancel: !enabled
+          ? null
+          : () {
+              if (_swipeOrigin == null || _swipeFromEdge != edge) return;
+              _swipeOrigin = null;
+              unawaited(_finishFold(false));
+            },
+      child: child,
+    );
+  }
+
+  void _swipeUpdate(DragUpdateDetails d) {
+    final start = _swipeOrigin;
+    if (!_canFlip || start == null || _foldSize.isEmpty) return;
+    final delta = d.globalPosition - start;
+    final render = _bookArea.currentContext?.findRenderObject() as RenderBox?;
+    if (render == null || !render.hasSize) return;
+    if (_foldTarget == null) {
+      if (delta.dx.abs() < 12 || delta.dx.abs() < delta.dy.abs() * 1.15) {
+        return;
+      }
+      final next = delta.dx < 0;
+      final target = _pageIndex + (next ? 1 : -1);
+      if (target < 0 || target >= _doc.pages.length) return;
+      final bottom = render.globalToLocal(start).dy >= _foldSize.height / 2;
+      _foldTarget = target;
+      _foldCorner = Offset(next ? _foldSize.width : 0, bottom ? _foldSize.height : 0);
+    }
+    final corner = _foldCorner!;
+    final direction = corner.dx == 0 ? 1.0 : -1.0;
+    _dragTravel = delta.dx * direction;
+    final distance = _dragTravel.clamp(1.0, _foldSize.width * 2.2 + 1);
+    final lift = (distance * .36 + delta.dy.abs() * .4).clamp(0.0, _foldSize.height * .55);
+    setState(() => _foldFinger = corner + Offset(direction * distance, corner.dy == 0 ? lift : -lift));
+  }
+
+  void _swipeEnd(DragEndDetails d) {
+    _swipeOrigin = null;
+    if (_foldTarget == null || _pinching) return;
+    final direction = _foldCorner!.dx == 0 ? 1 : -1;
+    final speed = d.velocity.pixelsPerSecond.dx * direction;
+    final travel = _dragTravel;
+    final threshold = (_foldSize.width * .095).clamp(30.0, 58.0);
+    unawaited(_finishFold(_canFlip && speed > -240 &&
+        (travel >= threshold || (travel >= 19 && speed > 215))));
+  }
+
   Size _foldSize = Size.zero;
   int? _foldTarget;
   bool _settlingFold = false;
@@ -603,6 +624,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       }
     }
     final initial = JournalMap.of(draft);
+    final styleNumbers = GlobalKey<FormState>();
     final result = await showModalBottomSheet<JournalMap>(
       context: context,
       backgroundColor: homeGlass,
@@ -615,7 +637,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           child: StatefulBuilder(
             builder: (context, setLocal) => SafeArea(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -634,88 +656,43 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                       'widget',
                       'code',
                     ].contains(draft['type'])) ...[
-                      DropdownButton<String>(
-                        isExpanded: true,
-                        value: journalFont(draft['font']),
-                        items: bookFonts.entries
-                            .map(
-                              (name) => DropdownMenuItem(
-                                value: name.value,
-                                child: Text(
-                                  name.key,
-                                  style: TextStyle(fontFamily: name.value),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (v) => setLocal(() => draft['font'] = v),
+                      const SizedBox(height: 12),
+                      Form(
+                        key: styleNumbers,
+                        child: Column(children: [
+                          if (!editing)
+                            _DecimalOption('Font size', _number(draft, 'fontSize', 23),
+                              _fontSteps, (v) => draft['fontSize'] = v),
+                          _DecimalOption('Letter spacing', _number(draft, 'spacing', 0),
+                            const [0, .25, .5, .75, 1, 1.5, 2, 3, 4, 6, 8], (v) => draft['spacing'] = v),
+                          if (draft['lineGrid'] != null)
+                            const Text('Changing line spacing overrides line snapping for this block.',
+                                style: TextStyle(color: hdsMuted, fontSize: 13)),
+                          _DecimalOption('Line spacing', _number(draft, 'lineHeight', 1.25),
+                            const [1, 1.1, 1.15, 1.2, 1.25, 1.5, 1.75, 2, 2.25, 2.5], (v) => draft['lineHeight'] = v),
+                        ]),
                       ),
-                      Text(
-                        'Font size: ${_number(draft, "fontSize", 23).round()}',
-                      ),
-                      Slider(
-                        min: 8,
-                        max: 160,
-                        value: _number(
-                          draft,
-                          'fontSize',
-                          23,
-                        ).clamp(8, 160).toDouble(),
-                        onChanged: (v) => setLocal(() => draft['fontSize'] = v),
-                      ),
-                      Text(
-                        'Letter spacing: ${_number(draft, "spacing", 0).toStringAsFixed(1)}',
-                      ),
-                      Slider(
-                        min: 0,
-                        max: 8,
-                        value: _number(
-                          draft,
-                          'spacing',
-                          0,
-                        ).clamp(0, 8).toDouble(),
-                        onChanged: (v) => setLocal(() => draft['spacing'] = v),
-                      ),
-                      Text(
-                        'Line spacing: ${_number(draft, "lineHeight", 1.25).toStringAsFixed(2)}',
-                      ),
-                      Slider(
-                        min: 1,
-                        max: 2.5,
-                        value: _number(
-                          draft,
-                          'lineHeight',
-                          1.25,
-                        ).clamp(1, 2.5).toDouble(),
-                        onChanged: (v) =>
-                            setLocal(() => draft['lineHeight'] = v),
-                      ),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final key in [
-                            'bold',
-                            'italic',
-                            'underline',
-                            'strike',
-                            'highlight',
-                          ])
-                            FilterChip(
-                              label: Text(key),
-                              selected: draft[key] == true,
-                              onSelected: (v) => setLocal(() => draft[key] = v),
-                            ),
-                        ],
-                      ),
-                      DropdownButton<String>(
-                        value: draft['align'] as String? ?? 'Left',
-                        items: const ['Left', 'Center', 'Right']
-                            .map(
-                              (v) => DropdownMenuItem(value: v, child: Text(v)),
-                            )
-                            .toList(),
-                        onChanged: (v) => setLocal(() => draft['align'] = v),
-                      ),
+                      if (!textBlock) ...[
+                        DropdownButton<String>(
+                          isExpanded: true,
+                          value: journalFont(draft['font']),
+                          items: [for (final name in bookFonts.entries)
+                            DropdownMenuItem(value:name.value,child:Text(name.key,style:TextStyle(fontFamily:name.value)))],
+                          onChanged: (v) => setLocal(() => draft['font'] = v),
+                        ),
+                        Wrap(spacing:6,children:[
+                          for(final key in ['bold','italic','underline','strike','highlight'])
+                            FilterChip(label:Text(key),selected:draft[key]==true,
+                              onSelected:(v)=>setLocal(()=>draft[key]=v)),
+                        ]),
+                        DropdownButton<String>(
+                          value: draft['align'] as String? ?? 'Left',
+                          items: [for(final name in ['Left','Center','Right'])
+                            DropdownMenuItem(value:name,child:Text(name))],
+                          onChanged:(v)=>setLocal(()=>draft['align']=v),
+                        ),
+                      ],
+                      if (!editing)
                       ListTile(
                         title: const Text('Text color'),
                         trailing: CircleAvatar(
@@ -857,7 +834,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                         },
                       ),
                     FilledButton(
-                      onPressed: () => Navigator.pop(context, draft),
+                      onPressed: () {
+                        if (styleNumbers.currentState?.validate() ?? true) {
+                          Navigator.pop(context, draft);
+                        }
+                      },
                       child: const Text('Apply'),
                     ),
                   ],
@@ -893,6 +874,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         ctrl.formatBlock(key == 'fontSize' ? 'size' : key, result[key]);
       }
       _editElement(id, (e) {
+        if (initial['lineHeight'] != result['lineHeight']) {
+          e.remove('lineGrid');
+        }
         for (final key in result.keys) {
           if (initial[key] != result[key] &&
               (!range ||
@@ -1111,6 +1095,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         : (_midpoint - _pageOffset) / _zoom;
     setState(() {
       _pinching = true;
+      _swipeOrigin = null;
       _liveInk.clear();
       if (_hand.ids.isNotEmpty) _scheduleWord();
       _moving = null;
@@ -1312,7 +1297,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     try {
       await _foldAnimation.forward(from: 0).orCancel;
       if (!mounted) return;
-      if (commit) {
+      if (commit && target < _doc.pages.length) {
         if (_reader.hasClients) _reader.jumpToPage(target);
         _activate(target);
       }
@@ -1352,51 +1337,22 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         bottom: bottom ? 0 : null,
         right: forward ? 0 : null,
         left: forward ? null : 0,
-        width: math.min(48, _foldSize.width / 4),
+        width: math.min(48.0, _foldSize.width / 3),
         height: _foldSize.height / 2,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: (d) {
-            _dragStartX = d.globalPosition.dx;
-            _dragTravel = 0;
-            if (_pinching || _settlingFold) return;
-            setState(() {
-              _foldTarget = forward ? index + 1 : index - 1;
-              _foldCorner = Offset(
-                forward ? _foldSize.width : 0,
-                bottom ? _foldSize.height : 0,
-              );
-              _foldFinger = _foldCorner! + Offset(forward ? -2 : 2, 0);
-            });
-          },
-          onHorizontalDragUpdate: (d) {
-            if (_settlingFold || _foldTarget == null) return;
-            final render =
-                _bookArea.currentContext?.findRenderObject() as RenderBox?;
-            if (render == null) return;
-            _dragTravel =
-                (d.globalPosition.dx - _dragStartX) * (forward ? -1 : 1);
-            final p = render.globalToLocal(d.globalPosition);
-            setState(
-              () => _foldFinger = Offset(
-                p.dx.clamp(-_foldSize.width * 1.2, _foldSize.width * 2.2),
-                p.dy.clamp(0.0, _foldSize.height),
-              ),
-            );
-          },
-          onHorizontalDragEnd: (d) {
-            if (_pinching || _foldTarget == null) return;
-            final travel = _dragTravel;
-            final speed = d.velocity.pixelsPerSecond.dx * (forward ? -1 : 1);
-            unawaited(
-              _finishFold(
-                travel >= (_foldSize.width * .18).clamp(42.0, 100.0) ||
-                    (travel > 24 && speed > 300),
-              ),
-            );
-          },
-          onHorizontalDragCancel: () => unawaited(_finishFold(false)),
+        child: MouseRegion(
+          opaque: false,
+          hitTestBehavior: HitTestBehavior.translucent,
+          cursor: forward
+              ? SystemMouseCursors.resizeRight
+              : SystemMouseCursors.resizeLeft,
+          // A small horizontal drag over a card must not become a tap on it.
+          // Only the edge claims it early. The turn threshold stays unchanged.
+          child: MediaQuery(
+            data: MediaQuery.of(c).copyWith(
+              gestureSettings: const DeviceGestureSettings(touchSlop: 6),
+            ),
+            child: _pageSwipe(),
+          ),
         ),
       );
       return Center(
@@ -1406,7 +1362,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
-              if (fold != null && target != null) ...[
+              if (fold != null && target != null && target < doc.pages.length) ...[
                 Positioned.fill(
                   child: IgnorePointer(
                     child: PagePreview(doc, doc.pages[target], live: true),
@@ -1431,12 +1387,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   ),
                 ),
               ],
-              if (!_settlingFold &&
-                  (_mode == 'Object' || _mode == 'Type') &&
-                  _selected == null &&
-                  _typing == null &&
-                  !_pinching &&
-                  _zoom == 1)
+              if (_canFlip)
                 for (final bottom in [false, true]) ...[
                   if (index > 0) edge(false, bottom),
                   if (index + 1 < doc.pages.length) edge(true, bottom),
@@ -1698,9 +1649,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       },
       child: !_book || _infinite
           ? reader
-          : Stack(
-              fit: StackFit.expand,
-              children: [reader, _bookOverlay(doc, index)],
+          : _pageSwipe(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [reader, _bookOverlay(doc, index)],
+              ),
             ),
     );
   }
@@ -3216,7 +3169,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 }
               },
               face: Text(
-                '${size.round()}',
+                _typeNumber(size),
                 style: const TextStyle(
                   color: hdsInk,
                   fontSize: 16,
@@ -5400,244 +5353,6 @@ Color readableNoteInk(int paper, int? preferred) {
     return Color(preferred);
   }
   return _contrast(paper, 0xFF000000) >= 4.5 ? Colors.black : Colors.white;
-}
-
-Future<int?> quickJournalColor(
-  BuildContext context,
-  int initial, {
-  required String title,
-  int? paper,
-}) async {
-  var color = initial;
-  var custom = false;
-  const colors = [
-    0xff000000,
-    0xff172661,
-    0xff651a30,
-    0xff084432,
-    0xff452356,
-    0xff762f07,
-    ...journalColors,
-    0xffb5deff,
-    0xffffdea6,
-    0xff30343a,
-  ];
-  return showModalBottomSheet<int>(
-    context: context,
-    backgroundColor: homeGlass,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (c) => Theme(
-      data: hdsDarkTheme(c),
-      child: StatefulBuilder(
-        builder: (c, update) {
-          final hsv = HSVColor.fromColor(Color(color));
-          final readable = paper == null || _contrast(paper, color) >= 4.5;
-          void change(HSVColor v) =>
-              update(() => color = v.toColor().toARGB32());
-          return SafeArea(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                20 + MediaQuery.viewInsetsOf(c).bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            color: hdsInk,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        width: 44,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: Color(color),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: hdsLine),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (final value in colors.toSet())
-                        if (paper == null || _contrast(paper, value) >= 4.5)
-                          Semantics(
-                            selected: color == value,
-                            button: true,
-                            label:
-                                'Color ${value.toRadixString(16).substring(2)}',
-                            child: InkWell(
-                              onTap: () => update(() => color = value),
-                              borderRadius: BorderRadius.circular(24),
-                              child: Container(
-                                width: 43,
-                                height: 43,
-                                decoration: BoxDecoration(
-                                  color: Color(value),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: color == value
-                                        ? homeOrange
-                                        : hdsLine,
-                                    width: color == value ? 3 : 1,
-                                  ),
-                                ),
-                                child: color == value
-                                    ? Icon(
-                                        Icons.check,
-                                        color: readableNoteInk(value, null),
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          ),
-                    ],
-                  ),
-                  TextButton.icon(
-                    onPressed: () => update(() => custom = !custom),
-                    icon: Icon(custom ? Icons.expand_less : Icons.tune),
-                    label: const Text('Custom color'),
-                  ),
-                  if (custom) ...[
-                    SizedBox(
-                      height: 125,
-                      child: LayoutBuilder(
-                        builder: (c, box) {
-                          void choose(Offset p) => change(
-                            hsv
-                                .withSaturation(
-                                  (p.dx / box.maxWidth).clamp(0, 1),
-                                )
-                                .withValue(
-                                  (1 - p.dy / box.maxHeight).clamp(0, 1),
-                                ),
-                          );
-                          return GestureDetector(
-                            onTapDown: (d) => choose(d.localPosition),
-                            onPanUpdate: (d) => choose(d.localPosition),
-                            child: Stack(
-                              children: [
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(12),
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Colors.white,
-                                        hsv
-                                            .withSaturation(1)
-                                            .withValue(1)
-                                            .toColor(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(12),
-                                    gradient: const LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.transparent,
-                                        Colors.black,
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                Positioned(
-                                  left: (box.maxWidth * hsv.saturation - 9)
-                                      .clamp(0, box.maxWidth - 18),
-                                  top: (box.maxHeight * (1 - hsv.value) - 9)
-                                      .clamp(0, box.maxHeight - 18),
-                                  child: Container(
-                                    width: 18,
-                                    height: 18,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 2,
-                                      ),
-                                      boxShadow: const [
-                                        BoxShadow(
-                                          color: Color(0xff47484b),
-                                          blurRadius: 3,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    Container(
-                      height: 8,
-                      margin: const EdgeInsets.only(top: 12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(6),
-                        gradient: const LinearGradient(
-                          colors: [
-                            Colors.red,
-                            Colors.yellow,
-                            Colors.green,
-                            Colors.cyan,
-                            Colors.blue,
-                            Colors.purple,
-                            Colors.red,
-                          ],
-                        ),
-                      ),
-                    ),
-                    Slider(
-                      min: 0,
-                      max: 359.99,
-                      value: hsv.hue.clamp(0, 359.99),
-                      onChanged: (v) => change(hsv.withHue(v)),
-                    ),
-                    Center(
-                      child: Text(
-                        '#${(color & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
-                        style: const TextStyle(color: hdsInk),
-                      ),
-                    ),
-                  ],
-                  if (!readable)
-                    const Text(
-                      'Choose a lighter or darker color for readable text.',
-                      style: TextStyle(color: homeHighlight),
-                    ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: readable ? () => Navigator.pop(c, color) : null,
-                    child: const Text('Apply'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    ),
-  );
 }
 
 class _StudioStrip extends StatefulWidget {

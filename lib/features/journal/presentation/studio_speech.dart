@@ -1,8 +1,7 @@
 part of 'creative_editor.dart';
 
 class _VoiceDrag {
-  _VoiceDrag(this.point, this.down);
-  final Offset point;
+  _VoiceDrag(this.down);
   final bool down;
   final released = Completer<void>();
   VoiceSession? voice;
@@ -50,7 +49,6 @@ class _VoiceButtonState extends State<_VoiceButton> {
         onLongPressStart: (e) {
           final point = e.globalPosition;
           hold = _VoiceDrag(
-            point,
             point.dy < MediaQuery.paddingOf(context).top + 124,
           );
           unawaited(widget.open(hold));
@@ -58,7 +56,7 @@ class _VoiceButtonState extends State<_VoiceButton> {
         onLongPressMoveUpdate: (e) {
           final h = hold;
           if (h != null) {
-            h.voice?.move(e.offsetFromOrigin.dy * (h.down ? 1 : -1));
+            h.voice?.move(e.offsetFromOrigin.dy * (h.down ? 1 : -1), -e.offsetFromOrigin.dx);
           }
         },
         onLongPressEnd: (_) => end(),
@@ -129,66 +127,167 @@ class _LockTrack extends StatelessWidget {
   }
 }
 
+class _VoiceTime extends StatefulWidget {
+  const _VoiceTime(this.voice);
+  final VoiceSession voice;
+  @override
+  State<_VoiceTime> createState() => _VoiceTimeState();
+}
+
+class _VoiceTimeState extends State<_VoiceTime> {
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final time = widget.voice.elapsed.elapsed;
+    return Text(
+      '${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}',
+      style: const TextStyle(color: hdsMuted, fontSize: 13),
+    );
+  }
+}
+
+class _VoiceLane extends StatelessWidget {
+  const _VoiceLane(this.voice, {this.down = false, this.button, this.handsFree});
+  final VoiceSession voice;
+  final bool down;
+  final Widget? button;
+  final VoidCallback? handsFree;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = voice.transcript;
+    final active = voice.recording || voice.finishing;
+    final hint = voice.finishing
+        ? 'Finishing…'
+        : voice.locked
+        ? (button == null && handsFree == null ? 'Hands-free' : 'Locked')
+        : down ? 'Slide down to lock' : 'Slide up to lock';
+    return Row(
+      crossAxisAlignment: down ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: homeBackground,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (active) ...[
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 68),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      reverse: true,
+                      child: Text(
+                        text.isNotEmpty ? text : voice.ready ? 'Listening…' : '…',
+                        key: const ValueKey('live-words'),
+                        style: const TextStyle(color: hdsInk, fontSize: 16, height: 1.32),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 10,
+                    children: [
+                      _VoiceTime(voice),
+                      Text(
+                        voice.locked || voice.finishing ? hint : '‹  Slide to cancel',
+                        style: const TextStyle(color: homeHighlight, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  Text(
+                    voice.hasRun ? 'Hold to add more' : 'Hold to talk',
+                    style: const TextStyle(color: hdsInk, fontWeight: FontWeight.bold),
+                  ),
+                  Text(hint, style: const TextStyle(color: hdsMuted)),
+                  if (handsFree != null)
+                    TextButton.icon(
+                      onPressed: handsFree,
+                      icon: const Icon(Icons.lock_outline, size: 18),
+                      label: const Text('Hands-free'),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        SizedBox(
+          width: 72,
+          height: voice.locked || voice.finishing ? 66 : 128,
+          child: Stack(
+            alignment: down ? Alignment.topCenter : Alignment.bottomCenter,
+            children: [
+              if (voice.locked || voice.finishing)
+                const CircleAvatar(
+                  backgroundColor: homeOrange, radius: 29,
+                  child: Icon(Icons.mic_rounded, color: homeBackground, size: 28),
+                )
+              else
+                IgnorePointer(child: _LockTrack(voice, down: down)),
+              ?button,
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _HoldHint extends StatelessWidget {
   const _HoldHint(this.voice, this.hold);
   final VoiceSession voice;
   final _VoiceDrag hold;
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
+    final media = MediaQuery.of(context);
     return IgnorePointer(
       child: ListenableBuilder(
         listenable: voice,
         builder: (c, _) => Stack(
           children: [
-            Positioned(
-              left: (hold.point.dx - 34).clamp(
-                0.0,
-                math.max(0.0, size.width - 68),
-              ),
-              top: (hold.point.dy - (hold.down ? 34 : 102)).clamp(
-                0.0,
-                math.max(0.0, size.height - 136),
-              ),
-              child: Material(
-                color: homeGlass,
-                borderRadius: BorderRadius.circular(36),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: _LockTrack(voice, down: hold.down),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 16,
-              right: 16,
-              top: hold.down ? null : MediaQuery.paddingOf(context).top + 8,
-              bottom: hold.down ? 18 : null,
-              child: Center(
-                child: Material(
-                  color: homeGlass,
-                  borderRadius: BorderRadius.circular(22),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 11,
-                    ),
-                    child: Text(
-                      voice.error ??
-                          (voice.locked
-                              ? 'Locked · Release to continue'
-                              : voice.ready
-                              ? 'Listening · Slide to lock'
-                              : 'Starting microphone…'),
-                      style: const TextStyle(
-                        color: hdsInk,
-                        fontWeight: FontWeight.w600,
+            if (!voice.discarded)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: math.max(media.padding.bottom, media.viewInsets.bottom) + 8,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: Material(
+                      color: homeGlass,
+                      borderRadius: BorderRadius.circular(28),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: voice.error != null
+                            ? Text(voice.error!, style: const TextStyle(color: hdsInk))
+                            : _VoiceLane(voice, down: hold.down),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -207,9 +306,9 @@ class _VoiceSheet extends StatefulWidget {
 class _VoiceSheetState extends State<_VoiceSheet> {
   VoiceSession get voice => widget.voice;
   final editor = TextEditingController();
-  Timer? tick;
+  final controlsKey = GlobalKey();
   int? pointer;
-  double origin = 0;
+  Offset origin = Offset.zero;
   bool editing = false;
 
   @override
@@ -229,14 +328,6 @@ class _VoiceSheetState extends State<_VoiceSheet> {
     }
     editing = show;
     if (!voice.recording || voice.locked) pointer = null;
-    if (voice.recording) {
-      tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else {
-      tick?.cancel();
-      tick = null;
-    }
   }
 
   void updated() {
@@ -245,7 +336,6 @@ class _VoiceSheetState extends State<_VoiceSheet> {
 
   @override
   void dispose() {
-    tick?.cancel();
     voice.removeListener(updated);
     editor.dispose();
     super.dispose();
@@ -273,11 +363,13 @@ class _VoiceSheetState extends State<_VoiceSheet> {
       onPointerDown: (e) {
         if (pointer != null || voice.recording || voice.downloading) return;
         pointer = e.pointer;
-        origin = e.position.dy;
+        origin = e.position;
         begin();
       },
       onPointerMove: (e) {
-        if (e.pointer == pointer) voice.move(origin - e.position.dy);
+        if (e.pointer == pointer) {
+          voice.move(origin.dy - e.position.dy, origin.dx - e.position.dx);
+        }
       },
       onPointerUp: release,
       onPointerCancel: release,
@@ -290,73 +382,37 @@ class _VoiceSheetState extends State<_VoiceSheet> {
   );
 
   Widget controls() {
-    if (voice.finishing) {
-      return const Padding(
-        padding: EdgeInsets.all(20),
-        child: LinearProgressIndicator(color: homeHighlight),
-      );
-    }
     if (voice.downloading) return const SizedBox.shrink();
-    if (voice.locked || voice.paused) {
-      return Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 10,
-        children: [
-          OutlinedButton.icon(
-            onPressed: voice.paused
-                ? () => begin(locked: true)
-                : () => voice.finish(pause: true),
-            icon: Icon(
-              voice.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-            ),
-            label: Text(voice.paused ? 'Resume' : 'Pause'),
-          ),
-          FilledButton.icon(
-            onPressed: () => voice.finish(),
-            icon: const Icon(Icons.stop_rounded),
-            label: const Text('Stop'),
-          ),
-        ],
-      );
-    }
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          height: 132,
-          width: 76,
-          child: Stack(
-            alignment: Alignment.bottomCenter,
-            children: [
-              IgnorePointer(child: _LockTrack(voice)),
-              holdButton(),
-            ],
+        if (!voice.paused || voice.finishing)
+          _VoiceLane(
+            voice,
+            button: voice.locked || voice.finishing ? null : holdButton(),
+            handsFree: voice.recording || voice.finishing ? null : () => begin(locked: true),
           ),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (voice.finishing)
+          const LinearProgressIndicator(color: homeHighlight)
+        else if (voice.locked || voice.paused)
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
             children: [
-              Text(
-                voice.hasRun && !voice.recording
-                    ? 'Hold to add more'
-                    : 'Hold to talk',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: hdsInk,
-                  fontSize: 16,
-                ),
+              OutlinedButton.icon(
+                onPressed: voice.paused
+                    ? () => begin(locked: true)
+                    : () => voice.finish(pause: true),
+                icon: Icon(voice.paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                label: Text(voice.paused ? 'Resume' : 'Pause'),
               ),
-              const Text('Slide up to lock', style: TextStyle(color: hdsMuted)),
-              TextButton.icon(
-                onPressed: voice.recording ? null : () => begin(locked: true),
-                icon: const Icon(Icons.lock_outline, size: 18),
-                label: const Text('Hands-free'),
+              FilledButton.icon(
+                onPressed: () => voice.finish(),
+                icon: const Icon(Icons.stop_rounded),
+                label: const Text('Stop'),
               ),
             ],
           ),
-        ),
       ],
     );
   }
@@ -385,8 +441,8 @@ class _VoiceSheetState extends State<_VoiceSheet> {
           'local' => 'Offline · Automatic language detection. Audio stays on this device.',
           'auto' => 'Automatic ID / EN when supported. Device speech may process audio online.',
           'browser' =>
-            'Uses browser speech settings. Audio may be processed online.',
-          _ => 'Device speech may use one language and process audio online. For mixed speech, download the offline pack.',
+            'Indonesian · Browser speech. Audio may be processed online.',
+          _ => 'Indonesian · Device speech may process audio online. For mixed speech, download the offline pack.',
         }, style: const TextStyle(color: hdsMuted, fontSize: 13, height: 1.35)),
         if (!kIsWeb)
           TextButton.icon(
@@ -427,7 +483,6 @@ class _VoiceSheetState extends State<_VoiceSheet> {
         : 'Voice to text';
     final value = editor.text.trim();
     final fits = widget.fits(value);
-    final preview = voice.transcript;
     return Theme(
       data: hdsDarkTheme(context),
       child: SafeArea(
@@ -457,7 +512,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
                         ),
                       ),
                     ),
-                    if (voice.hasRun)
+                    if (voice.hasRun && !voice.recording && !voice.finishing)
                       Text(duration, style: const TextStyle(color: hdsMuted)),
                     IconButton(
                       tooltip: 'Cancel dictation',
@@ -514,32 +569,9 @@ class _VoiceSheetState extends State<_VoiceSheet> {
                       icon: const Icon(Icons.check),
                       label: const Text('Apply'),
                     ),
-                ] else if (voice.recording || voice.finishing)
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    height: 100,
-                    decoration: BoxDecoration(
-                      color: homeBackground,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: SingleChildScrollView(
-                      reverse: true,
-                      child: Text(
-                        preview.isEmpty
-                            ? (voice.local
-                                  ? 'Speak naturally. Text appears after each phrase.'
-                                  : 'Your words will appear here.')
-                            : preview,
-                        style: TextStyle(
-                          fontSize: 16,
-                          height: 1.45,
-                          color: preview.isEmpty ? hdsMuted : hdsInk,
-                        ),
-                      ),
-                    ),
-                  ),
+                ],
                 const SizedBox(height: 8),
-                controls(),
+                KeyedSubtree(key: controlsKey, child: controls()),
                 if (!voice.recording &&
                     !voice.finishing &&
                     !voice.paused &&
@@ -584,6 +616,7 @@ extension _Dictation on _CreativeEditorScreenState {
         }
         if (!mounted || _closing) return;
         voice.release();
+        if (voice.discarded) return;
       }
       final text = await showModalBottomSheet<String>(
         context: _toolContext,

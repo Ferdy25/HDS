@@ -420,12 +420,21 @@ void main() {
       final current = await openJournal(t, layout: 'Infinite', width: 360);
       await press(t, 'Draw');
       await press(t, 'Ink');
-      await t.tap(find.text('Custom'));
+      await t.tap(find.text('Custom color'));
+      await t.pumpAndSettle();
+      final plane = find.byKey(const ValueKey('color-plane'));
+      await t.ensureVisible(plane);
+      await t.pumpAndSettle();
+      await t.tap(plane);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const ValueKey('adjust-Hue')));
       await t.pumpAndSettle();
       await t.drag(
         find.byKey(const ValueKey('adjust-Hue')),
         const Offset(40, 0),
       );
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Apply color'));
       await t.pumpAndSettle();
       await t.tap(find.text('Apply color'));
       await t.pumpAndSettle();

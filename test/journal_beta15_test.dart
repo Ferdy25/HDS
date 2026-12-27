@@ -145,6 +145,61 @@ Future<void> _dictate(WidgetTester t, _TestMic m, String text) async {
 }
 
 void main() {
+  testWidgets('Live Indonesian draft is left of mic and cancel restores edits', (t) async {
+    final mic = _TestMic();
+    final get = await open(t, _PdfRepo(), quick: true);
+    await press(t, 'Voice to text');
+    await _dictate(t, mic, 'rapat');
+    await t.enterText(review, 'rapat pagi');
+    await t.pumpAndSettle();
+    await t.ensureVisible(holdMic);
+    await t.pumpAndSettle();
+    final pointer = await holdDown(t);
+    await mic.send('partial', 'besok');
+    await t.pump();
+    final words = find.byKey(const ValueKey('live-words'));
+    expect(t.widget<Text>(words).data, 'rapat pagi besok');
+    expect(t.getCenter(words).dx, lessThan(t.getCenter(holdMic).dx));
+    await mic.send('partial', 'besok siang');
+    await t.pump();
+    expect(t.widget<Text>(words).data, 'rapat pagi besok siang');
+    expect(get().body, isEmpty);
+    await pointer.moveBy(const Offset(-105, 0));
+    await pointer.up();
+    await t.pumpAndSettle();
+    await mic.send('final', 'stale');
+    await t.pump();
+    expect(mic.cancels, 1);
+    expect(t.widget<TextField>(review).controller!.text, 'rapat pagi');
+    await tapText(t, 'Apply');
+    expect(get().body, 'rapat pagi');
+    await closeJournal(t);
+  });
+
+  testWidgets('Size presets and manual decimal values share validation', (t) async {
+    double? result;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () async {
+          result = await journalSizeSheet(context, 23);
+        },
+        child: const Text('Set size'),
+      ),
+    ))));
+    await tapText(t, 'Set size');
+    final field = find.byKey(const ValueKey('number-Font size'));
+    await t.tap(find.byTooltip('Font size presets'));
+    await t.pumpAndSettle();
+    await tapText(t, '16');
+    expect(t.widget<EditableText>(find.byType(EditableText)).controller.text, '16');
+    await t.enterText(field, '0');
+    await tapText(t, 'Apply');
+    expect(result, isNull);
+    await t.enterText(field, '17,25');
+    await tapText(t, 'Apply');
+    expect(result, 17.25);
+  });
+
   testWidgets(
     'Toolbar slide keeps recording after lift and late results cannot replace manual edits',
     (t) async {

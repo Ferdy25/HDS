@@ -323,7 +323,7 @@ extension _WritingTools on _CreativeEditorScreenState {
                     }
                   },
                   child: Text(
-                    '${_typeSize.round()}',
+                    _typeNumber(_typeSize),
                     style: const TextStyle(color: hdsInk, fontSize: 17),
                   ),
                 ),
