@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.speech.RecognizerIntent
 import android.system.Os
 import android.system.OsConstants
 import io.flutter.plugin.common.BinaryMessenger
@@ -20,7 +19,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Android owns the picker and speech UI. All PDF work is confined to one worker. */
+/** Android owns the document picker. All PDF work is confined to one worker. */
 internal class JournalInput(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "hds/journal/input")
     private val executor = Executors.newSingleThreadExecutor()
@@ -33,14 +32,6 @@ internal class JournalInput(private val activity: Activity, messenger: BinaryMes
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "speak" -> {
-                    val tag = if (call.argument<String>("lang") == "en-US") "en-US" else "id-ID"
-                    launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
-                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    }, SPEECH, result)
-                }
                 "pickPdf" -> launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/pdf"
@@ -90,10 +81,6 @@ internal class JournalInput(private val activity: Activity, messenger: BinaryMes
         pending = null
         if (resultCode != Activity.RESULT_OK || data == null) {
             reply.success(null)
-        } else if (code == SPEECH) {
-            val spoken = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull { it.isNotBlank() }
-            reply.success(spoken)
         } else {
             val uri = data.data
             if (uri == null || uri.scheme != "content") {
@@ -213,7 +200,6 @@ internal class JournalInput(private val activity: Activity, messenger: BinaryMes
     }
 
     private companion object {
-        const val SPEECH = 0x4d31
         const val PDF = 0x4d32
     }
 }
