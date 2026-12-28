@@ -34,6 +34,20 @@ class _Handwriting {
   String language = 'id';
   bool correct = true, loading = false;
   int generation = 0;
+  int preparation = 0;
+  String? problem;
+  // A failed manager lookup does not prove a previously installed model
+  // cannot recognize ink. Allow one direct recognition before requiring retry.
+  String? cachedAttempt;
+
+  void leaveTool() {
+    preparation++;
+    loading = false;
+    problem = null;
+    cachedAttempt = null;
+    reset();
+  }
+
   int? reading;
   bool failed = false;
   final choices = <String, List<String>>{};
@@ -83,30 +97,85 @@ Future<String> _spell(String raw, String lang) async {
 
 extension _WritingTools on _CreativeEditorScreenState {
   Future<void> _prepareWriting([String? language]) async {
-    if (_hand.loading) return;
     final lang = language ?? _hand.language;
-    _hand.reset();
-    final request = _hand.generation;
-    _refreshTools(() => _hand.loading = true);
+    if (_mode != 'Draw' || _pen != 'Handwriting') {
+      _switchTool('Handwriting');
+    }
+    if (_hand.loading && lang == _hand.language) return;
+    final request = ++_hand.preparation;
+    _hand.pause?.cancel();
+    _hand.generation++;
+    _refreshTools(() {
+      _ruler = false;
+      _hand.loading = true;
+      _hand.problem = null;
+      _hand.cachedAttempt = null;
+      _hand.failed = false;
+      _hand.language = lang;
+      _hand.reading = null;
+    });
+    String? problem;
+    String? cachedAttempt;
     try {
       final ready = await _recognition
           .invokeMethod<bool>('prepare', {'language': lang})
           .timeout(const Duration(minutes: 2));
-      if (!mounted || request != _hand.generation || _closing) return;
-      if (ready != true) {
-        _message('Handwriting model unavailable. Connect and try again.');
-        return;
-      }
-      _hand.language = lang;
-      _ruler = false;
-      _switchTool('Handwriting');
+      if (ready != true) problem = 'Model unavailable';
+    } on TimeoutException {
+      problem = 'Download timed out';
+    } on PlatformException catch (e) {
+      final code = e.details is int ? ' (${e.details})' : '';
+      final type = e.message;
+      final detail = type != null && RegExp(r'^[a-zA-Z0-9_]{1,64}$').hasMatch(type)
+          ? ' · $type'
+          : '';
+      final failure = 'Handwriting · ${e.code}$detail$code';
+      problem = switch (e.code) {
+        'storage' => 'Free up storage for the model',
+        'permission' => 'Android blocked the model download',
+        'download' => 'Model download failed$code. Check your connection',
+        'manager' || 'check' || 'ink' => null,
+        _ => failure,
+      };
+      if (problem == null) cachedAttempt = failure;
     } catch (_) {
-      if (mounted && !_closing && request == _hand.generation) {
-        _message('Connect to download the handwriting model, then try again.');
-      }
-    } finally {
-      if (mounted) _refreshTools(() => _hand.loading = false);
+      problem = 'Android handwriting service unavailable';
     }
+    if (!mounted || _closing || request != _hand.preparation) return;
+    _refreshTools(() {
+      _hand.loading = false;
+      _hand.problem = problem;
+      _hand.cachedAttempt = cachedAttempt;
+    });
+    if (_mode != 'Draw' || _pen != 'Handwriting') return;
+    if (problem == null && _hand.ids.isNotEmpty && _liveInk.pointer == null) {
+      _scheduleWord();
+    }
+  }
+
+  Widget _modelStatus() {
+    final language = _hand.language.toUpperCase();
+    return Material(
+      color: homeGlass,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              _hand.loading
+                  ? 'Preparing $language handwriting… You can keep writing.'
+                  : '$language · ${_hand.problem}. Your ink is safe.',
+              style: const TextStyle(fontSize: 13, color: hdsInk),
+            ),
+          ),
+          if (!_hand.loading)
+            TextButton(
+              onPressed: () => _prepareWriting(),
+              child: const Text('Retry model', style: TextStyle(color: homeHighlight)),
+            ),
+        ]),
+      ),
+    );
   }
 
   void _queueWord(JournalMap stroke) {
@@ -125,7 +194,7 @@ extension _WritingTools on _CreativeEditorScreenState {
 
   void _scheduleWord() {
     _hand.pause?.cancel();
-    if (_hand.ids.isEmpty) return;
+    if (_hand.loading || _hand.problem != null || _hand.ids.isEmpty) return;
     final index = ++_hand.generation;
     _hand.pause = Timer(
       const Duration(milliseconds: 850),
@@ -142,6 +211,8 @@ extension _WritingTools on _CreativeEditorScreenState {
         _mode == 'Draw' &&
         _doc.pages[_pageIndex]['id'] == _hand.page;
     if (!valid() ||
+        _hand.loading ||
+        _hand.problem != null ||
         _liveInk.pointer != null ||
         _hand.samples.isEmpty ||
         _hand.reading == request) {
@@ -171,8 +242,9 @@ extension _WritingTools on _CreativeEditorScreenState {
                   ],
               ],
             })
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 20));
         if (!valid()) return;
+        _hand.cachedAttempt = null;
         final alternatives = <String>{
           for (final choice in results ?? const <String>[])
             if (choice.trim().isNotEmpty) choice.trim(),
@@ -220,10 +292,30 @@ extension _WritingTools on _CreativeEditorScreenState {
         _objects(paper, 'strokes').removeWhere((s) => ids.contains(s['id']));
         _objects(paper, 'elements').addAll(converted);
       });
+    } on PlatformException catch (e) {
+      if (valid()) {
+        failed = true;
+        final managerError = _hand.cachedAttempt;
+        if (managerError != null) {
+          _hand.problem = '$managerError · ${e.code}';
+        } else if (e.code == 'client' || e.code == 'initialize') {
+          _hand.problem = 'Handwriting · ${e.code}';
+        } else if (e.code == 'read' || e.code == 'storage') {
+          _hand.problem = e.code == 'storage'
+              ? 'Free up storage for the model'
+              : 'Recognition failed. Check the model';
+        } else {
+          _message('Ink kept. Try again (${e.code}).');
+        }
+      }
     } catch (_) {
       if (valid()) {
         failed = true;
-        _message('Your ink was kept. Tap Retry to recognize it again.');
+        if (_hand.cachedAttempt != null) {
+          _hand.problem = _hand.cachedAttempt;
+        } else {
+          _message('Your ink was kept. Tap Retry to recognize it again.');
+        }
       }
     } finally {
       if (mounted && request == _hand.generation) {
@@ -345,7 +437,7 @@ extension _WritingTools on _CreativeEditorScreenState {
                   ),
                 ),
                 if (gesture) ...[
-                  if (_hand.ids.isNotEmpty)
+                  if (_hand.ids.isNotEmpty && !_hand.loading && _hand.problem == null)
                     IconButton(
                       tooltip: _hand.failed ? 'Retry' : 'Convert now',
                       onPressed: _hand.reading == _hand.generation

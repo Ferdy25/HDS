@@ -43,6 +43,7 @@ import '../domain/creative_document.dart';
 import 'creative_view_model.dart';
 
 part 'studio_ink.dart';
+part 'ink_selection.dart';
 part 'graphite.dart';
 part 'studio_tools.dart';
 part 'journal_controls.dart';
@@ -186,7 +187,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   Offset? _swipeOrigin;
   double _dragTravel = 0;
   bool get _canFlip => _book && !_infinite && !_settlingFold && !_pinching &&
-      _typing == null && _selected == null && _zoom == 1 &&
+      _typing == null && _selected == null && _inkBlock.ids.isEmpty && _zoom == 1 &&
       (_mode == 'Object' || _mode == 'Type');
 
   // The edge and the sheet can both see the first touch. Cancelling the
@@ -281,6 +282,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   _Nib _nibFor(String name) =>
       _nibCache.putIfAbsent(name, () => _Nib(name))..darkPaper = _darkPaper;
   _Nib get _nib => _nibFor(_pen);
+  final _inkBlock = _InkSelection();
   final _hand = _Handwriting();
   final _liveInk = _LiveInk();
   bool _fullCanvas = false;
@@ -314,6 +316,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _hand.reset();
+    _inkBlock.dispose();
     _liveInk.dispose();
     _title.dispose();
     _counter?.cancel();
@@ -472,6 +475,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       }),
     );
     setState(() {
+      _inkBlock.clear();
       _selected = id;
       _mode = 'Object';
     });
@@ -485,6 +489,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   void _addText(String type) {
     if (type == 'text') {
       setState(() {
+        _inkBlock.clear();
         _mode = 'Type';
         _selected = _typing = null;
       });
@@ -507,6 +512,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       return;
     }
     setState(() {
+      _inkBlock.clear();
       _controllerId = null;
       _typing = _selected = id;
       _mode = 'Object';
@@ -907,6 +913,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       return;
     }
     setState(() {
+      _inkBlock.clear();
       _selected = id;
     });
     _start = copyJournalMap(element);
@@ -1095,6 +1102,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         : (_midpoint - _pageOffset) / _zoom;
     setState(() {
       _pinching = true;
+      _inkBlock.cancel();
       _swipeOrigin = null;
       _liveInk.clear();
       if (_hand.ids.isNotEmpty) _scheduleWord();
@@ -1169,6 +1177,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   bool get _book => _doc.data['layout'] == 'Book';
   Offset _world(Offset local) => _infinite ? local - _origin : local;
   void _resetView() {
+    _inkBlock.clear();
     _pageOffset = Offset.zero;
     _pageMatrix = Matrix4.identity();
     _zoom = 1;
@@ -1176,6 +1185,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _historyStep({required bool forward}) {
+    _inkBlock.clear();
     final index = _pageIndex;
     final page = _doc.pages[index];
     final layout = _book;
@@ -1564,6 +1574,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     }
     setState(() {
       _mode = 'Object';
+      _inkBlock.clear();
       _selected = e['id'];
       if (_infinite) {
         _origin =
@@ -1608,6 +1619,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 _zoom == 1 &&
                 _mode == 'Object' &&
                 _selected == null &&
+                _inkBlock.ids.isEmpty &&
                 _typing == null
             ? const DeliberatePagePhysics()
             : const NeverScrollableScrollPhysics(),
@@ -1691,14 +1703,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             child: ClipRect(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onScaleStart: _mode == 'Draw' || _pinching
+                onScaleStart: _mode == 'Draw' || _inkBlock.ids.isNotEmpty || _pinching
                     ? null
                     : (d) {
                         if (_pinching || d.pointerCount > 1) return;
                         _beforeZoom = _zoom;
                         _anchor = d.localFocalPoint / _zoom - _origin;
                       },
-                onScaleUpdate: _mode == 'Draw' || _pinching
+                onScaleUpdate: _mode == 'Draw' || _inkBlock.ids.isNotEmpty || _pinching
                     ? null
                     : (d) => setState(() {
                         if (_pinching || d.pointerCount > 1) return;
@@ -1770,13 +1782,41 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
 
   Widget _scene(JournalMap page) {
     final origin = _infinite ? _origin : Offset.zero;
+    final strokes = _orderedInk(page, hideTape: _seeTape);
+    final split = strokes.indexWhere((s) => _inkLevel(s) >= 0);
+    final start = split < 0 ? strokes.length : split;
+    final picking = _mode == 'Object' && _typing == null && strokes.isNotEmpty;
+    Widget layer(bool behind) => IgnorePointer(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          key: ValueKey(behind ? 'journal-ink-back' : 'journal-ink'),
+          painter: _StrokePainter(
+            behind ? strokes.sublist(0, start) : start == 0 ? strokes : strokes.sublist(start),
+            origin: origin,
+            eraser: _mode == 'Draw' && _pen == 'Eraser' ? _liveInk : null,
+            selection: picking ? _inkBlock : null,
+          ),
+        ),
+      ),
+    );
     return ClipRect(
       key: _pageKey,
       child: Stack(
         fit: StackFit.expand,
         children: [
           RepaintBoundary(child: sheetPaper(_doc, page, origin: origin)),
+          if (start > 0) layer(true),
           GestureDetector(
+            onLongPressStart: picking ? (d) => _startBox(d.localPosition - origin) : null,
+            onLongPressMoveUpdate: !picking ? null : (d) {
+              if (_inkBlock.marquee && !_pinching) {
+                _inkBlock.update(d.localPosition - origin - _inkBlock.start);
+              }
+            },
+            onLongPressEnd: picking ? (d) => _finishBox(d.localPosition - origin) : null,
+            onLongPressCancel: !picking ? null : () {
+              if (_inkBlock.marquee) _inkBlock.cancel();
+            },
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) {
               if (_pinching) return;
@@ -1799,10 +1839,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 );
                 setState(() => _typing = _selected);
               } else {
-                setState(() => _selected = _typing = null);
+                setState(() {
+                  _inkBlock.clear();
+                  _selected = _typing = null;
+                });
               }
             },
           ),
+          if (picking && start > 0)
+            _inkTouches(page, origin, strokes, start, behind: true),
           IgnorePointer(
             ignoring: _mode != 'Object',
             child: Stack(
@@ -1828,21 +1873,17 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               ],
             ),
           ),
-          IgnorePointer(
-            child: RepaintBoundary(
-              child: CustomPaint(
-                key: const ValueKey('journal-ink'),
-                painter: _StrokePainter(
-                  _objects(
-                    page,
-                    'strokes',
-                  ).where((v) => !_seeTape || v['tool'] != 'Tape').toList(),
-                  origin: origin,
-                  eraser: _mode == 'Draw' && _pen == 'Eraser' ? _liveInk : null,
+          layer(false),
+          if (picking) ...[
+            _inkTouches(page, origin, strokes, start, behind: false),
+            IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _InkFrame(_inkBlock, origin, 1 / _pageScale),
                 ),
               ),
             ),
-          ),
+          ],
           if (_mode == 'Draw')
             Listener(
               key: const ValueKey('ink-input'),
@@ -1858,7 +1899,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   setState(() => _seeTape = false);
                 }
                 if (_pen == 'Handwriting') {
-                  if (_hand.failed) _hand.reset();
+                  if (_hand.failed && _hand.problem == null) _hand.reset();
                   _hand.choices.clear();
                   _hand.pause?.cancel();
                   _hand.generation++;
@@ -2168,6 +2209,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       });
     _editPage((p) => _objects(p, 'elements').add(e));
     setState(() {
+      _inkBlock.clear();
       _selected = e['id'];
       _mode = 'Object';
     });
@@ -2620,6 +2662,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           _pen == 'Laser Pointer') {
         return;
       }
+      if (_pickDrawnLine()) return;
       if (_pen == 'Eraser') {
         final radius = _nib.width / 2;
         if (_nib.eraseMode == 'Object') {
@@ -2673,7 +2716,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         return;
       }
       final stroke = _liveInk.finish();
-      _editPage((page) => _objects(page, 'strokes').add(stroke));
+      _editPage((page) {
+        final strokes = _objects(page, 'strokes');
+        var top = 0;
+        for (final item in strokes) {
+          top = math.max(top, _inkLevel(item));
+        }
+        if (top > 0) stroke['inkZ'] = top;
+        strokes.add(stroke);
+      });
       if (_pen == 'Handwriting') _queueWord(stroke);
     } finally {
       _liveInk.clear();
@@ -2791,7 +2842,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   }
 
   void _switchTool(String v) {
-    _hand.reset();
+    _inkBlock.clear();
+    _hand.leaveTool();
     if (v == 'Draw' && _pen == 'Handwriting') v = _lastNib;
     setState(() {
       _selected = _typing = null;
@@ -3521,6 +3573,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                           _editText(id);
                         } else {
                           setState(() {
+                            _inkBlock.clear();
                             _selected = id;
                             _typing = null;
                           });
@@ -4432,103 +4485,110 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           _drawingBar()
         else if (_mode == 'Type')
           _textTools(gesture: false)
-        else if (selected != null && _mode == 'Object') ...[
+        else if (_mode == 'Object' && (selected != null || _inkBlock.ids.isNotEmpty)) ...[
           _strip([
             _tool(
               'Done',
               Icons.check,
-              () => setState(() => _selected = _typing = null),
-            ),
-            if ([
-                  'text',
-                  'sticky',
-                  'code',
-                  'widget',
-                ].contains(selected['type']) &&
-                selected['locked'] != true)
-              _tool('Font', Icons.font_download_outlined, () async {
-                final id = selected['id'] as String;
-                final font = await journalFontSheet(context, selected['font']);
-                if (!mounted ||
-                    _closing ||
-                    font == null ||
-                    _selected != id ||
-                    _element(id)?['locked'] == true) {
-                  return;
-                }
-                final block = _element(id);
-                if (block == null) return;
-                final ctrl = RunController(block['text'] ?? '', block)
-                  ..formatBlock('font', font);
-                _editElement(id, (e) {
-                  e['font'] = font;
-                  e['runs'] = ctrl.runs;
-                  _measureText(e, ctrl);
-                });
-                ctrl.dispose();
-                _controllerId = null;
+              () => setState(() {
+                _inkBlock.clear();
+                _selected = _typing = null;
               }),
-            if (selected['type'] == 'video')
-              _tool('Play', Icons.play_circle_outline, () => _play(selected)),
-            if (selected['type'] == 'video')
-              _tool(
-                'Trim',
-                Icons.content_cut,
-                selected['locked'] == true
-                    ? null
-                    : () => _play(selected, trim: true),
-              ),
-            if (['text', 'sticky', 'code', 'widget'].contains(selected['type']))
-              _tool(
-                'Edit',
-                Icons.edit,
-                selected['locked'] == true
-                    ? null
-                    : () => _editText(selected['id'] as String),
-              ),
-            _tool(
-              ['image', 'video'].contains(selected['type']) ? 'Crop' : 'Style',
-              ['image', 'video'].contains(selected['type'])
-                  ? Icons.crop
-                  : Icons.palette,
-              selected['locked'] == true ? null : _style,
             ),
-            _tool(
-              'Transform',
-              Icons.rotate_90_degrees_ccw,
-              selected['locked'] == true ? null : () => _transform(selected),
-            ),
-            _tool('Duplicate', Icons.copy, _duplicate),
-            _tool('Copy', Icons.content_copy, () {
-              setState(() => _clipboard = copyJournalMap(selected));
-              _message('Copied');
-            }),
-            if (_clipboard != null)
-              _tool('Paste', Icons.paste, () => _paste(_clipboard!)),
-            _tool('Collect', Icons.bookmark_add_outlined, () {
-              _vm.change(
-                (d) => (d['collection'] ??= <JournalMap>[]).add(
-                  copyJournalMap(selected),
+            if (selected == null)
+              ..._inkActions()
+            else ...[
+              if ([
+                    'text',
+                    'sticky',
+                    'code',
+                    'widget',
+                  ].contains(selected['type']) &&
+                  selected['locked'] != true)
+                _tool('Font', Icons.font_download_outlined, () async {
+                  final id = selected['id'] as String;
+                  final font = await journalFontSheet(context, selected['font']);
+                  if (!mounted ||
+                      _closing ||
+                      font == null ||
+                      _selected != id ||
+                      _element(id)?['locked'] == true) {
+                    return;
+                  }
+                  final block = _element(id);
+                  if (block == null) return;
+                  final ctrl = RunController(block['text'] ?? '', block)
+                    ..formatBlock('font', font);
+                  _editElement(id, (e) {
+                    e['font'] = font;
+                    e['runs'] = ctrl.runs;
+                    _measureText(e, ctrl);
+                  });
+                  ctrl.dispose();
+                  _controllerId = null;
+                }),
+              if (selected['type'] == 'video')
+                _tool('Play', Icons.play_circle_outline, () => _play(selected)),
+              if (selected['type'] == 'video')
+                _tool(
+                  'Trim',
+                  Icons.content_cut,
+                  selected['locked'] == true
+                      ? null
+                      : () => _play(selected, trim: true),
                 ),
-              );
-              _message('Saved in this notebook');
-            }),
-            _tool(
-              'More',
-              Icons.more_horiz,
-              selected['locked'] == true ? null : () => _details(selected),
-            ),
-            _tool('Front', Icons.flip_to_front, () => _layer(true)),
-            _tool('Back', Icons.flip_to_back, () => _layer(false)),
-            _tool(
-              selected['locked'] == true ? 'Unlock' : 'Lock',
-              selected['locked'] == true ? Icons.lock_open : Icons.lock,
-              () => _editElement(
-                selected['id'] as String,
-                (e) => e['locked'] = e['locked'] != true,
+              if (['text', 'sticky', 'code', 'widget'].contains(selected['type']))
+                _tool(
+                  'Edit',
+                  Icons.edit,
+                  selected['locked'] == true
+                      ? null
+                      : () => _editText(selected['id'] as String),
+                ),
+              _tool(
+                ['image', 'video'].contains(selected['type']) ? 'Crop' : 'Style',
+                ['image', 'video'].contains(selected['type'])
+                    ? Icons.crop
+                    : Icons.palette,
+                selected['locked'] == true ? null : _style,
               ),
-            ),
-            _tool('Delete', Icons.delete_outline, _deleteElement),
+              _tool(
+                'Transform',
+                Icons.rotate_90_degrees_ccw,
+                selected['locked'] == true ? null : () => _transform(selected),
+              ),
+              _tool('Duplicate', Icons.copy, _duplicate),
+              _tool('Copy', Icons.content_copy, () {
+                setState(() => _clipboard = copyJournalMap(selected));
+                _message('Copied');
+              }),
+              if (_clipboard != null)
+                _tool('Paste', Icons.paste, () => _paste(_clipboard!)),
+              _tool('Collect', Icons.bookmark_add_outlined, () {
+                _vm.change(
+                  (d) => (d['collection'] ??= <JournalMap>[]).add(
+                    copyJournalMap(selected),
+                  ),
+                );
+                _message('Saved in this notebook');
+              }),
+              _tool(
+                'More',
+                Icons.more_horiz,
+                selected['locked'] == true ? null : () => _details(selected),
+              ),
+              _tool('Front', Icons.flip_to_front, () => _layer(true)),
+              _tool('Back', Icons.flip_to_back, () => _layer(false)),
+              _tool(
+                selected['locked'] == true ? 'Unlock' : 'Lock',
+                selected['locked'] == true ? Icons.lock_open : Icons.lock,
+                () => _editElement(
+                  selected['id'] as String,
+                  (e) => e['locked'] = e['locked'] != true,
+                ),
+              ),
+              _tool('Delete', Icons.delete_outline, _deleteElement),
+            ],
           ]),
         ] else
           _strip([]),
@@ -4682,7 +4742,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     child: Column(
                       children: [
                         if (!wide && !_fullCanvas && !writing) tools(),
-                        if ((_importing && !_choosingPdf) || _hand.loading)
+                        if (_mode == 'Draw' && _pen == 'Handwriting' &&
+                            (_hand.loading || _hand.problem != null))
+                          _modelStatus(),
+                        if ((_importing && !_choosingPdf) ||
+                            (_hand.loading && _mode == 'Draw' && _pen == 'Handwriting'))
                           LinearProgressIndicator(
                             value: _pdfTotal == null
                                 ? null
@@ -4730,6 +4794,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                                   !_fullCanvas &&
                                   !writing &&
                                   _mode == 'Object' &&
+                                  _inkBlock.ids.isEmpty &&
                                   selected == null)
                                 Positioned(
                                   bottom:
@@ -5137,6 +5202,8 @@ class PagePreview extends StatelessWidget {
   }
 
   Widget _paper(Size size) {
+    final strokes = _orderedInk(page);
+    final back = strokes.where((s) => _inkLevel(s) < 0).toList();
     return RepaintBoundary(
       child: FittedBox(
         fit: fit,
@@ -5147,6 +5214,7 @@ class PagePreview extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               sheetPaper(doc, page),
+              if (back.isNotEmpty) CustomPaint(painter: _StrokePainter(back)),
               for (final e in _objects(page, 'elements'))
                 Positioned(
                   left: _number(e, 'x', 0),
@@ -5162,7 +5230,7 @@ class PagePreview extends StatelessWidget {
                     ),
                   ),
                 ),
-              CustomPaint(painter: _StrokePainter(_objects(page, 'strokes'))),
+              CustomPaint(painter: _StrokePainter(strokes.skip(back.length).toList())),
             ],
           ),
         ),
