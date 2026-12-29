@@ -928,6 +928,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     double rotation, {
     bool resize = false,
     bool rotate = false,
+    String corner = 'Scale',
   }) {
     final start = _start;
     final focal = _focal;
@@ -940,15 +941,31 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     final x = _number(start, 'x', 0);
     final y = _number(start, 'y', 0);
     final angle = _number(start, 'rotation', 0);
+    final textResize = resize && ['text', 'code', 'sticky', 'widget'].contains(start['type']);
+    double? resizedWidth;
+    bool verticalResize = false;
     double factor = scale;
     double turn = rotation;
     Offset move = delta;
     if (resize) {
-      final center = Offset(x + w / 2, y + h / 2);
-      final before = focal - center, after = _toPage(global) - center;
-      factor = after.distance / math.max(1.0, before.distance);
-      turn = after.direction - before.direction;
-      if (turn.abs() < .08) turn = 0;
+      final sx = corner == 'ScaleNW' || corner == 'ScaleSW' ? -1.0 : 1.0;
+      final sy = corner == 'ScaleNW' || corner == 'ScaleNE' ? -1.0 : 1.0;
+      final diagonal = Offset(sx * w, sy * h);
+      final c = math.cos(angle), s = math.sin(angle);
+      final axis = Offset(diagonal.dx * c - diagonal.dy * s,
+          diagonal.dx * s + diagonal.dy * c);
+      if (textResize) {
+        final horizontal = delta.dx * c + delta.dy * s;
+        final vertical = -delta.dx * s + delta.dy * c;
+        resizedWidth = (w + sx * horizontal)
+            .clamp(32.0, _infinite ? double.infinity : 1400.0).toDouble();
+        verticalResize = vertical.abs() > 1;
+        factor = verticalResize ? (h + sy * vertical) / h : 1;
+      } else {
+        factor = 1 + (delta.dx * axis.dx + delta.dy * axis.dy) /
+            math.max(1.0, axis.distanceSquared);
+      }
+      turn = 0;
       move = Offset.zero;
     } else if (rotate) {
       final center = Offset(x + w / 2, y + h / 2);
@@ -958,18 +975,24 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       factor = 1;
       move = Offset.zero;
     }
-    factor = factor.clamp(.15, 5).toDouble();
-    final nw = (w * factor)
-        .clamp(32, _infinite ? double.infinity : 1400)
-        .toDouble();
-    final nh = (h * factor)
-        .clamp(32, _infinite ? double.infinity : 1400)
-        .toDouble();
+    final lower = math.min(1.0, math.max(.15, math.max(32 / w, 32 / h)));
+    final upper = _infinite ? 5.0 : math.max(1.0, math.min(5.0, 1400 / math.max(w, h)));
+    factor = factor.clamp(lower, upper).toDouble();
+    final nw = resizedWidth ?? w * factor;
+    final nh = h * factor;
+    if (resize) {
+      final sx = corner == 'ScaleNW' || corner == 'ScaleSW' ? -1.0 : 1.0;
+      final sy = corner == 'ScaleNW' || corner == 'ScaleNE' ? -1.0 : 1.0;
+      final v = Offset(sx * (nw - w) / 2, sy * (nh - h) / 2);
+      final c = math.cos(angle), s = math.sin(angle);
+      move = Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+    }
     final page = _doc.pages[_pageIndex];
     final pw = _sizeOf(page).width;
     final ph = _sizeOf(page).height;
     _editElement(id, (e) {
       e['w'] = nw;
+      if (textResize && nw != w) e['autoWidth'] = false;
       if (factor != 1) {
         e['autoWidth'] = false;
         if (start['runs'] != null) {
@@ -1005,6 +1028,13 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       e['fontSize'] = (_number(start, 'fontSize', 23) * factor)
           .clamp(8, 160)
           .toDouble();
+      if (factor != 1 || (textResize && nw != w)) {
+        if (e['type'] == 'shape') {
+          e['strokeWidth'] = (_number(start, 'strokeWidth', 6) * factor)
+              .clamp(.25, 256.0).toDouble();
+        }
+        _reflowBlock(e, minHeight: textResize && !verticalResize ? 32 : nh);
+      }
     }, preview: true);
   }
 
@@ -1883,6 +1913,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 ),
               ),
             ),
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: _inkBlock,
+                builder: (context, child) => Stack(
+                  clipBehavior: Clip.none,
+                  children: _inkResizeHandles(page, origin),
+                ),
+              ),
+            ),
           ],
           if (_mode == 'Draw')
             Listener(
@@ -2341,6 +2380,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           _number(start, 'y', 0) +
           center.dy -
           (horizontal ? 0 : (length - old) / 2);
+      // Width controls reflow, not font size. Height cannot hide text.
+      _reflowBlock(e, minHeight: horizontal ? 32 : length);
     }, preview: true);
   }
 
@@ -2932,7 +2973,20 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     }
   }
 
-  void _measureText(JournalMap item, RunController ctrl) {
+  void _reflowBlock(JournalMap item, {double minHeight = 32}) {
+    if (!['text', 'code', 'sticky', 'widget'].contains(item['type'])) return;
+    final ctrl = RunController(item['text'] as String? ?? '', item);
+    try {
+      _measureText(item, ctrl, reflow: true, minHeight: minHeight);
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
+  void _measureText(JournalMap item, RunController ctrl, {
+    bool reflow = false,
+    double minHeight = 32,
+  }) {
     if (!['text', 'code', 'sticky', 'widget'].contains(item['type'])) return;
     if (item['lineGrid'] != null) {
       final step = _number(item, 'lineGrid', 28);
@@ -2965,18 +3019,42 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       painter.layout();
       item['w'] = (painter.width + 31).clamp(85.0, math.max(85.0, space));
     }
-    painter.layout(maxWidth: math.max(10.0, _number(item, 'w', 220) - 18));
-    final height = painter.height + 20;
+    double measure(double width) {
+      painter.layout(maxWidth: math.max(10.0, width - 18));
+      return painter.height + 20;
+    }
+    var height = measure(_number(item, 'w', 220));
+    if (reflow && !_infinite) {
+      final page = _sizeOf(_doc.pages[_pageIndex]);
+      // Stop narrowing if the text would become taller than a whole page.
+      // Never insert or remove line breaks to make the text fit.
+      final width = _number(item, 'w', 220);
+      if (height > page.height && width < page.width) {
+        var lo = width, hi = page.width;
+        if (measure(hi) <= page.height) {
+          for (var i = 0; i < 12; i++) {
+            final mid = (lo + hi) / 2;
+            if (measure(mid) > page.height) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          item['w'] = hi;
+          height = measure(hi);
+          item['x'] = _number(item, 'x', 0).clamp(0.0, math.max(0.0, page.width - hi)).toDouble();
+        }
+      }
+    }
     painter.dispose();
-    item['h'] = math.max(
-      _number(item, 'h', 45),
-      _infinite
-          ? height
-          : math.min(
-              height,
-              _sizeOf(_doc.pages[_pageIndex]).height - _number(item, 'y', 0),
-            ),
-    );
+    item['h'] = math.max(reflow ? minHeight : _number(item, 'h', 45), height);
+    if (reflow && !_infinite) {
+      final page = _sizeOf(_doc.pages[_pageIndex]);
+      final h = _number(item, 'h', 45);
+      if (h <= page.height) {
+        item['y'] = _number(item, 'y', 0).clamp(0.0, page.height - h).toDouble();
+      }
+    }
   }
 
   void _saveInline(String id, RunController ctrl) {
@@ -3506,6 +3584,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
               0,
               resize: name.startsWith('Scale'),
               rotate: name == 'Rotate',
+              corner: name,
             );
           },
           onPanEnd: (_) => _endGesture(),
@@ -4742,11 +4821,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     child: Column(
                       children: [
                         if (!wide && !_fullCanvas && !writing) tools(),
-                        if (_mode == 'Draw' && _pen == 'Handwriting' &&
-                            (_hand.loading || _hand.problem != null))
-                          _modelStatus(),
-                        if ((_importing && !_choosingPdf) ||
-                            (_hand.loading && _mode == 'Draw' && _pen == 'Handwriting'))
+                        if (_importing && !_choosingPdf)
                           LinearProgressIndicator(
                             value: _pdfTotal == null
                                 ? null

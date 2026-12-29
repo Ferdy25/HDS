@@ -44,10 +44,25 @@ class _InkSelection extends ChangeNotifier {
   bool marquee = false;
   Offset start = Offset.zero, delta = Offset.zero;
   bool moving = false;
+  bool resizing = false;
+  double scale = 1;
+  Offset pivot = Offset.zero;
+
+  Rect? get frame {
+    final box = bounds;
+    if (box == null) return null;
+    if (!resizing) return box.shift(delta);
+    return Rect.fromPoints(
+      pivot + (box.topLeft - pivot) * scale,
+      pivot + (box.bottomRight - pivot) * scale,
+    );
+  }
 
   void cancel() {
     marquee = false;
     moving = false;
+    resizing = false;
+    scale = 1;
     delta = Offset.zero;
     notifyListeners();
   }
@@ -82,6 +97,11 @@ class _InkSelection extends ChangeNotifier {
     delta = value;
     notifyListeners();
   }
+
+  void updateScale(double value) {
+    scale = value;
+    notifyListeners();
+  }
 }
 
 class _InkFrame extends CustomPainter {
@@ -94,7 +114,7 @@ class _InkFrame extends CustomPainter {
     final marquee = selection.marquee;
     final area = marquee
         ? Rect.fromPoints(selection.start, selection.start + selection.delta)
-        : selection.bounds?.shift(selection.delta).inflate(6 * unit);
+        : selection.frame?.inflate(12 * unit);
     if (area == null) return;
     final frame = RRect.fromRectAndRadius(area.shift(origin), Radius.circular(5 * unit));
     if (marquee) {
@@ -174,6 +194,145 @@ extension _InkBlockTools on _CreativeEditorScreenState {
       }
     });
     _inkBlock.bounds = _inkBlock.bounds?.shift(delta);
+  }
+
+  void _resizeInk(Offset pivot, double factor) {
+    if ((factor - 1).abs() < .0001 || _inkBlock.ids.isEmpty) return;
+    _editPage((page) {
+      for (final s in _objects(page, 'strokes')) {
+        if (!_inkBlock.ids.contains(s['id'])) continue;
+        final shift = _inkShift(s);
+        dynamic scalePoint(dynamic sample) {
+          final at = _validSample(sample);
+          if (at == null) return sample;
+          final point = pivot + (at + shift - pivot) * factor - shift;
+          return [point.dx, point.dy, ...(sample as List).skip(2)];
+        }
+        List<dynamic> scalePoints(List points) => [
+          for (final sample in points) scalePoint(sample),
+        ];
+        s['points'] = scalePoints(s['points'] as List);
+        s['width'] = (_number(s, 'width', 4) * factor).clamp(.25, 256.0).toDouble();
+        if (s['cuts'] is List) {
+          s['cuts'] = [
+            for (final cut in (s['cuts'] as List))
+              if (cut is Map && cut['points'] is List && cut['r'] is num)
+                <String, dynamic>{
+                  ...Map<String, dynamic>.from(cut),
+                  'points': scalePoints(cut['points'] as List),
+                  'r': (_number(Map<String, dynamic>.from(cut), 'r', 1) * factor)
+                      .clamp(.125, 128.0).toDouble(),
+                }
+              else cut,
+          ];
+        }
+      }
+    });
+    final strokes = _visibleInk;
+    final ids = _inkBlock.ids.toSet();
+    _refreshTools(() => _inkBlock.select(
+      _doc.pages[_pageIndex]['id'] as String, strokes,
+      strokes.where((s) => ids.contains(s['id'])),
+    ));
+  }
+
+  List<Widget> _inkResizeHandles(JournalMap page, Offset origin) {
+    final block = _inkBlock;
+    final bounds = block.frame;
+    if (bounds == null || block.ids.isEmpty || block.marquee || block.page != page['id']) {
+      return const [];
+    }
+    final unit = 1.0 / math.max(.01, _pageScale);
+    final frame = bounds.inflate(12 * unit);
+    final corners = [frame.topLeft, frame.topRight, frame.bottomLeft, frame.bottomRight];
+    final names = ['NW', 'NE', 'SW', 'SE'];
+    bool valid() => mounted && !_pinching && _mode == 'Object' &&
+        block.page == _doc.pages[_pageIndex]['id'];
+    return [
+      for (final (i, corner) in corners.indexed)
+        Positioned(
+          key: ValueKey('ink-anchor-${names[i]}'),
+          left: corner.dx + origin.dx - 12 * unit,
+          top: corner.dy + origin.dy - 12 * unit,
+          width: 24 * unit,
+          height: 24 * unit,
+          child: GestureDetector(
+            key: ValueKey('ink-scale-${names[i]}'),
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onPanStart: (d) {
+              if (!valid() || block.bounds == null) return;
+              block.start = _toPage(d.globalPosition);
+              block.pivot = switch (i) {
+                0 => block.bounds!.bottomRight,
+                1 => block.bounds!.bottomLeft,
+                2 => block.bounds!.topRight,
+                _ => block.bounds!.topLeft,
+              };
+              block.resizing = true;
+              block.scale = 1;
+              block.delta = Offset.zero;
+              block.updateScale(block.scale);
+            },
+            onPanUpdate: (d) {
+              if (!valid() || !block.resizing) return;
+              final axis = block.start - block.pivot;
+              final delta = _toPage(d.globalPosition) - block.start;
+              var minScale = .15, maxScale = 5.0;
+              for (final s in _visibleInk) {
+                if (!block.ids.contains(s['id'])) continue;
+                final width = _number(s, 'width', 4).clamp(.25, 256.0);
+                minScale = math.max(minScale, .25 / width);
+                maxScale = math.min(maxScale, 256 / width);
+                for (final cut in (s['cuts'] as List? ?? const [])) {
+                  if (cut is Map && cut['r'] is num && cut['r'] > 0) {
+                    final radius = (cut['r'] as num).toDouble();
+                    minScale = math.max(minScale, math.min(1.0, .125 / radius));
+                    maxScale = math.min(maxScale, math.max(1.0, 128 / radius));
+                  }
+                }
+              }
+              final bounds = block.bounds;
+              if (!_infinite && bounds != null) {
+                final size = _sizeOf(page);
+                final pivot = block.pivot;
+                for (final (extent, space) in [
+                  (pivot.dx - bounds.left, pivot.dx),
+                  (bounds.right - pivot.dx, size.width - pivot.dx),
+                  (pivot.dy - bounds.top, pivot.dy),
+                  (bounds.bottom - pivot.dy, size.height - pivot.dy),
+                ]) {
+                  if (extent > .001) {
+                    maxScale = math.min(maxScale, math.max(1.0, space / extent));
+                  }
+                }
+              }
+              block.scale = (1 + (axis.dx * delta.dx + axis.dy * delta.dy) /
+                  math.max(1.0, axis.distanceSquared)).clamp(minScale, maxScale).toDouble();
+              block.updateScale(block.scale);
+            },
+            onPanEnd: (_) {
+              if (valid() && block.resizing) {
+                final pivot = block.pivot, factor = block.scale;
+                block.cancel();
+                _resizeInk(pivot, factor);
+              } else {
+                block.cancel();
+              }
+            },
+            onPanCancel: block.cancel,
+            child: Center(
+              child: Container(
+                width: 12 * unit, height: 12 * unit,
+                decoration: BoxDecoration(
+                  color: Colors.white, shape: BoxShape.circle,
+                  border: Border.all(color: _selectionAccent, width: 2 * unit),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
   }
 
   void _layerInk(bool front) {

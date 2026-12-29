@@ -141,7 +141,7 @@ class EditHistory {
         if (!owned.contains(child)) {
           child = child is List
               ? List<dynamic>.of(child)
-              : JournalMap.of(child);
+              : JournalMap.from(child as Map);
           parent[part] = child;
           owned.add(child);
         }

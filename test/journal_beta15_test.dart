@@ -149,6 +149,9 @@ void main() {
     final mic = _TestMic();
     final get = await open(t, _PdfRepo(), quick: true);
     await press(t, 'Voice to text');
+    final draft = find.byKey(const ValueKey('voice-draft'));
+    expect(draft, findsOneWidget);
+    expect(t.getCenter(draft).dx, lessThan(t.getCenter(holdMic).dx));
     await _dictate(t, mic, 'rapat');
     await t.enterText(review, 'rapat pagi');
     await t.pumpAndSettle();
@@ -580,7 +583,7 @@ void main() {
   );
 
   testWidgets(
-    'Two written lines recognized separately with alternatives and undo',
+    'Two written lines recognized into one reflowable paragraph with alternatives and undo',
     (t) async {
       int reads = 0;
       bridge(handwriting, (call) async {
@@ -597,11 +600,12 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
       expect(reads, 2);
-      expect(get().pages.last['elements'], hasLength(2));
+      expect(get().pages.last['elements'], hasLength(1));
+      expect(get().pages.last['elements'].single['text'], 'tes dua');
       await press(t, 'Other readings');
-      await t.tap(find.text('teks'));
+      await t.tap(find.text('teks dua'));
       await t.pumpAndSettle();
-      expect(get().pages.last['elements'].first['text'], 'teks');
+      expect(get().pages.last['elements'].single['text'], 'teks dua');
       await press(t, 'Undo');
       await press(t, 'Undo');
       expect(ink(get), hasLength(2));

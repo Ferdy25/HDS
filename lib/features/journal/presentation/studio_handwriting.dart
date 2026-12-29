@@ -148,34 +148,10 @@ extension _WritingTools on _CreativeEditorScreenState {
       _hand.cachedAttempt = cachedAttempt;
     });
     if (_mode != 'Draw' || _pen != 'Handwriting') return;
+    if (problem != null) _message('$problem. Your ink is safe.');
     if (problem == null && _hand.ids.isNotEmpty && _liveInk.pointer == null) {
       _scheduleWord();
     }
-  }
-
-  Widget _modelStatus() {
-    final language = _hand.language.toUpperCase();
-    return Material(
-      color: homeGlass,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              _hand.loading
-                  ? 'Preparing $language handwriting… You can keep writing.'
-                  : '$language · ${_hand.problem}. Your ink is safe.',
-              style: const TextStyle(fontSize: 13, color: hdsInk),
-            ),
-          ),
-          if (!_hand.loading)
-            TextButton(
-              onPressed: () => _prepareWriting(),
-              child: const Text('Retry model', style: TextStyle(color: homeHighlight)),
-            ),
-        ]),
-      ),
-    );
   }
 
   void _queueWord(JournalMap stroke) {
@@ -222,7 +198,8 @@ extension _WritingTools on _CreativeEditorScreenState {
     _refreshTools(() => _hand.reading = request);
     final ids = _hand.ids.toSet();
     final rows = _inkRows(_hand.samples, _autoLines ? _lineStep : _typeSize);
-    final converted = <JournalMap>[];
+    final lines = <String>[];
+    final rowChoices = <List<String>>[];
     final choices = <String, List<String>>{};
     var failed = false;
     try {
@@ -253,44 +230,52 @@ extension _WritingTools on _CreativeEditorScreenState {
         final raw = alternatives.first;
         final value = _hand.correct ? await _spell(raw, _hand.language) : raw;
         if (!valid()) return;
-        final size = _sizeOf(_doc.pages[_pageIndex]);
-        final at = _infinite
-            ? rect.topLeft
-            : Offset(
-                rect.left.clamp(0.0, math.max(0.0, size.width - 98)),
-                rect.top.clamp(0.0, math.max(0.0, size.height - 60)),
-              );
-        final id = journalId();
-        final element = <String, dynamic>{
-          'id': id,
-          'type': 'text',
-          'text': value,
-          'rotation': 0.0,
-          'align': 'Left',
-          'ink': _darkPaper ? 0xffffffff : 0xff222222,
-          'x': at.dx,
-          'y': at.dy,
-          ..._textPreset(at, text: value),
-          'autoWidth': true,
-        };
-        final ctrl = RunController(value, element);
-        _measureText(element, ctrl);
-        ctrl.dispose();
-        // Keep recognized lines compact without scaling the handwriting.
-        converted.add(element);
-        final options = {value, ...alternatives}.toList();
-        if (options.length > 1) choices[id] = options;
+        lines.add(value);
+        rowChoices.add({value, ...alternatives}.toList());
       }
       if (!valid()) return;
       final sources = _objects(
         _doc.pages[_pageIndex],
         'strokes',
       ).where((s) => ids.contains(s['id']));
-      if (sources.length != ids.length || converted.isEmpty) return;
-      _lastElement = converted.last['id'];
+      if (sources.length != ids.length || lines.isEmpty) return;
+      // A recognized batch is one paragraph. The physical rows are soft wraps,
+      // not explicit Enter characters. Keep alternatives for each row, but
+      // replace the entire paragraph so the other recognized words survive.
+      final rect = rows.first.bounds;
+      final size = _sizeOf(_doc.pages[_pageIndex]);
+      final at = _infinite ? rect.topLeft : Offset(
+        rect.left.clamp(0.0, math.max(0.0, size.width - 98)),
+        rect.top.clamp(0.0, math.max(0.0, size.height - 60)),
+      );
+      final id = journalId();
+      final value = lines.join(' ');
+      final element = <String, dynamic>{
+        'id': id,
+        'type': 'text',
+        'text': value,
+        'rotation': 0.0,
+        'align': 'Left',
+        'ink': _darkPaper ? 0xffffffff : 0xff222222,
+        'x': at.dx,
+        'y': at.dy,
+        ..._textPreset(at, text: value),
+        'autoWidth': true,
+      };
+      _reflowBlock(element);
+      final options = <String>{value};
+      for (final (i, alternatives) in rowChoices.indexed) {
+        for (final alternative in alternatives) {
+          options.add([
+            for (final (j, line) in lines.indexed) i == j ? alternative : line,
+          ].join(' '));
+        }
+      }
+      if (options.length > 1) choices[id] = options.toList();
+      _lastElement = id;
       _editPage((paper) {
         _objects(paper, 'strokes').removeWhere((s) => ids.contains(s['id']));
-        _objects(paper, 'elements').addAll(converted);
+        _objects(paper, 'elements').add(element);
       });
     } on PlatformException catch (e) {
       if (valid()) {
@@ -328,6 +313,8 @@ extension _WritingTools on _CreativeEditorScreenState {
             _hand.choices.addAll(choices);
           }
         });
+        final problem = _hand.problem;
+        if (failed && problem != null) _message('$problem. Your ink is safe.');
       }
     }
   }
@@ -373,9 +360,7 @@ extension _WritingTools on _CreativeEditorScreenState {
     }
     _editElement(id, (e) {
       e['text'] = word;
-      final ctrl = RunController(word, e);
-      _measureText(e, ctrl);
-      ctrl.dispose();
+      _reflowBlock(e);
     });
   }
 
@@ -437,6 +422,12 @@ extension _WritingTools on _CreativeEditorScreenState {
                   ),
                 ),
                 if (gesture) ...[
+                  if (_hand.problem != null)
+                    IconButton(
+                      tooltip: 'Retry model',
+                      onPressed: () => _prepareWriting(),
+                      icon: const Icon(Icons.refresh, color: homeHighlight),
+                    ),
                   if (_hand.ids.isNotEmpty && !_hand.loading && _hand.problem == null)
                     IconButton(
                       tooltip: _hand.failed ? 'Retry' : 'Convert now',

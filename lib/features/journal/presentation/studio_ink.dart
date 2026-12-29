@@ -615,6 +615,15 @@ class _StrokePainter extends CustomPainter {
     for (final stroke in strokes) {
       final block = selection;
       var shift = _inkShift(stroke);
+      if (block != null && block.resizing && block.ids.contains(stroke['id'])) {
+        canvas.save();
+        canvas.translate(block.pivot.dx, block.pivot.dy);
+        canvas.scale(block.scale);
+        canvas.translate(shift.dx - block.pivot.dx, shift.dy - block.pivot.dy);
+        _paintStroke(canvas, stroke, null, canvas.getLocalClipBounds());
+        canvas.restore();
+        continue;
+      }
       if (block != null && block.moving && block.ids.contains(stroke['id'])) {
         shift += block.delta;
       }
