@@ -119,8 +119,11 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
     next['revisions'] = revisions;
   }
 
-  void _checkpoint(JournalMap previous, JournalMap next) {
-    _history.record(previous, next);
+  String? _historyGroup;
+  void _checkpoint(JournalMap previous, JournalMap next, {String? historyGroup}) {
+    _history.record(previous, next,
+      mergePrevious: historyGroup != null && _historyGroup == historyGroup);
+    _historyGroup = _history.canUndo ? historyGroup : null;
     _remember(previous, next);
   }
 
@@ -131,7 +134,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
 
   // Page edits own the object maps and list containers. Stroke samples,
   // previous masks, other pages and checkpoint payloads remain immutable.
-  void changePage(int pageIndex, void Function(JournalMap) edit) {
+  void changePage(int pageIndex, void Function(JournalMap) edit, {String? historyGroup}) {
     final doc = state.document;
     final pages = doc.pages.toList();
     final old = pages[pageIndex];
@@ -144,7 +147,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
       ...doc.data,
       'pages': pages,
       'revisions': doc.revisions.toList(),
-    }, edit);
+    }, edit, historyGroup: historyGroup);
   }
 
   void change(void Function(JournalMap data) edit) {
@@ -155,10 +158,11 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   void _applyChange(
     JournalMap previous,
     JournalMap next,
-    void Function(JournalMap) edit,
-  ) {
+    void Function(JournalMap) edit, {
+    String? historyGroup,
+  }) {
     edit(next);
-    _checkpoint(previous, next);
+    _checkpoint(previous, next, historyGroup: historyGroup);
     _publish(next, 'Saving…');
     _schedule();
   }
@@ -194,6 +198,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void undo() {
+    _historyGroup = null;
     if (!_history.canUndo) return;
     final next = _history.apply(state.document.data, forward: false);
     next['revisions'] = state.document.revisions;
@@ -202,6 +207,7 @@ class CreativeEditorViewModel extends Notifier<CreativeEditorState> {
   }
 
   void redo() {
+    _historyGroup = null;
     if (!_history.canRedo) return;
     final next = _history.apply(state.document.data, forward: true);
     next['revisions'] = state.document.revisions;

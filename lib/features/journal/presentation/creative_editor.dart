@@ -41,6 +41,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/creative_document.dart';
 import 'creative_view_model.dart';
+import 'smart_shape.dart';
 
 part 'studio_ink.dart';
 part 'ink_selection.dart';
@@ -377,7 +378,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     _body.load(_doc.data);
   }
 
-  void _editPage(void Function(JournalMap) edit, {bool preview = false}) {
+  void _editPage(void Function(JournalMap) edit, {bool preview = false, String? historyGroup}) {
     final index = _pageIndex;
     void apply(JournalMap data) {
       final page = (data['pages'] as List).cast<JournalMap>()[index];
@@ -392,7 +393,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     if (preview) {
       _vm.preview(apply);
     } else {
-      _vm.changePage(index, apply);
+      _vm.changePage(index, apply, historyGroup: historyGroup);
     }
   }
 
@@ -435,6 +436,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     String content = '',
     Offset? at,
     JournalMap extra = const {},
+    bool keepDrawing = false,
   }) {
     final id = journalId();
     _lastElement = id;
@@ -476,8 +478,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     );
     setState(() {
       _inkBlock.clear();
-      _selected = id;
-      _mode = 'Object';
+      _typing = null;
+      _selected = keepDrawing ? null : id;
+      _mode = keepDrawing ? 'Draw' : 'Object';
     });
   }
 
@@ -519,79 +522,49 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     });
   }
 
-  Future<void> _chooseObject(bool sticker) async {
-    final values = sticker
-        ? [
-            '⭐',
-            '💗',
-            '🌈',
-            '🌻',
-            '☀️',
-            '🎯',
-            '🌱',
-            '📚',
-            '✨',
-            '🎉',
-            '🔥',
-            '✅',
-            '🦋',
-            '🍀',
-            '🎵',
-            '📝',
-          ]
-        : ['Rectangle', 'Circle', 'Triangle', 'Star', 'Arrow', 'Line'];
+  Future<void> _chooseSticker() async {
+    const values = [
+      '⭐',
+      '💗',
+      '🌈',
+      '🌻',
+      '☀️',
+      '🎯',
+      '🌱',
+      '📚',
+      '✨',
+      '🎉',
+      '🔥',
+      '✅',
+      '🦋',
+      '🍀',
+      '🎵',
+      '📝',
+    ];
     final result = await _studioSheet<String>(
       context,
-      (c) => _ToolSheet(sticker ? 'Stickers' : 'Shapes', [
+      (c) => _ToolSheet('Stickers', [
         Wrap(
           spacing: 8,
           runSpacing: 8,
           alignment: WrapAlignment.center,
           children: [
             for (final value in values)
-              if (sticker)
-                IconButton(
-                  tooltip: value,
-                  style: IconButton.styleFrom(
-                    backgroundColor: hdsField,
-                    minimumSize: const Size.square(62),
-                  ),
-                  onPressed: () => Navigator.pop(c, value),
-                  icon: Text(value, style: const TextStyle(fontSize: 29)),
-                )
-              else
-                _choice(
-                  value,
-                  false,
-                  () => Navigator.pop(c, value),
-                  width: 88,
-                  icon: SizedBox(
-                    width: 34,
-                    height: 32,
-                    child: CustomPaint(
-                      painter: _ShapePainter(value, homeHighlight),
-                    ),
-                  ),
+              IconButton(
+                tooltip: value,
+                style: IconButton.styleFrom(
+                  backgroundColor: hdsField,
+                  minimumSize: const Size.square(62),
                 ),
+                onPressed: () => Navigator.pop(c, value),
+                icon: Text(value, style: const TextStyle(fontSize: 29)),
+              ),
           ],
         ),
-        if (!sticker) ...[
-          const SizedBox(height: 14),
-          _choice('Draw Shape', true, () => Navigator.pop(c, 'Draw Shape')),
-        ],
       ]),
     );
-    if (mounted && result == 'Draw Shape') {
-      _switchTool('Shapes');
-      await _openNib();
-      return;
-    }
     if (mounted && result != null) {
-      _newElement(
-        sticker ? 'sticker' : 'shape',
-        content: result,
-        extra: sticker ? const {} : {'fill': _nibFor('Shapes').ink},
-      );
+      _newElement('sticker', content: result);
     }
   }
 
@@ -748,21 +721,16 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                         value: draft['contain'] == true,
                         onChanged: (v) => setLocal(() => draft['contain'] = v),
                       ),
-                      for (final k in ['crop', 'ax', 'ay']) ...[
-                        Text(
-                          {
-                            'crop': 'Crop zoom',
-                            'ax': 'Horizontal focus',
-                            'ay': 'Vertical focus',
-                          }[k]!,
-                        ),
-                        Slider(
+                      for (final k in ['crop', 'ax', 'ay'])
+                        _numericSetting({
+                          'crop': 'Crop zoom',
+                          'ax': 'Horizontal focus',
+                          'ay': 'Vertical focus',
+                        }[k]!, _number(draft, k, k == 'crop' ? 1 : 0),
+                          (v) => setLocal(() => draft[k] = v),
                           min: k == 'crop' ? 1 : -1,
                           max: k == 'crop' ? 5 : 1,
-                          value: _number(draft, k, k == 'crop' ? 1 : 0),
-                          onChanged: (v) => setLocal(() => draft[k] = v),
-                        ),
-                      ],
+                          percentage: false),
                     ],
                     if (draft['type'] == 'shape' && draft['text'] != 'Line')
                       SwitchListTile(
@@ -779,42 +747,22 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                       title: const Text('Corners'),
                       children: [
                         for (final k in ['radius', 'tl', 'tr', 'bl', 'br'])
-                          Row(
-                            children: [
-                              Text(
-                                {
-                                  'radius': 'All',
-                                  'tl': 'Top left',
-                                  'tr': 'Top right',
-                                  'bl': 'Bottom left',
-                                  'br': 'Bottom right',
-                                }[k]!,
-                              ),
-                              Expanded(
-                                child: Slider(
-                                  max: 180,
-                                  value: _number(
-                                    draft,
-                                    k,
-                                    _number(draft, 'radius', 0),
-                                  ),
-                                  onChanged: (v) => setLocal(() {
-                                    draft[k] = v;
-                                    if (k == 'radius') {
-                                      for (final key in [
-                                        'tl',
-                                        'tr',
-                                        'bl',
-                                        'br',
-                                      ]) {
-                                        draft.remove(key);
-                                      }
-                                    }
-                                  }),
-                                ),
-                              ),
-                            ],
-                          ),
+                          _numericSetting({
+                            'radius': 'All',
+                            'tl': 'Top left',
+                            'tr': 'Top right',
+                            'bl': 'Bottom left',
+                            'br': 'Bottom right',
+                          }[k]!, _number(draft, k, _number(draft, 'radius', 0)),
+                            (v) => setLocal(() {
+                              draft[k] = v;
+                              if (k == 'radius') {
+                                for (final key in ['tl', 'tr', 'bl', 'br']) {
+                                  draft.remove(key);
+                                }
+                              }
+                            }), min: 0, max: 180, percentage: false,
+                            presets: const [0, 4, 8, 12, 20, 32, 60, 120, 180]),
                       ],
                     ),
                     if ([
@@ -1169,10 +1117,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       return value.clamp(extent * (1 - _zoom), 0.0);
     }
 
-    _pageOffset = Offset(
+    _setPagePlacement(Offset(
       limit(next.dx, area.width),
       limit(next.dy, area.height),
-    );
+    ));
+  }
+
+  void _setPagePlacement(Offset offset) {
+    _pageOffset = offset;
     _pageMatrix = Matrix4.identity()
       ..translateByDouble(_pageOffset.dx, _pageOffset.dy, 0, 1)
       ..scaleByDouble(_zoom, _zoom, 1, 1);
@@ -1207,6 +1159,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   bool get _book => _doc.data['layout'] == 'Book';
   Offset _world(Offset local) => _infinite ? local - _origin : local;
   void _resetView() {
+    _typingViewport = null;
+    _focusedSelection = null;
     _inkBlock.clear();
     _pageOffset = Offset.zero;
     _pageMatrix = Matrix4.identity();
@@ -1704,16 +1658,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     return LayoutBuilder(
       key: _canvasFrame,
       builder: (c, box) {
-        final device = page['size'] == 'Device' && !_infinite;
         final typing = _element(_typing);
-        final keyboard =
-            device && typing != null && MediaQuery.viewInsetsOf(c).bottom > 0;
+        final keyboard = typing != null && MediaQuery.viewInsetsOf(context).bottom > 0;
         if (!keyboard || _deviceArea.width != box.maxWidth) {
           _deviceArea = box.biggest;
         }
         final size = _surface = _deviceSheet(page, _deviceArea);
-        _writingShift = 0;
         if (_infinite) {
+          _focusCanvas(page, box.biggest, size, 1, keyboard);
           final view = Size(box.maxWidth / _zoom, box.maxHeight / _zoom);
           _pageScale = _zoom;
           _view = view;
@@ -1759,24 +1711,14 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           box.maxWidth / size.width,
           _deviceArea.height / size.height,
         );
-        _placePage(_pageOffset, box.biggest);
-        _pageScale = fit * _zoom;
-        if (keyboard) {
-          final bottom =
-              (_number(typing, 'y', 0) + _number(typing, 'h', 48)) *
-                  _pageScale +
-              _pageOffset.dy;
-          _writingShift = (bottom + 68 - box.maxHeight).clamp(
-            0.0,
-            math.max(0.0, _deviceArea.height - box.maxHeight + 68),
-          );
+        if (!keyboard) {
+          _restoreTypingViewport();
+          _placePage(_pageOffset, box.biggest);
         }
-        final sheet = OverflowBox(
-          alignment: Alignment.topCenter,
-          minWidth: _deviceArea.width,
-          maxWidth: _deviceArea.width,
-          minHeight: _deviceArea.height,
-          maxHeight: _deviceArea.height,
+        _focusCanvas(page, box.biggest, size, fit, keyboard);
+        _pageScale = fit * _zoom;
+        final sheet = SizedBox.fromSize(
+          size: _deviceArea,
           child: Center(
             child: SizedBox(
               width: size.width * fit,
@@ -1799,10 +1741,18 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     }
                   }
                 : null,
-            child: Transform(
-              transform: Matrix4.translationValues(0, -_writingShift, 0)
-                ..multiply(_pageMatrix),
-              child: RepaintBoundary(child: sheet),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  left: 0, top: 0,
+                  width: _deviceArea.width, height: _deviceArea.height,
+                  child: Transform(
+                    transform: _pageMatrix,
+                    child: RepaintBoundary(child: sheet),
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -1946,13 +1896,13 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                 _liveInk.pointer = event.pointer;
                 _liveInk.pageId = page['id'] as String?;
                 _liveInk.style = _nib.style();
-                _liveInk.straight = _pen == 'Shapes' || _nib.straight;
+                _liveInk.straight = _pen != 'Shapes' && _nib.straight;
                 _sampleInk(event, page);
               },
               onPointerMove: (event) => _sampleInk(event, page),
               onPointerUp: (event) {
                 if (event.pointer != _liveInk.pointer) return;
-                if (event.kind != PointerDeviceKind.stylus) {
+                if (_pen == 'Shapes' || event.kind != PointerDeviceKind.stylus) {
                   _sampleInk(event, page);
                 }
                 _finishStroke();
@@ -1981,7 +1931,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         _liveInk.pageId != page['id']) {
       return;
     }
-    final pos = _ruler && _guide.center != null && _pen != 'Eraser'
+    final pos = _ruler && _guide.center != null && _pen != 'Eraser' && _pen != 'Shapes'
         ? _guide.project(e.localPosition, _liveInk.points.isEmpty)
         : e.localPosition;
     _liveInk.add(_world(pos), e, _objects(page, 'strokes'), _seeTape);
@@ -2149,49 +2099,6 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         ],
       },
     );
-  }
-
-  Future<void> _widgets() async {
-    final now = DateTime.now();
-    final values = {
-      'Checklist': '☐ Task 1\n☐ Task 2\n☐ Task 3',
-      'Habit tracker': 'M  T  W  T  F  S  S\n□  □  □  □  □  □  □',
-      'Mood': 'Mood   ◯  ◯  ◯  ◯  ◯',
-      'Quote': '“Your words here”',
-      'Date': '${now.day} / ${now.month} / ${now.year}',
-      'Plan': '09:00   Focus\n10:00   Break',
-      'Score': 'Today   ☆ ☆ ☆ ☆ ☆',
-    };
-    final value = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final entry in values.entries)
-              ListTile(
-                title: Text(entry.key),
-                subtitle: Text(entry.value),
-                onTap: () => Navigator.pop(c, entry.value),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (value != null && mounted) {
-      _newElement(
-        'widget',
-        content: value,
-        extra: {
-          'radius': 20.0,
-          'w': 292.0,
-          'h': 140.0,
-          'fill': 0xffdff4ed,
-          'fontSize': 19.0,
-        },
-      );
-    }
   }
 
   Future<void> _collection() async {
@@ -2393,10 +2300,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       context: context,
       showDragHandle: true,
       backgroundColor: const Color(0xff222328),
+      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
         builder: (c, update) => SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+            padding: EdgeInsets.fromLTRB(22, 0, 22, 20 + MediaQuery.viewInsetsOf(c).bottom),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2423,28 +2331,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                     ),
                   ),
                 ),
-                Text(
-                  'Rotation   ${angle.round()}°',
-                  style: const TextStyle(color: Colors.white),
-                ),
-                Slider(
-                  min: -180,
-                  max: 180,
-                  divisions: 360,
-                  value: angle,
-                  onChanged: (v) => update(() => angle = v),
-                ),
-                Text(
-                  'Scale   ${(factor * 100).round()}%',
-                  style: const TextStyle(color: Colors.white),
-                ),
-                Slider(
-                  min: .25,
-                  max: 3,
-                  divisions: 55,
-                  value: factor,
-                  onChanged: (v) => update(() => factor = v),
-                ),
+                _numericSetting('Rotation', angle, (v) => update(() => angle = v),
+                  min: -180, max: 180, percentage: false, unit: '°',
+                  presets: const [-180, -90, -45, 0, 45, 90, 180]),
+                _numericSetting('Scale', factor, (v) => update(() => factor = v),
+                  min: .25, max: 3, presets: const [.25, .5, .75, 1, 1.5, 2, 3]),
                 Row(
                   children: [
                     TextButton(
@@ -2739,24 +2630,42 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         return;
       }
       if (_pen == 'Shapes') {
-        final shape = _shapeFrame(_liveInk.points, _liveInk.style);
+        final recognized = recognizeJournalShape(_liveInk.points, snap: _nib.snap);
+        if (recognized == null) {
+          final stroke = _liveInk.finish()..['tool'] = 'Ball Pen';
+          stroke.remove('shape');
+          _editPage((page) {
+            final strokes = _objects(page, 'strokes');
+            var top = 0;
+            for (final item in strokes) {
+              top = math.max(top, _inkLevel(item));
+            }
+            if (top > 0) stroke['inkZ'] = top;
+            strokes.add(stroke);
+          });
+          return;
+        }
         _newElement(
           'shape',
-          content: _nib.shape,
-          at: shape.rect.topLeft,
+          content: recognized.name,
+          at: recognized.rect.topLeft,
+          keepDrawing: true,
           extra: {
             'fill': _nib.ink,
             'solid': _nib.filled,
             'strokeWidth': _nib.width,
-            'w': shape.rect.width,
-            'h': shape.rect.height,
-            'rotation': shape.rotation,
+            'w': recognized.rect.width,
+            'h': recognized.rect.height,
+            'rotation': recognized.rotation,
+            if (recognized.name == 'Trapezoid')
+              'shapeTopRatio': recognized.topRatio,
             'radius': 0.0,
           },
         );
         return;
       }
       final stroke = _liveInk.finish();
+      final group = _pen == 'Handwriting' ? _writingGroup() : null;
       _editPage((page) {
         final strokes = _objects(page, 'strokes');
         var top = 0;
@@ -2765,7 +2674,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         }
         if (top > 0) stroke['inkZ'] = top;
         strokes.add(stroke);
-      });
+      }, historyGroup: group);
       if (_pen == 'Handwriting') _queueWord(stroke);
     } finally {
       _liveInk.clear();
@@ -2885,7 +2794,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
   void _switchTool(String v) {
     _inkBlock.clear();
     _hand.leaveTool();
-    if (v == 'Draw' && _pen == 'Handwriting') v = _lastNib;
+    if (v == 'Draw' && (_pen == 'Handwriting' || _pen == 'Shapes')) v = _lastNib;
     setState(() {
       _selected = _typing = null;
       _liveInk.clear();
@@ -2897,13 +2806,90 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
       _pen = v;
       if (_nibs.contains(v)) _lastNib = v;
       if (v == 'Tape') _seeTape = false;
+      if (v == 'Shapes') _ruler = false;
     });
   }
 
   bool _ruler = false;
   final _guide = _Guide();
   Size _surface = Size.zero, _deviceArea = Size.zero;
-  double _writingShift = 0;
+  ({double zoom, Offset offset, Offset origin})? _typingViewport;
+  String? _focusedSelection;
+  String? _focusPage;
+
+  void _restoreTypingViewport() {
+    final previous = _typingViewport;
+    if (previous == null) return;
+    _zoom = previous.zoom;
+    _origin = previous.origin;
+    _setPagePlacement(previous.offset);
+    _typingViewport = null;
+  }
+
+  Rect _focusBounds(JournalMap e) {
+    final w = _number(e, 'w', 100), h = _number(e, 'h', 60);
+    final angle = _number(e, 'rotation', 0);
+    final center = Offset(_number(e, 'x', 0) + w / 2, _number(e, 'y', 0) + h / 2);
+    return Rect.fromCenter(center: center,
+      width: w * math.cos(angle).abs() + h * math.sin(angle).abs(),
+      height: w * math.sin(angle).abs() + h * math.cos(angle).abs());
+  }
+
+  void _focusCanvas(JournalMap page, Size area, Size paper, double fit, bool keyboard) {
+    final pageId = page['id'] as String;
+    if (_focusPage != pageId) {
+      _typingViewport = null;
+      _focusedSelection = null;
+      _focusPage = pageId;
+    }
+    final selected = _element(_selected);
+    final writing = keyboard && selected != null && _typing == _selected;
+    if (!writing) _restoreTypingViewport();
+    if (selected == null || _mode != 'Object' || area.isEmpty) {
+      _focusedSelection = null;
+      return;
+    }
+    final id = selected['id'] as String;
+    final first = _focusedSelection != id;
+    _focusedSelection = id;
+    if (!writing && (!first || _start != null || _pinching)) return;
+    final bounds = _focusBounds(selected);
+    if (bounds.isEmpty || !bounds.isFinite) return;
+    final compact = _fullCanvas || area.height < 175 ||
+        MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 390;
+    final reserve = writing ? (compact ? 56.0 : 112.0) : 0.0;
+    final usable = math.max(40.0, area.height - reserve);
+    final inset = math.min(18.0, usable * .12);
+    final available = Rect.fromLTWH(inset, inset,
+      math.max(1.0, area.width - inset * 2), math.max(1.0, usable - inset * 2));
+    final margin = _infinite ? Offset.zero : Offset(
+      (_deviceArea.width - paper.width * fit) / 2,
+      (_deviceArea.height - paper.height * fit) / 2,
+    );
+    final current = _infinite
+      ? Rect.fromPoints((bounds.topLeft + _origin) * _zoom,
+          (bounds.bottomRight + _origin) * _zoom)
+      : Rect.fromPoints(bounds.topLeft * (fit * _zoom) + margin * _zoom + _pageOffset,
+          bounds.bottomRight * (fit * _zoom) + margin * _zoom + _pageOffset);
+    if (!writing && available.contains(current.topLeft) &&
+        available.contains(current.bottomRight)) {
+      return;
+    }
+    if (writing) {
+      _typingViewport ??= (zoom: _zoom, offset: _pageOffset, origin: _origin);
+    }
+    final maxFit = math.min(available.width / bounds.width, available.height / bounds.height) /
+        (_infinite ? 1.0 : fit);
+    final previousZoom = _typingViewport?.zoom ?? _zoom;
+    final desired = writing ? math.max(previousZoom, 1.25) : previousZoom;
+    _zoom = math.min(desired, maxFit).clamp(_infinite ? .1 : .5, _infinite ? 10.0 : 6.0);
+    if (_infinite) {
+      _origin = available.center / _zoom - bounds.center;
+    } else {
+      final position = available.center - bounds.center * (fit * _zoom) - margin * _zoom;
+      _setPagePlacement(position);
+    }
+  }
   Size _sizeOf(JournalMap p) =>
       p['size'] == 'Device' && !_surface.isEmpty ? _surface : sheetSize(p);
   bool get _lined =>
@@ -3112,12 +3098,11 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         ('Media', Icons.photo_library_outlined, _insertMedia),
         ('Import PDF', Icons.picture_as_pdf_outlined, _insertPdf),
         ('My notes', Icons.note_alt_outlined, _insertNote),
-        ('Widgets', Icons.dashboard_customize_outlined, _widgets),
         if (_clipboard != null)
           ('Paste', Icons.paste, () => _paste(_clipboard!)),
         ('Saved', Icons.bookmarks_outlined, _collection),
-        ('Sticker', Icons.emoji_emotions_outlined, () => _chooseObject(true)),
-        ('Shape', Icons.category_outlined, () => _chooseObject(false)),
+        ('Sticker', Icons.emoji_emotions_outlined, _chooseSticker),
+        ('Shape', Icons.category_outlined, () => _switchTool('Shapes')),
       ],
       'Accessories': [
         (
@@ -3400,7 +3385,7 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
             ),
           ];
           final height =
-              MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom;
+              MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
           return LayoutBuilder(
             builder: (c, box) {
               final compact = height < 390 || box.maxHeight < 175;
@@ -3423,19 +3408,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   ],
                 ),
               );
+              final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
               final margin = _infinite
-                  ? 0
-                  : math.max(
-                      0.0,
-                      (_zoom * box.maxHeight - _surface.height * _pageScale) /
-                          2,
-                    );
+                  ? 0.0
+                  : math.max(0.0, (_zoom * _deviceArea.height - _surface.height * _pageScale) / 2);
               final y =
                   (_number(e, 'y', 0) + (_infinite ? _origin.dy : 0)) *
                       _pageScale +
-                  _pageOffset.dy +
-                  margin -
-                  _writingShift;
+                  (_infinite ? 0 : _pageOffset.dy) +
+                  margin;
               final pos = y >= 125
                   ? y - 122
                   : y + _number(e, 'h', 55) * _pageScale + 58;
@@ -3445,10 +3426,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                   Positioned(
                     left: 6,
                     right: 6,
-                    top: compact
+                    top: compact || keyboard
                         ? null
                         : pos.clamp(4.0, math.max(4.0, box.maxHeight - 120)),
-                    bottom: compact ? 4 : null,
+                    bottom: compact ? 4 : keyboard ? 56 : null,
                     child: Center(
                       child: group([...top, if (compact) ...bottom], false),
                     ),
@@ -4490,6 +4471,9 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         !doc.isNote && !_infinite && doc.pages[index]['size'] == 'Device';
     final writing =
         _typing != null && selected != null && selected['locked'] != true;
+    if (_typingViewport != null && (!writing || MediaQuery.viewInsetsOf(context).bottom == 0)) {
+      _restoreTypingViewport();
+    }
     final short =
         MediaQuery.sizeOf(context).height -
             MediaQuery.viewInsetsOf(context).bottom <
@@ -5182,6 +5166,7 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
         base,
         solid: e['solid'] != false,
         thickness: _number(e, 'strokeWidth', 6),
+        topRatio: _number(e, 'shapeTopRatio', .62),
       ),
     );
   } else {
@@ -5391,7 +5376,9 @@ class _ShapePainter extends CustomPainter {
     this.color, {
     this.solid = true,
     this.thickness = 6,
+    this.topRatio = .62,
   });
+  final double topRatio;
   final bool solid;
   final double thickness;
   final String shape;
@@ -5406,7 +5393,7 @@ class _ShapePainter extends CustomPainter {
       paint.strokeWidth = thickness;
     }
     final w = size.width, h = size.height;
-    if (shape == 'Circle') {
+    if (shape == 'Circle' || shape == 'Ellipse') {
       canvas.drawOval(Offset.zero & size, paint);
     } else if (shape == 'Line') {
       canvas.drawLine(
@@ -5420,6 +5407,17 @@ class _ShapePainter extends CustomPainter {
       canvas.drawPath(
         Path()
           ..moveTo(w / 2, 0)
+          ..lineTo(w, h)
+          ..lineTo(0, h)
+          ..close(),
+        paint,
+      );
+    } else if (shape == 'Trapezoid') {
+      final inset = w * (1 - topRatio.clamp(.15, .90)) / 2;
+      canvas.drawPath(
+        Path()
+          ..moveTo(inset, 0)
+          ..lineTo(w - inset, 0)
           ..lineTo(w, h)
           ..lineTo(0, h)
           ..close(),
@@ -5464,7 +5462,8 @@ class _ShapePainter extends CustomPainter {
       shape != oldDelegate.shape ||
       color != oldDelegate.color ||
       solid != oldDelegate.solid ||
-      thickness != oldDelegate.thickness;
+      thickness != oldDelegate.thickness ||
+      topRatio != oldDelegate.topRatio;
 }
 
 String formatNoteLines(String text, String mode) {

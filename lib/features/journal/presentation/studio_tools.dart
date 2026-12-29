@@ -347,50 +347,21 @@ Widget _choice(
   ),
 );
 
-Widget _slider(
-  String label,
-  double value,
-  ValueChanged<double> change, {
-  double min = 0,
-  double max = 1,
-  String? suffix,
-}) => Column(
-  crossAxisAlignment: CrossAxisAlignment.stretch,
-  children: [
-    Padding(
-      padding: const EdgeInsets.fromLTRB(5, 10, 5, 0),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: hdsInk,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          Text(
-            suffix ?? '${(value * 100).round()}%',
-            style: const TextStyle(
-              color: homeHighlight,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    ),
-    Slider(
-      key: ValueKey('adjust-$label'),
-      value: value.clamp(min, max),
-      min: min,
-      max: max,
-      activeColor: homeHighlight,
-      inactiveColor: const Color(0xff6e6d72),
-      onChanged: change,
-    ),
-  ],
-);
+// All numeric tool values use the same compact typed/preset control.
+Widget _numericSetting(
+  String label, double value, ValueChanged<double> change, {
+  double min = 0, double max = 1, bool percentage = true,
+  String? unit, List<double>? presets,
+}) {
+  final scale = percentage ? 100.0 : 1.0;
+  final options = <double>{min, max,
+    ...(presets ?? [
+      for (var i = 1; i < 4; i++) min + (max - min) * i / 4,
+    ]),
+  }.where((n) => n >= min && n <= max).map((n) => n * scale).toList()..sort();
+  return _DecimalOption(label, value * scale, options, (n) => change(n / scale),
+    unit: percentage ? '%' : unit);
+}
 
 class _InkExample extends CustomPainter {
   _InkExample(this.style);
@@ -655,39 +626,12 @@ extension _JournalTools on _CreativeEditorScreenState {
               const SizedBox(height: 14),
             ],
             if (name == 'Shapes') ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  for (final v in [
-                    'Rectangle',
-                    'Circle',
-                    'Triangle',
-                    'Star',
-                    'Arrow',
-                    'Line',
-                  ])
-                    _choice(
-                      v,
-                      b.shape == v,
-                      () => edit(() => b.shape = v),
-                      width: 87,
-                      icon: SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: CustomPaint(
-                          painter: _ShapePainter(
-                            v,
-                            b.shape == v ? homeBackground : hdsInk,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              const Text(
+                'Draw a shape in one stroke. HDS tidies the closest outline automatically.',
+                style: TextStyle(color: hdsMuted),
               ),
-              if (b.shape != 'Line')
-                toggle('Fill shape', b.filled, (v) => edit(() => b.filled = v)),
+              const SizedBox(height: 8),
+              toggle('Fill shape', b.filled, (v) => edit(() => b.filled = v)),
               toggle(
                 'Snap to angles and equal sides',
                 b.snap,
@@ -766,73 +710,69 @@ extension _JournalTools on _CreativeEditorScreenState {
                 ),
               ),
             ],
-            if (name != 'Eraser')
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                title: const Text('Color', style: TextStyle(color: hdsInk)),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _swatch(b.ink),
-                    const Icon(Icons.chevron_right, color: hdsInk),
-                  ],
-                ),
-                onTap: () async {
-                  final next = await _studioInkColor('$name color', b.ink);
-                  if (next != null) edit(() => b.ink = next);
-                },
-              ),
-            _slider(
-              name == 'Stamps' ? 'Size' : 'Thickness',
-              b.width,
-              (v) => edit(() => b.width = v),
-              min: name == 'Stamps' ? 8 : .5,
-              max: b.maxWidth,
-              suffix: b.width.toStringAsFixed(1),
-            ),
+            if (_fullCanvas)
+              Row(children: [
+                if (name != 'Eraser')
+                  Expanded(child: TextButton.icon(
+                    onPressed: () async {
+                      final next = await _studioInkColor('$name color', b.ink);
+                      if (next != null) edit(() => b.ink = next);
+                    },
+                    icon: _swatch(b.ink, size: 23),
+                    label: const Text('Ink'),
+                  )),
+                Expanded(child: TextButton.icon(
+                  onPressed: () async {
+                    await _quickWidths(b);
+                    if (c.mounted) refresh(() {});
+                  },
+                  icon: const Icon(Icons.line_weight),
+                  label: const Text('Thickness'),
+                )),
+              ]),
             if (name == 'Pencil') ...[
-              _slider(
+              _numericSetting(
                 'Lead hardness',
                 b.hardness,
                 (v) => edit(() => b.hardness = v),
-                suffix: ['4B', '2B', 'HB', 'H', '2H'][(b.hardness * 4).round()],
+                presets: const [0, .25, .5, .75, 1],
               ),
-              _slider(
+              _numericSetting(
                 'Pencil pressure',
                 b.sensitivity,
                 (v) => edit(() => b.sensitivity = v),
               ),
             ],
             if (b.variable) ...[
-              _slider(
+              _numericSetting(
                 'Tip sharpness',
                 b.sharpness,
                 (v) => edit(() => b.sharpness = v),
               ),
-              _slider(
+              _numericSetting(
                 'Pressure sensitivity',
                 b.sensitivity,
                 (v) => edit(() => b.sensitivity = v),
               ),
               if (name == 'Fountain Pen')
-                _slider(
+                _numericSetting(
                   'Tip flatness',
                   b.flatness,
                   (v) => edit(() => b.flatness = v),
-                  suffix: b.flatness < .02 ? 'Round' : null,
+                  presets: const [0, .25, .5, .75, 1],
                 ),
             ],
             if (name == 'Stamps')
-              _slider(
+              _numericSetting(
                 'Spacing',
                 b.spacing,
                 (v) => edit(() => b.spacing = v),
                 min: .65,
                 max: 4,
-                suffix: '${b.spacing.toStringAsFixed(1)}×',
+                percentage: false, unit: '×', presets: const [.65, 1, 1.5, 2, 3, 4],
               ),
             if (name == 'Highlighter') ...[
-              _slider(
+              _numericSetting(
                 'Opacity',
                 b.opacity,
                 (v) => edit(() => b.opacity = v),
@@ -947,13 +887,13 @@ extension _JournalTools on _CreativeEditorScreenState {
                   ),
               ],
             ),
-            _slider(
+            _numericSetting(
               'Thickness',
               b.width,
               change,
               min: b.name == 'Stamps' ? 8 : .5,
               max: b.maxWidth,
-              suffix: b.width.toStringAsFixed(1),
+              percentage: false, presets: sizes,
             ),
           ]);
         },

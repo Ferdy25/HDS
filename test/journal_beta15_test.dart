@@ -607,8 +607,13 @@ void main() {
       await t.pumpAndSettle();
       expect(get().pages.last['elements'].single['text'], 'teks dua');
       await press(t, 'Undo');
+      expect(get().pages.last['elements'].single['text'], 'tes dua');
       await press(t, 'Undo');
-      expect(ink(get), hasLength(2));
+      expect(ink(get), isEmpty);
+      expect(get().pages.last['elements'], isEmpty);
+      await press(t, 'Redo');
+      expect(ink(get), isEmpty);
+      expect(get().pages.last['elements'].single['text'], 'tes dua');
       await closeJournal(t);
     },
   );

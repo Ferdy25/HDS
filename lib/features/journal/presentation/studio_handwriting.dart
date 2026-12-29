@@ -53,6 +53,7 @@ class _Handwriting {
   final choices = <String, List<String>>{};
   Timer? pause;
   String? page;
+  String? historyGroup;
   final ids = <String>[];
   final samples = <List<List<num>>>[];
   void reset() {
@@ -62,6 +63,7 @@ class _Handwriting {
     failed = false;
     pause?.cancel();
     page = null;
+    historyGroup = null;
     samples.clear();
     ids.clear();
   }
@@ -154,10 +156,15 @@ extension _WritingTools on _CreativeEditorScreenState {
     }
   }
 
-  void _queueWord(JournalMap stroke) {
+  String _writingGroup() {
     final page = _doc.pages[_pageIndex]['id'] as String;
     if (page != _hand.page) _hand.reset();
     _hand.page = page;
+    return _hand.historyGroup ??= journalId();
+  }
+
+  void _queueWord(JournalMap stroke) {
+    _writingGroup();
     _hand.ids.add(stroke['id'] as String);
     final time = DateTime.now().millisecondsSinceEpoch;
     final points = stroke['points'] as List;
@@ -276,7 +283,7 @@ extension _WritingTools on _CreativeEditorScreenState {
       _editPage((paper) {
         _objects(paper, 'strokes').removeWhere((s) => ids.contains(s['id']));
         _objects(paper, 'elements').add(element);
-      });
+      }, historyGroup: _hand.historyGroup);
     } on PlatformException catch (e) {
       if (valid()) {
         failed = true;
