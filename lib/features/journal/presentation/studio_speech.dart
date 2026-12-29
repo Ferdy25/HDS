@@ -162,11 +162,11 @@ class _VoiceTimeState extends State<_VoiceTime> {
 }
 
 class _VoiceLane extends StatelessWidget {
-  const _VoiceLane(this.voice, {this.down = false, this.button, this.handsFree});
+  const _VoiceLane(this.voice, {this.down = false, this.button, this.input});
   final VoiceSession voice;
   final bool down;
   final Widget? button;
-  final VoidCallback? handsFree;
+  final Widget? input;
 
   @override
   Widget build(BuildContext context) {
@@ -175,7 +175,7 @@ class _VoiceLane extends StatelessWidget {
     final hint = voice.finishing
         ? 'Finishing…'
         : voice.locked
-        ? (button == null && handsFree == null ? 'Hands-free' : 'Locked')
+        ? 'Locked'
         : down ? 'Slide down to lock' : 'Slide up to lock';
     return Row(
       crossAxisAlignment: down ? CrossAxisAlignment.start : CrossAxisAlignment.end,
@@ -184,9 +184,9 @@ class _VoiceLane extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: homeBackground,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(28),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
+            padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -215,19 +215,10 @@ class _VoiceLane extends StatelessWidget {
                       ),
                     ],
                   ),
-                ] else ...[
-                  Text(
-                    voice.hasRun ? 'Hold to add more' : 'Hold to talk',
-                    style: const TextStyle(color: hdsInk, fontWeight: FontWeight.bold),
-                  ),
-                  Text(hint, style: const TextStyle(color: hdsMuted)),
-                  if (handsFree != null)
-                    TextButton.icon(
-                      onPressed: handsFree,
-                      icon: const Icon(Icons.lock_outline, size: 18),
-                      label: const Text('Hands-free'),
-                    ),
-                ],
+                ] else if (input != null)
+                  input!
+                else
+                  const Text('Speak or type here…', style: TextStyle(color: hdsMuted)),
               ],
             ),
           ),
@@ -235,17 +226,17 @@ class _VoiceLane extends StatelessWidget {
         const SizedBox(width: 4),
         SizedBox(
           width: 72,
-          height: voice.locked || voice.finishing ? 66 : 128,
+          height: active && !voice.locked && !voice.finishing ? 128 : 64,
           child: Stack(
             alignment: down ? Alignment.topCenter : Alignment.bottomCenter,
             children: [
-              if (voice.locked || voice.finishing)
-                const CircleAvatar(
+              if (active && !voice.locked && !voice.finishing)
+                IgnorePointer(child: _LockTrack(voice, down: down))
+              else
+                const Center(child: CircleAvatar(
                   backgroundColor: homeOrange, radius: 29,
                   child: Icon(Icons.mic_rounded, color: homeBackground, size: 28),
-                )
-              else
-                IgnorePointer(child: _LockTrack(voice, down: down)),
+                )),
               ?button,
             ],
           ),
@@ -320,7 +311,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
 
   void sync() {
     final show = voice.hasRun && !voice.recording && !voice.finishing;
-    if (show && !editing) {
+    if ((show && !editing) || (!show && !voice.recording && !voice.finishing && voice.discarded)) {
       editor.value = TextEditingValue(
         text: voice.draft,
         selection: TextSelection.collapsed(offset: voice.draft.length),
@@ -342,7 +333,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
   }
 
   void begin({bool locked = false}) {
-    if (editing) voice.draft = editor.text;
+    voice.draft = editor.text;
     FocusManager.instance.primaryFocus?.unfocus();
     voice.begin(handsFree: locked);
   }
@@ -381,16 +372,50 @@ class _VoiceSheetState extends State<_VoiceSheet> {
     ),
   );
 
+  Widget composerInput() => TextField(
+    controller: editor,
+    key: ValueKey(editing ? 'voice-review' : 'voice-draft'),
+    minLines: 1,
+    maxLines: 5,
+    keyboardType: TextInputType.multiline,
+    textCapitalization: TextCapitalization.sentences,
+    onChanged: (s) {
+      voice.draft = s;
+      setState(() {});
+    },
+    style: const TextStyle(color: hdsInk, fontSize: 17, height: 1.4),
+    cursorColor: homeHighlight,
+    decoration: InputDecoration(
+      isDense: true,
+      filled: false,
+      hintText: 'Speak or type here…',
+      hintStyle: const TextStyle(color: hdsMuted),
+      errorText: widget.fits(editor.text.trim()) ? null : 'Shorten the text to fit the note.',
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+    ),
+  );
+
   Widget controls() {
     if (voice.downloading) return const SizedBox.shrink();
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!voice.paused || voice.finishing)
-          _VoiceLane(
-            voice,
-            button: voice.locked || voice.finishing ? null : holdButton(),
-            handsFree: voice.recording || voice.finishing ? null : () => begin(locked: true),
+        _VoiceLane(
+          voice,
+          button: voice.locked || voice.finishing || voice.paused ? null : holdButton(),
+          input: voice.recording || voice.finishing ? null : composerInput(),
+        ),
+        if (!voice.recording && !voice.finishing && !voice.paused)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => begin(locked: true),
+              icon: const Icon(Icons.lock_outline, size: 18),
+              label: const Text('Hands-free'),
+            ),
           ),
         if (voice.finishing)
           const LinearProgressIndicator(color: homeHighlight)
@@ -463,7 +488,6 @@ class _VoiceSheetState extends State<_VoiceSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     final elapsed = voice.elapsed.elapsed;
     final duration =
@@ -529,49 +553,18 @@ class _VoiceSheetState extends State<_VoiceSheet> {
                       style: const TextStyle(color: homeHighlight),
                     ),
                   ),
-                if (editing) ...[
-                  TextField(
-                    controller: editor,
-                    key: const ValueKey('voice-review'),
-                    minLines: 2,
-                    maxLines: size.height - inset < 440 ? 3 : 6,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    onChanged: (s) {
-                      voice.draft = s;
-                      setState(() {});
-                    },
-                    style: const TextStyle(
-                      color: hdsInk,
-                      fontSize: 17,
-                      height: 1.45,
-                    ),
-                    cursorColor: homeHighlight,
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: homeBackground,
-                      hintText: 'Edit your transcript',
-                      hintStyle: const TextStyle(color: hdsMuted),
-                      errorText: fits
-                          ? null
-                          : 'Shorten the text to fit the note.',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (!voice.paused)
-                    FilledButton.icon(
-                      onPressed: value.isEmpty || !fits || voice.downloading
-                          ? null
-                          : () => Navigator.pop(context, value),
-                      icon: const Icon(Icons.check),
-                      label: const Text('Apply'),
-                    ),
-                ],
-                const SizedBox(height: 8),
                 KeyedSubtree(key: controlsKey, child: controls()),
+                if (!voice.recording && !voice.finishing && !voice.paused &&
+                    (editing || value.isNotEmpty)) ...[
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: value.isEmpty || !fits || voice.downloading
+                        ? null
+                        : () => Navigator.pop(context, value),
+                    icon: const Icon(Icons.check),
+                    label: const Text('Apply'),
+                  ),
+                ],
                 if (!voice.recording &&
                     !voice.finishing &&
                     !voice.paused &&

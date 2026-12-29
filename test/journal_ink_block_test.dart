@@ -32,7 +32,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(ink(get), hasLength(1));
     expect(reads, 0);
-    await t.tap(find.text('Retry model'));
+    await press(t, 'Retry model');
     await t.pumpAndSettle();
     await t.pump(const Duration(seconds: 1));
     await t.pumpAndSettle();
@@ -76,7 +76,7 @@ void main() {
       if (!cached) {
         expect(ink(get), hasLength(1));
         expect(find.textContaining('IllegalStateException'), findsOneWidget);
-        await t.tap(find.text('Retry model'));
+        await press(t, 'Retry model');
         await t.pumpAndSettle();
         await t.pump(const Duration(seconds: 1));
         await t.pumpAndSettle();
