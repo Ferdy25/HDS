@@ -134,6 +134,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        voiceInput?.background()
         super.onStop()
         if (!isChangingConfigurations) FocusPopup.leave(this)
     }
@@ -161,11 +162,37 @@ class MainActivity : FlutterActivity() {
         audio=MediaPlayer.create(this,resource)?.apply{isLooping=true;setVolume(.35f,.35f);start()}
         audioHandler.postDelayed({stopAudio()},(deadline-System.currentTimeMillis()).coerceAtLeast(1L))
     }
-    override fun onDestroy(){stopAudio();super.onDestroy()}
+    private var voiceInput: JournalVoice? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (voiceInput?.permission(requestCode, grantResults) != true) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
+
+    private var journalInput: JournalInput? = null
+
+    @Deprecated("Delegates other activity results to Flutter")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (journalInput?.receive(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onDestroy() {
+        voiceInput?.dispose()
+        voiceInput = null
+        journalInput?.dispose()
+        journalInput = null
+        stopAudio()
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        voiceInput = JournalVoice(this, engine.dartExecutor.binaryMessenger)
+        journalInput = JournalInput(this, engine.dartExecutor.binaryMessenger)
         JournalPoster.install(this, engine.dartExecutor.binaryMessenger)
-        JournalHandwriting.install(engine.dartExecutor.binaryMessenger)
+        JournalHandwriting.install(applicationContext, engine.dartExecutor.binaryMessenger)
         android.util.Log.i("HDSFocus", "HDS native channel version 7 registered")
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.hds.app.hds/focus_lock").setMethodCallHandler { call, result ->
             try {

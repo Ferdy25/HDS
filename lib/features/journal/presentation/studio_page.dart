@@ -12,7 +12,7 @@ Size _deviceSheet(JournalMap page, Size area) {
   for (final s in _objects(page, 'strokes')) {
     final raw = s['points'];
     if (raw is List) {
-      final bounds = _inkBounds(raw);
+      final bounds = _inkBounds(raw).shift(_inkShift(s));
       w = math.max(w, bounds.right);
       h = math.max(h, bounds.bottom);
     }

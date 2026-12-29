@@ -219,6 +219,19 @@ class CreativeRepository {
     return id;
   }
 
+  // Only call for freshly allocated IDs that never reached a document or history.
+  Future<void> discardUnpublishedAssets(String owner, List<String> ids) async {
+    if (!isCreativeId(owner) || ids.isEmpty) return;
+    await db.transaction(() async {
+      for (final id in ids) {
+        await db.customStatement(
+          'DELETE FROM creative_assets_v1 WHERE owner=? AND asset=?',
+          [owner, id],
+        );
+      }
+    });
+  }
+
   final _reads = <(String, String), Future<Uint8List>>{};
   Future<Uint8List> readAsset(String owner, String id) {
     final key = (owner, id);

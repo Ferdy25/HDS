@@ -1,15 +1,19 @@
 package auth
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/mail"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -20,14 +24,15 @@ import (
 )
 
 type service struct {
-	db        *sql.DB
-	key       []byte
-	log       *slog.Logger
-	dummyHash string
-	slots     chan struct{}
-	mu        sync.Mutex
-	window    time.Time
-	attempts  int
+	db         *sql.DB
+	key        []byte
+	log        *slog.Logger
+	dummyHash  string
+	slots      chan struct{}
+	mu         sync.Mutex
+	window     time.Time
+	attempts   int
+	betaLimits requestLimits
 }
 
 type account struct {
@@ -69,8 +74,8 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 	mux := http.NewServeMux()
 	mux.Handle("/", base)
 	mux.HandleFunc("POST /api/v1/auth/register", s.limited(s.register))
-    mux.HandleFunc("POST /api/v1/auth/register/check", s.limited(s.checkRegistrationCode))
-    mux.HandleFunc("POST /api/v1/auth/register/account", s.limited(s.register))
+	mux.HandleFunc("POST /api/v1/auth/register/check", s.limited(s.checkRegistrationCode))
+	mux.HandleFunc("POST /api/v1/auth/register/account", s.limited(s.register))
 	mux.HandleFunc("POST /api/v1/auth/register/code", s.limited(s.requestCode("register")))
 	mux.HandleFunc("POST /api/v1/auth/email/code", s.limited(s.requestCode("verify")))
 	mux.HandleFunc("POST /api/v1/auth/email/verify", s.limited(s.verifyEmail))
@@ -91,6 +96,19 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 		return c.Subject, true
 	}, logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if os.Getenv("HDS_PUBLIC_BETA") == "true" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if !s.betaLimits.allow("api-ip:"+clientIP(r), 1200, time.Minute) {
+				rateReject(w)
+				return
+			}
+			if r.ContentLength > 12<<20 {
+				fail(w, 413, "payload_too_large")
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 12<<20)
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -103,13 +121,38 @@ func Mount(base http.Handler, db *sql.DB, encodedKey string, logger *slog.Logger
 // Production requires per-client/account limits at a trusted ingress.
 func (s *service) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if os.Getenv("HDS_PUBLIC_BETA") == "true" {
+			ip := clientIP(r)
+			if !s.betaLimits.allow("auth-ip:"+ip, 30, time.Minute) {
+				rateReject(w)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 8192)
+			body, err := io.ReadAll(r.Body)
+			r.Body.Close()
+			if err != nil {
+				fail(w, 400, "invalid_json")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var target struct {
+				Email string `json:"email"`
+			}
+			if json.Unmarshal(body, &target) == nil && target.Email != "" {
+				key := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(target.Email))))
+				if !s.betaLimits.allow("email:"+hex.EncodeToString(key[:]), 12, time.Minute) {
+					rateReject(w)
+					return
+				}
+			}
+		}
 		s.mu.Lock()
 		if time.Since(s.window) >= time.Minute {
 			s.window = time.Now()
 			s.attempts = 0
 		}
 		s.attempts++
-		allowed := s.attempts <= 30
+		allowed := s.attempts <= 30 || (os.Getenv("HDS_PUBLIC_BETA") == "true" && s.attempts <= 120)
 		s.mu.Unlock()
 		if !allowed {
 			w.Header().Set("Retry-After", "60")
@@ -277,14 +320,17 @@ func (s *service) register(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "register_insert")
 		return
 	}
-    if r.URL.Path == "/api/v1/auth/register/account" {
-        if err = tx.Commit(); err != nil { s.internal(w, "register_commit"); return }
-        reply(w, 201, map[string]string{"status":"registered"})
-        return
-    }
-    response, err := s.issue(ctx, tx, a)
-    if err != nil {
-        s.internal(w, "register_session")
+	if r.URL.Path == "/api/v1/auth/register/account" {
+		if err = tx.Commit(); err != nil {
+			s.internal(w, "register_commit")
+			return
+		}
+		reply(w, 201, map[string]string{"status": "registered"})
+		return
+	}
+	response, err := s.issue(ctx, tx, a)
+	if err != nil {
+		s.internal(w, "register_session")
 		return
 	}
 	if tx.Commit() != nil {
@@ -456,6 +502,10 @@ func (s *service) identity(w http.ResponseWriter, r *http.Request) (*claims, boo
 		fail(w, 401, "unauthorized")
 		return nil, false
 	}
+	if os.Getenv("HDS_PUBLIC_BETA") == "true" && !s.betaLimits.allow("account:"+c.Subject, 900, time.Minute) {
+		rateReject(w)
+		return nil, false
+	}
 	return c, true
 }
 
@@ -496,4 +546,58 @@ func (s *service) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 200, a)
+}
+
+// Only enable public beta behind the loopback-only Docker port and Cloudflare tunnel.
+func clientIP(r *http.Request) string {
+	if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); ip != nil {
+		return ip.String()
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+func rateReject(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "60")
+	fail(w, 429, "rate_limited")
+}
+
+type limitEntry struct {
+	until time.Time
+	count int
+}
+type requestLimits struct {
+	mu      sync.Mutex
+	entries map[string]limitEntry
+}
+
+func (l *requestLimits) allow(key string, max int, duration time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.entries == nil {
+		l.entries = make(map[string]limitEntry)
+	}
+	e, exists := l.entries[key]
+	if !exists && len(l.entries) >= 20000 {
+		for k, v := range l.entries {
+			if !now.Before(v.until) {
+				delete(l.entries, k)
+			}
+		}
+		if len(l.entries) >= 20000 {
+			return false
+		}
+	}
+	if !now.Before(e.until) {
+		e = limitEntry{until: now.Add(duration)}
+	}
+	if e.count >= max {
+		return false
+	}
+	e.count++
+	l.entries[key] = e
+	return true
 }

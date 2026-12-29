@@ -83,7 +83,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('23'));
       await t.pumpAndSettle();
-      t.widget<Slider>(find.byType(Slider)).onChanged!(12);
+      await t.enterText(find.byKey(const ValueKey('number-Font size')), '12');
       await t.pump();
       await t.tap(find.text('Apply'));
       await t.pumpAndSettle();
@@ -170,7 +170,7 @@ void main() {
       await press(t, 'Type');
       await t.tap(find.text('23'));
       await t.pumpAndSettle();
-      t.widget<Slider>(find.byType(Slider)).onChanged!(12);
+      await t.enterText(find.byKey(const ValueKey('number-Font size')), '12');
       await t.pump();
       await t.tap(find.text('Apply'));
       await t.pumpAndSettle();

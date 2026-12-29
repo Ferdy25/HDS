@@ -285,7 +285,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('23'));
       await t.pumpAndSettle();
-      t.widget<Slider>(find.byType(Slider)).onChanged!(32);
+      await t.enterText(find.byKey(const ValueKey('number-Font size')), '32');
       await t.pump();
       await t.tap(find.text('Apply'));
       await t.pumpAndSettle();

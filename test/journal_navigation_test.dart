@@ -104,6 +104,16 @@ void main() {
         if (mode == 'Book') {
           final edge = find.byKey(const ValueKey('edge-true-true'));
           expect(t.getSize(edge).width, greaterThanOrEqualTo(48));
+          final page = find.byType(PageView);
+          await t.drag(page, const Offset(-5, 80));
+          await t.pumpAndSettle();
+          expect(find.text('1 / 3'), findsOneWidget);
+          await t.drag(page, const Offset(-55, 4));
+          await t.pumpAndSettle();
+          expect(find.text('2 / 3'), findsOneWidget);
+          await t.drag(page, const Offset(55, 4));
+          await t.pumpAndSettle();
+          expect(find.text('1 / 3'), findsOneWidget);
           await t.drag(edge, const Offset(-90, -12));
         } else {
           await t.tap(find.byTooltip('Next page'));
@@ -149,11 +159,19 @@ void main() {
           final ink = DefaultTextStyle.of(text).style.color!;
           expect(ink.computeLuminance(), greaterThan(.6));
         }
+        expect(find.text('bold'), findsNothing);
+        expect(find.text('italic'), findsNothing);
+        expect(find.text('Left'), findsNothing);
+        final line = find.byKey(const ValueKey('number-Line spacing'));
+        await t.enterText(line, '1.45');
+        await t.pumpAndSettle();
         await t.ensureVisible(find.text('Apply'));
         await t.pumpAndSettle();
         await t.tap(find.text('Apply'));
         await t.pumpAndSettle();
         expect(active(), closeTo(1, .01));
+        final saved = container.read(creativeEditorProvider(doc)).document;
+        expect((saved.pages[1]['elements'] as List).single['lineHeight'], 1.45);
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
         await t.pump(const Duration(milliseconds: 10));

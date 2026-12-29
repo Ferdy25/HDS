@@ -2,16 +2,64 @@ part of 'creative_editor.dart';
 
 const _recognition = MethodChannel('hds/journal/ink');
 
+class _InkRow {
+  _InkRow(this.bounds);
+  Rect bounds;
+  final lines = <List<List<num>>>[];
+}
+
+// Retain writing order within a line, including dots, accents and crossbars.
+List<_InkRow> _inkRows(List<List<List<num>>> strokes, double pitch) {
+  final rows = <_InkRow>[];
+  for (final line in strokes) {
+    if (line.isEmpty) continue;
+    final rect = _inkBounds(line);
+    final previous = rows.lastOrNull;
+    final old = previous?.bounds;
+    final threshold = math.max(pitch * .72, (old?.height ?? 0) * .72);
+    final newLine =
+        old == null ||
+        (rect.top > old.bottom + pitch * .15) ||
+        (rect.center.dy - old.center.dy > threshold &&
+            rect.left < old.right &&
+            rect.top > old.center.dy);
+    if (newLine) rows.add(_InkRow(rect));
+    rows.last.lines.add(line);
+    rows.last.bounds = rows.last.bounds.expandToInclude(rect);
+  }
+  return rows;
+}
+
 class _Handwriting {
   String language = 'id';
   bool correct = true, loading = false;
   int generation = 0;
+  int preparation = 0;
+  String? problem;
+  // A failed manager lookup does not prove a previously installed model
+  // cannot recognize ink. Allow one direct recognition before requiring retry.
+  String? cachedAttempt;
+
+  void leaveTool() {
+    preparation++;
+    loading = false;
+    problem = null;
+    cachedAttempt = null;
+    reset();
+  }
+
+  int? reading;
+  bool failed = false;
+  final choices = <String, List<String>>{};
   Timer? pause;
   String? page;
   final ids = <String>[];
   final samples = <List<List<num>>>[];
   void reset() {
     generation++;
+    reading = null;
+    choices.clear();
+    failed = false;
     pause?.cancel();
     page = null;
     samples.clear();
@@ -49,31 +97,85 @@ Future<String> _spell(String raw, String lang) async {
 
 extension _WritingTools on _CreativeEditorScreenState {
   Future<void> _prepareWriting([String? language]) async {
-    if (_hand.loading) return;
     final lang = language ?? _hand.language;
-    _hand.reset();
-    final request = _hand.generation;
-    _refreshTools(() => _hand.loading = true);
+    if (_mode != 'Draw' || _pen != 'Handwriting') {
+      _switchTool('Handwriting');
+    }
+    if (_hand.loading && lang == _hand.language) return;
+    final request = ++_hand.preparation;
+    _hand.pause?.cancel();
+    _hand.generation++;
+    _refreshTools(() {
+      _ruler = false;
+      _hand.loading = true;
+      _hand.problem = null;
+      _hand.cachedAttempt = null;
+      _hand.failed = false;
+      _hand.language = lang;
+      _hand.reading = null;
+    });
+    String? problem;
+    String? cachedAttempt;
     try {
       final ready = await _recognition
           .invokeMethod<bool>('prepare', {'language': lang})
           .timeout(const Duration(minutes: 2));
-      if (!mounted ||
-          request != _hand.generation ||
-          ready != true ||
-          _closing) {
-        return;
-      }
-      _hand.language = lang;
-      _ruler = false;
-      _switchTool('Handwriting');
+      if (ready != true) problem = 'Model unavailable';
+    } on TimeoutException {
+      problem = 'Download timed out';
+    } on PlatformException catch (e) {
+      final code = e.details is int ? ' (${e.details})' : '';
+      final type = e.message;
+      final detail = type != null && RegExp(r'^[a-zA-Z0-9_]{1,64}$').hasMatch(type)
+          ? ' · $type'
+          : '';
+      final failure = 'Handwriting · ${e.code}$detail$code';
+      problem = switch (e.code) {
+        'storage' => 'Free up storage for the model',
+        'permission' => 'Android blocked the model download',
+        'download' => 'Model download failed$code. Check your connection',
+        'manager' || 'check' || 'ink' => null,
+        _ => failure,
+      };
+      if (problem == null) cachedAttempt = failure;
     } catch (_) {
-      if (mounted && !_closing) {
-        _message('Connect to download the handwriting model, then try again.');
-      }
-    } finally {
-      if (mounted) _refreshTools(() => _hand.loading = false);
+      problem = 'Android handwriting service unavailable';
     }
+    if (!mounted || _closing || request != _hand.preparation) return;
+    _refreshTools(() {
+      _hand.loading = false;
+      _hand.problem = problem;
+      _hand.cachedAttempt = cachedAttempt;
+    });
+    if (_mode != 'Draw' || _pen != 'Handwriting') return;
+    if (problem == null && _hand.ids.isNotEmpty && _liveInk.pointer == null) {
+      _scheduleWord();
+    }
+  }
+
+  Widget _modelStatus() {
+    final language = _hand.language.toUpperCase();
+    return Material(
+      color: homeGlass,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              _hand.loading
+                  ? 'Preparing $language handwriting… You can keep writing.'
+                  : '$language · ${_hand.problem}. Your ink is safe.',
+              style: const TextStyle(fontSize: 13, color: hdsInk),
+            ),
+          ),
+          if (!_hand.loading)
+            TextButton(
+              onPressed: () => _prepareWriting(),
+              child: const Text('Retry model', style: TextStyle(color: homeHighlight)),
+            ),
+        ]),
+      ),
+    );
   }
 
   void _queueWord(JournalMap stroke) {
@@ -92,7 +194,7 @@ extension _WritingTools on _CreativeEditorScreenState {
 
   void _scheduleWord() {
     _hand.pause?.cancel();
-    if (_hand.ids.isEmpty) return;
+    if (_hand.loading || _hand.problem != null || _hand.ids.isEmpty) return;
     final index = ++_hand.generation;
     _hand.pause = Timer(
       const Duration(milliseconds: 850),
@@ -108,58 +210,58 @@ extension _WritingTools on _CreativeEditorScreenState {
         _pen == 'Handwriting' &&
         _mode == 'Draw' &&
         _doc.pages[_pageIndex]['id'] == _hand.page;
-    if (!valid() || _liveInk.pointer != null) return;
+    if (!valid() ||
+        _hand.loading ||
+        _hand.problem != null ||
+        _liveInk.pointer != null ||
+        _hand.samples.isEmpty ||
+        _hand.reading == request) {
+      return;
+    }
+    _hand.pause?.cancel();
+    _refreshTools(() => _hand.reading = request);
+    final ids = _hand.ids.toSet();
+    final rows = _inkRows(_hand.samples, _autoLines ? _lineStep : _typeSize);
+    final converted = <JournalMap>[];
+    final choices = <String, List<String>>{};
+    var failed = false;
     try {
-      final results = await _recognition
-          .invokeListMethod<String>('read', {
-            'language': _hand.language,
-            'lines': _hand.samples,
-          })
-          .timeout(const Duration(seconds: 8));
-      if (!valid()) return;
-      var value = results?.firstOrNull?.trim() ?? '';
-      if (value.isEmpty) throw const FormatException();
-      if (_hand.correct) value = await _spell(value, _hand.language);
-      if (!valid()) return;
-      final ids = _hand.ids.toSet();
-      final page = _doc.pages[_pageIndex];
-      final sources = _objects(
-        page,
-        'strokes',
-      ).where((s) => ids.contains(s['id']));
-      if (sources.length != ids.length) return;
-      final pts = _hand.samples.expand((s) => s).map(_sample);
-      final x = pts.map((p) => p.dx).reduce(math.min);
-      final y = pts.map((p) => p.dy).reduce(math.min);
-      final at = _infinite
-          ? Offset(x, y)
-          : Offset(
-              math.min(x, _sizeOf(page).width - 98),
-              math.min(y, _sizeOf(page).height - 60),
-            );
-      final style = _textPreset(at, text: value);
-      final measure = TextPainter(
-        text: TextSpan(
-          text: value,
-          style: TextStyle(
-            fontFamily: journalFont(_typeFont),
-            fontSize: _typeSize,
-            height: _number(style, 'lineHeight', 1.25),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: math.max(10.0, _number(style, 'w', 100) - 18));
-      style['h'] = measure.height + 22;
-      style['w'] = math.min(
-        _number(style, 'w', 100),
-        math.max(85, measure.width + 24),
-      );
-      measure.dispose();
-      final id = journalId();
-      _lastElement = id;
-      _editPage((paper) {
-        _objects(paper, 'strokes').removeWhere((s) => ids.contains(s['id']));
-        _objects(paper, 'elements').add({
+      for (final row in rows) {
+        if (!valid()) return;
+        // ML Kit expects one line per request. Shift the writing into positive
+        // coordinates, including strokes far to the left of the whiteboard.
+        final rect = row.bounds;
+        final results = await _recognition
+            .invokeListMethod<String>('read', {
+              'language': _hand.language,
+              'lines': [
+                for (final line in row.lines)
+                  [
+                    for (final p in line)
+                      [p[0] - rect.left + 2, p[1] - rect.top + 2, p[2]],
+                  ],
+              ],
+            })
+            .timeout(const Duration(seconds: 20));
+        if (!valid()) return;
+        _hand.cachedAttempt = null;
+        final alternatives = <String>{
+          for (final choice in results ?? const <String>[])
+            if (choice.trim().isNotEmpty) choice.trim(),
+        };
+        if (alternatives.isEmpty) throw const FormatException();
+        final raw = alternatives.first;
+        final value = _hand.correct ? await _spell(raw, _hand.language) : raw;
+        if (!valid()) return;
+        final size = _sizeOf(_doc.pages[_pageIndex]);
+        final at = _infinite
+            ? rect.topLeft
+            : Offset(
+                rect.left.clamp(0.0, math.max(0.0, size.width - 98)),
+                rect.top.clamp(0.0, math.max(0.0, size.height - 60)),
+              );
+        final id = journalId();
+        final element = <String, dynamic>{
           'id': id,
           'type': 'text',
           'text': value,
@@ -168,14 +270,113 @@ extension _WritingTools on _CreativeEditorScreenState {
           'ink': _darkPaper ? 0xffffffff : 0xff222222,
           'x': at.dx,
           'y': at.dy,
-          ...style,
-        });
+          ..._textPreset(at, text: value),
+          'autoWidth': true,
+        };
+        final ctrl = RunController(value, element);
+        _measureText(element, ctrl);
+        ctrl.dispose();
+        // Keep recognized lines compact without scaling the handwriting.
+        converted.add(element);
+        final options = {value, ...alternatives}.toList();
+        if (options.length > 1) choices[id] = options;
+      }
+      if (!valid()) return;
+      final sources = _objects(
+        _doc.pages[_pageIndex],
+        'strokes',
+      ).where((s) => ids.contains(s['id']));
+      if (sources.length != ids.length || converted.isEmpty) return;
+      _lastElement = converted.last['id'];
+      _editPage((paper) {
+        _objects(paper, 'strokes').removeWhere((s) => ids.contains(s['id']));
+        _objects(paper, 'elements').addAll(converted);
       });
+    } on PlatformException catch (e) {
+      if (valid()) {
+        failed = true;
+        final managerError = _hand.cachedAttempt;
+        if (managerError != null) {
+          _hand.problem = '$managerError · ${e.code}';
+        } else if (e.code == 'client' || e.code == 'initialize') {
+          _hand.problem = 'Handwriting · ${e.code}';
+        } else if (e.code == 'read' || e.code == 'storage') {
+          _hand.problem = e.code == 'storage'
+              ? 'Free up storage for the model'
+              : 'Recognition failed. Check the model';
+        } else {
+          _message('Ink kept. Try again (${e.code}).');
+        }
+      }
     } catch (_) {
-      if (valid()) _message('Could not read this line. Your ink was kept.');
+      if (valid()) {
+        failed = true;
+        if (_hand.cachedAttempt != null) {
+          _hand.problem = _hand.cachedAttempt;
+        } else {
+          _message('Your ink was kept. Tap Retry to recognize it again.');
+        }
+      }
     } finally {
-      if (request == _hand.generation) _hand.reset();
+      if (mounted && request == _hand.generation) {
+        _refreshTools(() {
+          if (failed) {
+            _hand.reading = null;
+            _hand.failed = true;
+          } else {
+            _hand.reset();
+            _hand.choices.addAll(choices);
+          }
+        });
+      }
     }
+  }
+
+  Future<void> _alternatives() async {
+    final request = _hand.generation;
+    final choices = Map.of(_hand.choices);
+    final replacement = await showModalBottomSheet<(String, String)>(
+      context: _toolContext,
+      showDragHandle: true,
+      backgroundColor: homeGlass,
+      builder: (c) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final entry in choices.entries) ...[
+              for (final text in entry.value)
+                ListTile(
+                  title: Text(text, style: const TextStyle(color: hdsInk)),
+                  trailing: _element(entry.key)?['text'] == text
+                      ? const Icon(Icons.check, color: homeHighlight)
+                      : null,
+                  onTap: () => Navigator.pop(c, (entry.key, text)),
+                ),
+              if (entry.key != choices.keys.last) const Divider(color: hdsLine),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (!mounted ||
+        replacement == null ||
+        _closing ||
+        _hand.generation != request) {
+      return;
+    }
+    final (id, word) = replacement;
+    final current = _element(id);
+    if (current == null ||
+        current['text'] == word ||
+        current['locked'] == true) {
+      return;
+    }
+    _editElement(id, (e) {
+      e['text'] = word;
+      final ctrl = RunController(word, e);
+      _measureText(e, ctrl);
+      ctrl.dispose();
+    });
   }
 
   Widget _textTools({required bool gesture}) => Material(
@@ -214,7 +415,7 @@ extension _WritingTools on _CreativeEditorScreenState {
                     }
                   },
                   child: Text(
-                    '${_typeSize.round()}',
+                    _typeNumber(_typeSize),
                     style: const TextStyle(color: hdsInk, fontSize: 17),
                   ),
                 ),
@@ -236,6 +437,26 @@ extension _WritingTools on _CreativeEditorScreenState {
                   ),
                 ),
                 if (gesture) ...[
+                  if (_hand.ids.isNotEmpty && !_hand.loading && _hand.problem == null)
+                    IconButton(
+                      tooltip: _hand.failed ? 'Retry' : 'Convert now',
+                      onPressed: _hand.reading == _hand.generation
+                          ? null
+                          : () => _readWord(_hand.generation),
+                      icon: Icon(
+                        _hand.failed ? Icons.refresh : Icons.done_rounded,
+                        color: homeHighlight,
+                      ),
+                    ),
+                  if (_hand.choices.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Other readings',
+                      onPressed: _alternatives,
+                      icon: const Icon(
+                        Icons.text_snippet_outlined,
+                        color: homeHighlight,
+                      ),
+                    ),
                   TextButton(
                     onPressed: () =>
                         _prepareWriting(_hand.language == 'id' ? 'en' : 'id'),

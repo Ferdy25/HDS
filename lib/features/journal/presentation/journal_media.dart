@@ -17,6 +17,7 @@ class JournalImage extends ConsumerStatefulWidget {
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
     this.pixels = 960,
+    this.paper = false,
     this.videoMime,
     this.posterMs = 0,
   });
@@ -24,6 +25,7 @@ class JournalImage extends ConsumerStatefulWidget {
   final BoxFit fit;
   final Alignment alignment;
   final int pixels, posterMs;
+  final bool paper;
   final String? videoMime;
   @override
   ConsumerState<JournalImage> createState() => _JournalImageState();
@@ -91,7 +93,7 @@ class _JournalImageState extends ConsumerState<JournalImage> {
             );
       if (!mounted || epoch != _generation) return;
       if (data == null || data.isEmpty) throw const FormatException();
-      final pixels = widget.pixels.clamp(64, 1440);
+      final pixels = widget.pixels.clamp(64, widget.paper ? 2160 : 1440);
       setState(
         () => _image = ResizeImage(
           MemoryImage(data),
@@ -119,6 +121,7 @@ class _JournalImageState extends ConsumerState<JournalImage> {
     return Image(
       image: _image!,
       fit: widget.fit,
+      filterQuality: widget.paper ? FilterQuality.high : FilterQuality.medium,
       alignment: widget.alignment,
       errorBuilder: (_, _, _) => error(),
     );
