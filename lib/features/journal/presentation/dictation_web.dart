@@ -24,7 +24,7 @@ class JournalSpeech {
     var delivered = 0;
     var problem = '';
     session
-      ..lang = web.window.navigator.language
+      ..lang = 'id-ID'
       ..continuous = true
       ..interimResults = true
       ..maxAlternatives = 1

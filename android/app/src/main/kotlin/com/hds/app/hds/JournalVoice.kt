@@ -13,7 +13,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
-import java.util.Locale
 
 /** A turn ends when the service produces a result. Only Flutter ends a dictation. */
 internal class JournalVoice(private val activity: Activity, messenger: BinaryMessenger) {
@@ -179,13 +178,14 @@ internal class JournalVoice(private val activity: Activity, messenger: BinaryMes
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                 if (Build.VERSION.SDK_INT >= 34 && auto) {
                     putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        arrayListOf("id-ID", "en-US"))
                     putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
-                        RecognizerIntent.LANGUAGE_SWITCH_QUICK_RESPONSE)
+                        RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
                     putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
                         arrayListOf("id-ID", "en-US"))
                 }
-                val primary = if (Locale.getDefault().language in listOf("id", "in")) "id-ID" else "en-US"
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, primary)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
             }
             val rec = SpeechRecognizer.createSpeechRecognizer(activity)
             system = rec

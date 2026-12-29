@@ -37,6 +37,7 @@ android {
     }
     buildTypes {
         release {
+            proguardFiles("hds-handwriting.pro")
             proguardFiles("hds-voice.pro")
             proguardFiles("hds-workmanager.pro")
             signingConfig = signingConfigs.findByName("beta") ?: signingConfigs.getByName("debug")

@@ -601,8 +601,9 @@ void _drawInk(
 }
 
 class _StrokePainter extends CustomPainter {
-  _StrokePainter(this.strokes, {this.origin = Offset.zero, this.eraser})
-    : super(repaint: eraser);
+  _StrokePainter(this.strokes, {this.origin = Offset.zero, this.eraser, this.selection})
+    : super(repaint: selection ?? eraser);
+  final _InkSelection? selection;
   final List<JournalMap> strokes;
   final Offset origin;
   final _LiveInk? eraser;
@@ -612,14 +613,27 @@ class _StrokePainter extends CustomPainter {
     canvas.translate(origin.dx, origin.dy);
     final viewport = canvas.getLocalClipBounds();
     for (final stroke in strokes) {
-      _paintStroke(canvas, stroke, eraser, viewport);
+      final block = selection;
+      var shift = _inkShift(stroke);
+      if (block != null && block.moving && block.ids.contains(stroke['id'])) {
+        shift += block.delta;
+      }
+      if (shift == Offset.zero) {
+        _paintStroke(canvas, stroke, eraser, viewport);
+      } else {
+        canvas.save();
+        canvas.translate(shift.dx, shift.dy);
+        _paintStroke(canvas, stroke, eraser, viewport.shift(-shift));
+        canvas.restore();
+      }
     }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_StrokePainter old) =>
-      old.strokes != strokes || old.origin != origin || old.eraser != eraser;
+      old.strokes != strokes || old.origin != origin ||
+      old.eraser != eraser || old.selection != selection;
 }
 
 class _LivePainter extends CustomPainter {

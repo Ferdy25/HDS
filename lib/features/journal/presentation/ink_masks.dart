@@ -50,6 +50,9 @@ bool _hitSegment(Offset a, Offset b, Offset p, Offset q, double r) {
 bool _inkHit(JournalMap s, Offset a, Offset b, double r) {
   final raw = s['points'];
   if (raw is! List || raw.isEmpty) return false;
+  final shift = _inkShift(s);
+  a -= shift;
+  b -= shift;
   final width = r + _footprint(s);
   if (!_inkBounds(raw)
       .inflate(width)
@@ -73,12 +76,13 @@ List<JournalMap> _nearbyCuts(
   List<Offset> points,
   double radius,
 ) {
+  final shift = _inkShift(stroke);
   final box = _inkBounds(stroke['points'])
       .inflate(_footprint(stroke) + radius + 1);
   final cuts = <JournalMap>[];
   List<List<double>>? path;
   for (int i = 0; i < points.length; i++) {
-    final p = points[i], a = points[math.max(0, i - 1)];
+    final p = points[i] - shift, a = points[math.max(0, i - 1)] - shift;
     if (!box.overlaps(Rect.fromPoints(a, p).inflate(.01))) {
       path = null;
       continue;
@@ -174,7 +178,7 @@ void _paintStroke(Canvas c, JournalMap s, _LiveInk? eraser, Rect viewport) {
     for (final p in eraser.points) {
       extent = extent.expandToInclude(Rect.fromPoints(p, p));
     }
-    include(extent.inflate(_number(eraser.style, 'width', 26) / 2 + 2));
+    include(extent.shift(-_inkShift(s)).inflate(_number(eraser.style, 'width', 26) / 2 + 2));
   }
   if (affected == null || !affected!.overlaps(viewport)) {
     _drawInk(c, pts, pressure, s);
@@ -214,7 +218,8 @@ void _paintStroke(Canvas c, JournalMap s, _LiveInk? eraser, Rect viewport) {
       }
     }
     if (live) {
-      _clearTrace(c, eraser!.points, _number(eraser.style, 'width', 26) / 2);
+      final shift = _inkShift(s);
+      _clearTrace(c, eraser!.points.map((p) => p - shift), _number(eraser.style, 'width', 26) / 2);
     }
   } finally {
     c.restore();

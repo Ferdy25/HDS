@@ -26,6 +26,8 @@ class VoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   int progress = 0;
   final elapsed = Stopwatch();
   double drag = 0;
+  String _prior = '';
+  bool discarded = false;
   bool get local => engine == 'local';
   String get transcript => _join(draft, partial);
 
@@ -72,6 +74,8 @@ class VoiceSession extends ChangeNotifier with WidgetsBindingObserver {
 
   void begin({bool handsFree = false}) {
     if (_closed || recording || finishing || downloading) return;
+    discarded = false;
+    _prior = draft;
     recording = true;
     hasRun = true;
     paused = false;
@@ -83,8 +87,25 @@ class VoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void move(double distance) {
+  void move(double distance, [double left = 0]) {
     if (!recording || locked) return;
+    if (left >= 84 && left > distance.abs()) {
+      final id = _turn;
+      _turn = null;
+      _watchdog?.cancel();
+      _restart?.cancel();
+      if (id != null) speech.cancel(id);
+      elapsed.stop();
+      discarded = true;
+      ready = recording = false;
+      drag = 0;
+      draft = _prior;
+      partial = '';
+      hasRun = draft.trim().isNotEmpty;
+      if (!hasRun) elapsed.reset();
+      notifyListeners();
+      return;
+    }
     drag = (distance / 68).clamp(0.0, 1.0);
     if (drag >= 1) {
       locked = true;
