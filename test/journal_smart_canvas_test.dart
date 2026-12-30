@@ -94,6 +94,45 @@ void main() {
     ]), isNull);
   });
 
+  test('Missing corner and incomplete edge become closed geometry', () {
+    expect(recognizeJournalShape(const [
+      Offset(20, 0), Offset(60, 0), Offset(130, 0), Offset(130, 70),
+      Offset(0, 70), Offset(0, 25),
+    ])?.name, 'Rectangle');
+    expect(recognizeJournalShape(const [
+      Offset(25, 44), Offset(51, 0), Offset(104, 95),
+      Offset(54, 93), Offset(0, 94), Offset(11, 74),
+    ])?.name, 'Triangle');
+    expect(recognizeJournalShape(const [
+      Offset(24, 0), Offset(78, 0), Offset(101, 69), Offset(0, 70),
+      Offset(16, 23),
+    ])?.name, 'Trapezoid');
+  });
+
+  test('Custom outline retains concavity, closes the gap and is bounded', () {
+    const outline = [
+      Offset(12, 15), Offset(57, 0), Offset(95, 22), Offset(70, 45),
+      Offset(100, 85), Offset(53, 92), Offset(40, 63), Offset(0, 72),
+      Offset(9, 37),
+    ];
+    expect(recognizeJournalShape(outline), isNull);
+    final custom = recognizeCustomJournalShape(outline)!;
+    expect(custom.name, 'Custom');
+    expect(custom.rect.width, 100);
+    expect(custom.rect.height, 92);
+    expect(custom.points.length, greaterThanOrEqualTo(7));
+    for (final p in custom.points) {
+      expect(p.dx, inInclusiveRange(0, 1));
+      expect(p.dy, inInclusiveRange(0, 1));
+    }
+    expect(recognizeCustomJournalShape(const [
+      Offset(0, 0), Offset(100, 100), Offset(0, 100), Offset(100, 0), Offset(0, 1),
+    ]), isNull);
+    expect(recognizeCustomJournalShape(const [
+      Offset(0, 0), Offset(20, 80), Offset(90, 30), Offset(50, 70),
+    ]), isNull);
+  });
+
   testWidgets('Shape mode creates editable geometry, Draw keeps exactly the original path', (t) async {
     final get = await openDevice(t, lined: false);
     final center = t.getCenter(find.byType(PageView));
@@ -141,6 +180,33 @@ void main() {
     await press(t, 'Redo');
     expect(get().pages.last['elements'].last['text'], 'Trapezoid');
     expect(ink(get).single, raw);
+    await closeJournal(t);
+  });
+
+  testWidgets('Custom gesture is a closed editable object with undo and redo', (t) async {
+    final get = await openDevice(t, lined: false);
+    final center = t.getCenter(find.byType(PageView)) - const Offset(50, 46);
+    await press(t, 'Shapes');
+    final gesture = await t.startGesture(center + const Offset(12, 15));
+    for (final point in const [
+      Offset(57, 0), Offset(95, 22), Offset(70, 45), Offset(100, 85),
+      Offset(53, 92), Offset(40, 63), Offset(0, 72), Offset(9, 37),
+    ]) {
+      await gesture.moveTo(center + point);
+      await t.pump();
+    }
+    await gesture.up();
+    await t.pumpAndSettle();
+    final shape = copyJournalMap(get().pages.last['elements'].single);
+    expect(shape['type'], 'shape');
+    expect(shape['text'], 'Custom');
+    expect(shape['shapePath'], isA<List>());
+    expect(shape['shapeOutline'], isTrue);
+    expect(ink(get), isEmpty);
+    await press(t, 'Undo');
+    expect(get().pages.last['elements'], isEmpty);
+    await press(t, 'Redo');
+    expect(get().pages.last['elements'].single, shape);
     await closeJournal(t);
   });
 

@@ -2,11 +2,16 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 class JournalShape {
-  const JournalShape(this.name, this.rect, this.rotation, {this.topRatio = .62});
+  const JournalShape(this.name, this.rect, this.rotation, {
+    this.topRatio = .62, this.apexRatio = .5, this.points = const [],
+  });
   final String name;
   final Rect rect;
   final double rotation;
   final double topRatio;
+  final double apexRatio;
+  /// Normalized points for a closed custom outline, independent of page size.
+  final List<Offset> points;
 }
 
 double _dot(Offset a, Offset b) => a.dx * b.dx + a.dy * b.dy;
@@ -104,10 +109,10 @@ bool _polygonFits(List<Offset> points, List<Offset> corners, double extent) {
     for (var i = 0; i < corners.length; i++) {
       error = math.min(error, _distance(p, corners[i], corners[(i + 1) % corners.length]));
     }
-    if (error > extent * .115) return false;
+    if (error > extent * .135) return false;
     squared += error * error;
   }
-  return math.sqrt(squared / points.length) < extent * .055;
+  return math.sqrt(squared / points.length) < extent * .065;
 }
 
 bool _convex(List<Offset> corners, double extent) {
@@ -150,7 +155,11 @@ JournalShape _triangle(List<Offset> corners, bool snap) {
   var angle = (b - a).direction;
   if (_rotate(apex - (a + b) / 2, -angle).dy > 0) angle += math.pi;
   angle = _snap(angle, snap);
-  return JournalShape('Triangle', _orientedBounds(corners, angle), angle);
+  final local = _bounds([for (final p in corners) _rotate(p, -angle)]);
+  final apexRatio = ((_rotate(apex, -angle).dx - local.left) / local.width)
+      .clamp(0.0, 1.0).toDouble();
+  return JournalShape('Triangle', _orientedBounds(corners, angle), angle,
+    apexRatio: apexRatio);
 }
 
 JournalShape? _quad(List<Offset> corners, bool snap) {
@@ -165,7 +174,7 @@ JournalShape? _quad(List<Offset> corners, bool snap) {
   // edges has a meaningfully shorter base. Keep its taper and orientation.
   var bases = -1;
   for (var i = 0; i < 2; i++) {
-    if (parallel(i) < .34 && ratio(i) < .80 &&
+    if (parallel(i) < .34 && ratio(i) < .76 &&
         (bases < 0 || parallel(i) < parallel(bases))) {
       bases = i;
     }
@@ -295,15 +304,30 @@ JournalShape? recognizeJournalShape(List<Offset> input, {bool snap = true}) {
     }
   }
   // Allow an imperfect closure, including a start/stop in the middle of an edge.
-  if (gap > extent * .48 || gap > pathLength * .17 ||
+  if (gap > extent * .66 || gap > pathLength * .24 ||
       bounds.width < 10 || bounds.height < 10 || pathLength < extent * 1.8 ||
       points.length < 4) {
     return null;
   }
   final ring = [...points];
   if (ring.last != ring.first) ring.add(ring.first);
+  final inferred = _completeCorner(points, extent);
+  // A missing corner often makes an otherwise rectangular gesture look
+  // pentagonal. Extend the two bordering edges to their intersection first.
+  if (inferred != null) {
+    for (final scale in [.035, .055, .075]) {
+      final corners = _corners(inferred, math.max(1.5, extent * scale));
+      if ((corners.length != 3 && corners.length != 4) ||
+          !_convex(corners, extent) || !_polygonFits(points, corners, extent)) {
+        continue;
+      }
+      if (corners.length == 3) return _triangle(corners, snap);
+      final quad = _quad(corners, snap);
+      if (quad != null) return quad;
+    }
+  }
   JournalShape? star;
-  for (final scale in [.035, .055, .075]) {
+  for (final scale in [.025, .035, .055, .075, .095]) {
     final corners = _corners(ring, math.max(1.5, extent * scale));
     if (corners.length == 3 || corners.length == 4) {
       if (!_convex(corners, extent) || !_polygonFits(points, corners, extent)) continue;
@@ -341,4 +365,78 @@ JournalShape? recognizeJournalShape(List<Offset> input, {bool snap = true}) {
     }
   }
   return star ?? _oval(points, bounds, snap);
+}
+
+// Find a missing junction only when both bordering strokes support it. Do
+// not extrapolate long edges or convert an arbitrary open curve to a polygon.
+List<Offset>? _completeCorner(List<Offset> points, double extent) {
+  final gap = (points.first - points.last).distance;
+  if (gap < extent * .05) return null;
+  final v = _simplify(points, math.max(1.0, extent * .022));
+  if (v.length < 4) return null;
+  final a = v.first, b = v.last;
+  final u = a - v[1], w = b - v[v.length - 2];
+  if (u.distance < extent * .10 || w.distance < extent * .10) return null;
+  final d = _cross(u, w);
+  if (d.abs() < u.distance * w.distance * .35) return null;
+  final t = _cross(b - a, w) / d;
+  final q = _cross(b - a, u) / d;
+  if (t < 0 || q < 0) return null;
+  final corner = a + u * t;
+  if ((corner - a).distance > extent * .40 ||
+      (corner - b).distance > extent * .40) {
+    return null;
+  }
+  return [corner, ...points, corner];
+}
+
+bool _crossing(Offset a, Offset b, Offset c, Offset d) {
+  final ab = b - a, cd = d - c;
+  // Proper crossings are not a single closed outline.
+  final p = _cross(ab, c - a), q = _cross(ab, d - a);
+  final r = _cross(cd, a - c), s = _cross(cd, b - c);
+  return p * q < 0 && r * s < 0;
+}
+
+/// Fallback for intentional non-geometric outlines, only in Shapes mode.
+/// The original contour is simplified at a small tolerance; the final edge
+/// closes any modest gap. Open strokes and crossing scribbles stay ink.
+JournalShape? recognizeCustomJournalShape(List<Offset> input) {
+  if (input.length < 4 || input.any((p) => !p.isFinite)) return null;
+  final points = input.length <= 160 ? input : [
+    for (var i = 0; i < 160; i++) input[(i * (input.length - 1) / 159).round()],
+  ];
+  final bounds = _bounds(points);
+  final extent = math.max(bounds.width, bounds.height);
+  if (bounds.width < 10 || bounds.height < 10 || !extent.isFinite) return null;
+  final gap = (points.first - points.last).distance;
+  var length = 0.0;
+  for (var i = 1; i < points.length; i++) {
+    length += (points[i] - points[i - 1]).distance;
+  }
+  if (gap > extent * .45 || gap > length * .18 || length < extent * 1.8) {
+    return null;
+  }
+  final ring = [...points];
+  if (ring.last != ring.first) ring.add(ring.first);
+  final corners = _corners(ring, math.max(.8, extent * .009));
+  if (corners.length < 3) return null;
+  var area = 0.0;
+  for (var i = 0; i < corners.length; i++) {
+    final next = (i + 1) % corners.length;
+    area += _cross(corners[i], corners[next]);
+    for (var j = i + 2; j < corners.length; j++) {
+      if (i == 0 && j == corners.length - 1) continue;
+      if (_crossing(corners[i], corners[next],
+          corners[j], corners[(j + 1) % corners.length])) {
+        return null;
+      }
+    }
+  }
+  if (area.abs() < bounds.width * bounds.height * .20) return null;
+  return JournalShape('Custom', bounds, 0, points: [
+    for (final p in corners)
+      Offset(((p.dx - bounds.left) / bounds.width).clamp(0.0, 1.0).toDouble(),
+          ((p.dy - bounds.top) / bounds.height).clamp(0.0, 1.0).toDouble()),
+  ]);
 }

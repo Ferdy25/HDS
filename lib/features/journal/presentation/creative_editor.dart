@@ -574,6 +574,10 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
     if (id == null || element == null || element['locked'] == true) {
       return;
     }
+    if (element['type'] == 'shape') {
+      await _editShapeStyle(id, element);
+      return;
+    }
     final draft = copyJournalMap(element);
     final textBlock = const [
       'text',
@@ -732,12 +736,6 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
                           max: k == 'crop' ? 5 : 1,
                           percentage: false),
                     ],
-                    if (draft['type'] == 'shape' && draft['text'] != 'Line')
-                      SwitchListTile(
-                        title: const Text('Fill shape'),
-                        value: draft['solid'] != false,
-                        onChanged: (v) => setLocal(() => draft['solid'] = v),
-                      ),
                     SwitchListTile(
                       title: const Text('Outline'),
                       value: draft['border'] == true,
@@ -2630,7 +2628,8 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
         return;
       }
       if (_pen == 'Shapes') {
-        final recognized = recognizeJournalShape(_liveInk.points, snap: _nib.snap);
+        final recognized = recognizeJournalShape(_liveInk.points, snap: _nib.snap) ??
+            recognizeCustomJournalShape(_liveInk.points);
         if (recognized == null) {
           final stroke = _liveInk.finish()..['tool'] = 'Ball Pen';
           stroke.remove('shape');
@@ -2651,8 +2650,15 @@ class _CreativeEditorScreenState extends ConsumerState<CreativeEditorScreen>
           at: recognized.rect.topLeft,
           keepDrawing: true,
           extra: {
-            'fill': _nib.ink,
+            'fill': _nib.shapeFillColor,
             'solid': _nib.filled,
+            'shapeOutline': recognized.name == 'Line' || _nib.shapeOutline,
+            'shapeOutlineColor': recognized.name == 'Line' && !_nib.shapeOutline
+                ? _nib.shapeFillColor : _nib.ink,
+            'shapeFillOpacity': _nib.shapeOpacity,
+            if (recognized.name == 'Custom')
+              'shapePath': [for (final point in recognized.points) [point.dx, point.dy]],
+            if (recognized.name == 'Triangle') 'shapeApexRatio': recognized.apexRatio,
             'strokeWidth': _nib.width,
             'w': recognized.rect.width,
             'h': recognized.rect.height,
@@ -5167,6 +5173,11 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
         solid: e['solid'] != false,
         thickness: _number(e, 'strokeWidth', 6),
         topRatio: _number(e, 'shapeTopRatio', .62),
+        apexRatio: _number(e, 'shapeApexRatio', .5),
+        outline: e['shapeOutline'] as bool?,
+        outlineColor: _color(e, 'shapeOutlineColor', base.toARGB32()),
+        fillOpacity: _number(e, 'shapeFillOpacity', 1),
+        points: _shapePoints(e['shapePath']),
       ),
     );
   } else {
@@ -5227,6 +5238,9 @@ Widget elementFace(String owner, JournalMap e, {bool preview = false}) {
     );
   }
   if (type == 'sticky') return _paperSlip(e, child);
+  if (type == 'shape' && e.containsKey('shapeOutline')) {
+    return radius == BorderRadius.zero ? child : ClipRRect(borderRadius: radius, child: child);
+  }
   return DecoratedBox(
     position: DecorationPosition.foreground,
     decoration: BoxDecoration(
@@ -5370,6 +5384,19 @@ class _PaperPainter extends CustomPainter {
       oldDelegate.paper != paper;
 }
 
+// Bound and validate persisted custom coordinates before painting. This
+// avoids a large or malformed synced document allocating an unbounded Path.
+List<Offset> _shapePoints(Object? raw) {
+  if (raw is! List || raw.length > 160) return const [];
+  return [
+    for (final p in raw)
+      if (p is List && p.length == 2 && p[0] is num && p[1] is num &&
+          (p[0] as num).isFinite && (p[1] as num).isFinite)
+        Offset((p[0] as num).clamp(0.0, 1.0).toDouble(),
+            (p[1] as num).clamp(0.0, 1.0).toDouble()),
+  ];
+}
+
 class _ShapePainter extends CustomPainter {
   _ShapePainter(
     this.shape,
@@ -5377,54 +5404,53 @@ class _ShapePainter extends CustomPainter {
     this.solid = true,
     this.thickness = 6,
     this.topRatio = .62,
+    this.apexRatio = .5,
+    this.outline,
+    this.outlineColor,
+    this.fillOpacity = 1,
+    this.points = const [],
   });
-  final double topRatio;
+  final double topRatio, apexRatio, fillOpacity;
   final bool solid;
+  final bool? outline;
   final double thickness;
   final String shape;
   final Color color;
+  final Color? outlineColor;
+  final List<Offset> points;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeJoin = StrokeJoin.round;
-    if (!solid) {
-      paint.style = PaintingStyle.stroke;
-      paint.strokeWidth = thickness;
-    }
+    if (size.isEmpty) return;
     final w = size.width, h = size.height;
+    final stroke = Paint()
+      ..color = outlineColor ?? color
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = thickness.clamp(.25, 256.0).toDouble();
+    if (shape == 'Line') {
+      canvas.drawLine(Offset(0, h / 2), Offset(w, h / 2), stroke);
+      return;
+    }
+    final path = Path();
     if (shape == 'Circle' || shape == 'Ellipse') {
-      canvas.drawOval(Offset.zero & size, paint);
-    } else if (shape == 'Line') {
-      canvas.drawLine(
-        Offset(0, h / 2),
-        Offset(w, h / 2),
-        paint
-          ..strokeWidth = thickness
-          ..strokeCap = StrokeCap.round,
-      );
+      path.addOval(Offset.zero & size);
     } else if (shape == 'Triangle') {
-      canvas.drawPath(
-        Path()
-          ..moveTo(w / 2, 0)
-          ..lineTo(w, h)
-          ..lineTo(0, h)
-          ..close(),
-        paint,
-      );
+      path
+        ..moveTo(w * apexRatio.clamp(0.0, 1.0).toDouble(), 0)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
     } else if (shape == 'Trapezoid') {
       final inset = w * (1 - topRatio.clamp(.15, .90)) / 2;
-      canvas.drawPath(
-        Path()
-          ..moveTo(inset, 0)
-          ..lineTo(w - inset, 0)
-          ..lineTo(w, h)
-          ..lineTo(0, h)
-          ..close(),
-        paint,
-      );
+      path
+        ..moveTo(inset, 0)
+        ..lineTo(w - inset, 0)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
     } else if (shape == 'Star') {
-      final path = Path();
       for (var i = 0; i < 10; i++) {
         final angle = i * math.pi / 5 - math.pi / 2;
         final radius = i.isEven ? .48 : .20;
@@ -5438,23 +5464,45 @@ class _ShapePainter extends CustomPainter {
           path.lineTo(p.dx, p.dy);
         }
       }
-      canvas.drawPath(path..close(), paint);
+      path.close();
     } else if (shape == 'Arrow') {
-      canvas.drawPath(
-        Path()
-          ..moveTo(0, h * .35)
-          ..lineTo(w * .65, h * .35)
-          ..lineTo(w * .65, 0)
-          ..lineTo(w, h * .5)
-          ..lineTo(w * .65, h)
-          ..lineTo(w * .65, h * .65)
-          ..lineTo(0, h * .65)
-          ..close(),
-        paint,
-      );
+      path
+        ..moveTo(0, h * .35)
+        ..lineTo(w * .65, h * .35)
+        ..lineTo(w * .65, 0)
+        ..lineTo(w, h * .5)
+        ..lineTo(w * .65, h)
+        ..lineTo(w * .65, h * .65)
+        ..lineTo(0, h * .65)
+        ..close();
+    } else if (shape == 'Custom' && points.length >= 3) {
+      final p = [for (final point in points) Offset(point.dx * w, point.dy * h)];
+      // Round only the immediate joins. Long straight segments and concave
+      // sections remain intact, including the automatically closed seam.
+      for (var i = 0; i < p.length; i++) {
+        final current = p[i];
+        final before = p[(i + p.length - 1) % p.length];
+        final after = p[(i + 1) % p.length];
+        final a = Offset.lerp(current, before, .12)!;
+        final b = Offset.lerp(current, after, .12)!;
+        if (i == 0) {
+          path.moveTo(a.dx, a.dy);
+        } else {
+          path.lineTo(a.dx, a.dy);
+        }
+        path.quadraticBezierTo(current.dx, current.dy, b.dx, b.dy);
+      }
+      path.close();
     } else {
-      canvas.drawRect(Offset.zero & size, paint);
+      path.addRect(Offset.zero & size);
     }
+    if (solid) {
+      canvas.drawPath(path, Paint()
+        ..color = color.withValues(alpha: color.a * fillOpacity.clamp(0.0, 1.0).toDouble()));
+    }
+    // Old shapes had either solid fill or a stroke. Preserve that exact
+    // appearance until the user explicitly modifies their Shape style.
+    if (outline ?? !solid) canvas.drawPath(path, stroke);
   }
 
   @override
@@ -5463,7 +5511,12 @@ class _ShapePainter extends CustomPainter {
       color != oldDelegate.color ||
       solid != oldDelegate.solid ||
       thickness != oldDelegate.thickness ||
-      topRatio != oldDelegate.topRatio;
+      topRatio != oldDelegate.topRatio ||
+      apexRatio != oldDelegate.apexRatio ||
+      outline != oldDelegate.outline ||
+      outlineColor != oldDelegate.outlineColor ||
+      fillOpacity != oldDelegate.fillOpacity ||
+      points != oldDelegate.points;
 }
 
 String formatNoteLines(String text, String mode) {

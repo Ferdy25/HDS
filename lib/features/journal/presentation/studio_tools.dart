@@ -363,6 +363,81 @@ Widget _numericSetting(
     unit: percentage ? '%' : unit);
 }
 
+List<Widget> _shapeControls(
+  BuildContext context,
+  JournalMap style,
+  ValueChanged<JournalMap> change, {
+  bool line = false,
+  double maxWidth = 24,
+}) {
+  final fill = style['solid'] == true;
+  final outline = line || style['shapeOutline'] != false;
+  final opacity = _number(style, 'shapeFillOpacity', 1).clamp(0.0, 1.0).toDouble();
+  // Never allow both layers to become invisible.
+  void update(JournalMap patch) {
+    final next = {...style, ...patch};
+    if (line) {
+      next['shapeOutline'] = true;
+    } else if (next['shapeOutline'] == false &&
+        (next['solid'] != true || _number(next, 'shapeFillOpacity', 1) <= 0)) {
+      if (patch['shapeOutline'] == false) {
+        next['solid'] = true;
+        next['shapeFillOpacity'] = 1.0;
+      } else {
+        next['shapeOutline'] = true;
+      }
+    }
+    change(next);
+  }
+
+  Widget color(String title, String field, int initial) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+    title: Text(title),
+    trailing: Container(
+      width: 29, height: 29,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle, color: Color(initial),
+        border: Border.all(color: hdsMuted),
+      ),
+    ),
+    onTap: () async {
+      final next = await quickJournalColor(context, initial, title: title);
+      if (context.mounted && next != null) update({field: next});
+    },
+  );
+
+  return [
+    if (!line) ...[
+      SwitchListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+        title: const Text('Full Fill'),
+        value: fill,
+        onChanged: (v) => update({'solid': v}),
+      ),
+      if (fill) ...[
+        color('Fill color', 'fill', _color(style, 'fill', 0xffe98c30).toARGB32()),
+        _numericSetting('Fill opacity', opacity,
+          (v) => update({'shapeFillOpacity': v}),
+          presets: const [0, .10, .25, .50, .75, 1]),
+      ],
+    ],
+    SwitchListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+      title: const Text('Outline'),
+      value: outline,
+      onChanged: line ? null : (v) => update({'shapeOutline': v}),
+    ),
+    if (outline) ...[
+      color('Outline color', 'shapeOutlineColor',
+        _color(style, 'shapeOutlineColor', 0xffe98c30).toARGB32()),
+      _numericSetting('Outline thickness', _number(style, 'strokeWidth', 5),
+        (v) => update({'strokeWidth': v}),
+        min: .25, max: maxWidth, percentage: false,
+        presets: const [.5, 1, 1.5, 2, 3, 5, 8, 12, 24]),
+    ],
+  ];
+}
+
 class _InkExample extends CustomPainter {
   _InkExample(this.style);
   final JournalMap style;
@@ -374,12 +449,24 @@ class _InkExample extends CustomPainter {
       c.drawLine(Offset(0, y), Offset(w, y), guide);
     }
     if (style['tool'] == 'Shapes') {
-      _drawInk(
-        c,
-        [Offset(w * .5 - 32, h * .5 - 32), Offset(w * .5 + 32, h * .5 + 32)],
-        [],
-        style,
-      );
+      final width = math.min(w * .54, 100.0);
+      final height = math.min(h * .60, 64.0);
+      c.save();
+      c.translate((w - width) / 2, (h - height) / 2);
+      _ShapePainter(
+        'Custom', _color(style, 'shapeFillColor', 0xffe98c30),
+        solid: style['solid'] == true,
+        outline: style['shapeOutline'] != false,
+        outlineColor: _color(style, 'ink', 0xffe98c30),
+        fillOpacity: _number(style, 'shapeFillOpacity', 1),
+        thickness: _number(style, 'width', 5),
+        points: const [
+          Offset(.05, .12), Offset(.55, 0), Offset(1, .32),
+          Offset(.72, .55), Offset(.92, .98), Offset(.12, .90),
+          Offset(.28, .50), Offset(0, .37),
+        ],
+      ).paint(c, Size(width, height));
+      c.restore();
       return;
     }
     if (style['tool'] == 'Highlighter') {
@@ -532,6 +619,73 @@ extension _JournalTools on _CreativeEditorScreenState {
     if (mounted && color != null) _refreshTools(() => nib.ink = color);
   }
 
+  Future<void> _editShapeStyle(String id, JournalMap element) async {
+    var draft = copyJournalMap(element);
+    final line = draft['text'] == 'Line';
+    draft['solid'] = draft['solid'] != false;
+    draft['shapeOutline'] = line || (draft['shapeOutline'] as bool? ?? (draft['solid'] != true || draft['border'] == true));
+    draft['shapeOutlineColor'] ??= draft['border'] == true
+        ? (draft['ink'] ?? 0xff252525) : (draft['fill'] ?? 0xffe98c30);
+    draft['shapeFillOpacity'] ??= 1.0;
+    final form = GlobalKey<FormState>();
+    final result = await _studioSheet<JournalMap>(
+      context,
+      (_) => StatefulBuilder(builder: (c, refresh) => _ToolSheet('Shape style', [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: ColoredBox(
+            color: const Color(0xfffffbf2),
+            child: SizedBox(
+              height: 116,
+              child: Center(
+                child: SizedBox(
+                  width: 100, height: 70,
+                  child: elementFace(_doc.id, draft),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Form(key: form, child: Column(children: [
+          ..._shapeControls(c, draft, (v) => refresh(() => draft = v),
+            line: line, maxWidth: 256),
+          if (!line)
+            ExpansionTile(
+              title: const Text('Corners'),
+              children: [
+                for (final k in ['radius', 'tl', 'tr', 'bl', 'br'])
+                  _numericSetting({
+                    'radius': 'All', 'tl': 'Top left', 'tr': 'Top right',
+                    'bl': 'Bottom left', 'br': 'Bottom right',
+                  }[k]!, _number(draft, k, _number(draft, 'radius', 0)),
+                    (v) => refresh(() {
+                      draft[k] = v;
+                      if (k == 'radius') {
+                        for (final key in ['tl', 'tr', 'bl', 'br']) {
+                          draft.remove(key);
+                        }
+                      }
+                    }), min: 0, max: 180, percentage: false,
+                    presets: const [0, 4, 8, 12, 20, 32, 60, 120, 180]),
+              ],
+            ),
+        ])),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: () {
+          if (form.currentState?.validate() ?? false) Navigator.pop(c, draft);
+        }, child: const Text('Apply')),
+      ])),
+    );
+    if (mounted && result != null && _selected == id && _element(id) != null) {
+      _editElement(id, (e) {
+        for (final key in ['tl', 'tr', 'bl', 'br']) {
+          if (!result.containsKey(key)) e.remove(key);
+        }
+        e.addAll(result);
+      });
+    }
+  }
+
   Future<void> _openNib() async {
     await _studioSheet<void>(
       _toolContext,
@@ -631,7 +785,21 @@ extension _JournalTools on _CreativeEditorScreenState {
                 style: TextStyle(color: hdsMuted),
               ),
               const SizedBox(height: 8),
-              toggle('Fill shape', b.filled, (v) => edit(() => b.filled = v)),
+              ..._shapeControls(c, {
+                'solid': b.filled,
+                'shapeOutline': b.shapeOutline,
+                'fill': b.shapeFillColor,
+                'shapeOutlineColor': b.ink,
+                'shapeFillOpacity': b.shapeOpacity,
+                'strokeWidth': b.width,
+              }, (v) => edit(() {
+                b.filled = v['solid'] == true;
+                b.shapeOutline = v['shapeOutline'] != false;
+                b.shapeFill = v['fill'] as int;
+                b.ink = v['shapeOutlineColor'] as int;
+                b.shapeOpacity = _number(v, 'shapeFillOpacity', 1);
+                b.width = _number(v, 'strokeWidth', 5);
+              })),
               toggle(
                 'Snap to angles and equal sides',
                 b.snap,
@@ -710,7 +878,7 @@ extension _JournalTools on _CreativeEditorScreenState {
                 ),
               ),
             ],
-            if (_fullCanvas)
+            if (_fullCanvas && name != 'Shapes')
               Row(children: [
                 if (name != 'Eraser')
                   Expanded(child: TextButton.icon(

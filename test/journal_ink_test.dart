@@ -402,7 +402,16 @@ void main() {
       for (final label in ['Auto', 'Rectangle', 'Circle', 'Triangle', 'Insert preset shape']) {
         expect(find.text(label), findsNothing);
       }
-      await t.tap(find.text('Fill shape'));
+      await t.ensureVisible(find.text('Full Fill'));
+      await t.tap(find.text('Full Fill'));
+      await t.pumpAndSettle();
+      final opacity = find.byKey(const ValueKey('number-Fill opacity'));
+      await t.ensureVisible(opacity);
+      await t.enterText(opacity, '37.5');
+      await t.pumpAndSettle();
+      final outline = find.widgetWithText(SwitchListTile, 'Outline');
+      await t.ensureVisible(outline);
+      await t.tap(outline);
       await t.pumpAndSettle();
       await press(t, 'Close settings');
       final mid = t.getCenter(find.byType(PageView));
@@ -418,6 +427,9 @@ void main() {
       expect(shape['type'], 'shape');
       expect(shape['text'], 'Circle');
       expect(shape['solid'], isTrue);
+      expect(shape['shapeOutline'], isFalse);
+      expect(shape['shapeFillOpacity'], closeTo(.375, .0001));
+      expect(shape['shapeOutlineColor'], isA<int>());
       expect(shape['w'], shape['h']);
       expect(find.byTooltip('Shapes settings'), findsOneWidget);
       await press(t, 'Object');
