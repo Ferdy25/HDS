@@ -39,6 +39,10 @@ class MemoryTransport extends HttpHabitSyncTransport {
     Map<String, dynamic> payload,
   ) async {
     if (access != account) return const HabitSyncResponse(401, {});
+    if (payload['op'] == 'drive_status') {
+      // Legacy servers do not know the optional Drive protocol.
+      return const HabitSyncResponse(400, {});
+    }
     if (payload['op'] == 'recover') {
       final proposed = payload['key'] == null
           ? null

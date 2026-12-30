@@ -12,13 +12,14 @@ class JournalReplica {
     this.request,
     this.account,
     this.secret,
-    this.current,
+    this.current, {this.drive,}
   );
   final CreativeRepository repo;
   final JournalRequest request;
   final String account;
   final SecretKey secret;
   final bool Function() current;
+  final PersonalDrive? drive;
   HdsDatabase get db => repo.db;
   final aes = AesGcm.with256bits();
   int recovered = 0, copies = 0, postponed = 0, received = 0, sent = 0;
@@ -74,7 +75,9 @@ class JournalReplica {
       if (version > server) {
         throw JournalChanged();
       }
-      if (version == server && c?['dirty'] != 1) {
+      final migrating = drive != null && h != null &&
+          (h['refs'] as List).any((r) => r['drive'] == null);
+      if (version == server && c?['dirty'] != 1 && !migrating) {
         continue;
       }
       // Sending a committed snapshot is safe while its editor is open.
@@ -86,14 +89,19 @@ class JournalReplica {
       }
       if (h != null && server > version) {
         final merged = await _receive(id, c, h);
-        if (merged != null) await _send(id, merged);
+        if (merged != null) await _send(id, merged, h);
       } else if (c != null) {
-        await _send(id, c);
+        await _send(id, c, h);
       }
     }
   }
 
   Future<JournalMap> _upload(String id, Uint8List bytes) async {
+    if (drive != null) {
+      final n = (bytes.length + CreativeRepository._blockSize - 1) ~/
+          CreativeRepository._blockSize;
+      return _uploadDrive(id, n, _byteBlocks(bytes));
+    }
     final blob = journalId();
     final n =
         (bytes.length + CreativeRepository._blockSize - 1) ~/
@@ -120,12 +128,88 @@ class JournalReplica {
     return {'blob': blob, 'n': n};
   }
 
+  Stream<Uint8List> _byteBlocks(Uint8List bytes) async* {
+    for (var start = 0; start < bytes.length; start += CreativeRepository._blockSize) {
+      final end = (start + CreativeRepository._blockSize).clamp(0, bytes.length);
+      yield Uint8List.sublistView(bytes, start, end);
+    }
+  }
+
+  Future<JournalMap> _uploadAsset(String id, String asset) async {
+    if (drive == null) return _upload(id, await repo.readAsset(id, asset));
+    final row = await db.customSelect(
+      'SELECT COUNT(*) AS n,MAX(seq) AS last FROM creative_assets_v1 WHERE owner=? AND asset=?',
+      variables: [Variable.withString(id), Variable.withString(asset)],
+    ).getSingle();
+    final n = row.read<int>('n');
+    if (n < 1 || row.readNullable<int>('last') != n - 1) {
+      throw const FormatException('Missing local media');
+    }
+    return _uploadDrive(id, n, repo.assetBlocks(id, asset));
+  }
+
+  Future<JournalMap> _uploadDrive(String id, int n, Stream<Uint8List> stream) async {
+    if (n < 1 || n > 16384) throw const FormatException('Invalid media size');
+    final blob = journalId();
+    final groups = <String>[];
+    final buffer = BytesBuilder(copy: false);
+    var i = 0;
+    await for (final bytes in stream) {
+      _check();
+      if (i >= n || bytes.isEmpty || bytes.length > CreativeRepository._blockSize ||
+          (i < n - 1 && bytes.length != CreativeRepository._blockSize)) {
+        throw const FormatException('Invalid media block');
+      }
+      final box = await aes.encrypt(bytes, secretKey: secret,
+        aad: utf8.encode('$account/$id/$blob/$i/$n'));
+      buffer.add(box.concatenation());
+      i++;
+      if (i % driveGroupSize == 0 || i == n) {
+        final file = await drive!.writeGroup('$blob-${groups.length}', buffer.takeBytes());
+        _check();
+        groups.add(file);
+      }
+    }
+    if (i != n) throw const FormatException('Missing media block');
+    return {'blob': blob, 'n': n, 'drive': groups};
+  }
+
   Future<Uint8List> _download(String id, JournalMap ref) async {
     final blob = ref['blob'] as String, n = ref['n'] as int;
     if (n < 1 || n > 16384) {
       throw const FormatException();
     }
     final bytes = BytesBuilder(copy: false);
+    final rawGroups = ref['drive'];
+    if (rawGroups != null) {
+      if (drive == null || rawGroups is! List ||
+          rawGroups.length != (n + driveGroupSize - 1) ~/ driveGroupSize) {
+        throw const FormatException('Invalid Drive references');
+      }
+      var i = 0;
+      for (final file in rawGroups) {
+        _check();
+        final group = await drive!.readGroup(file as String);
+        _check();
+        var offset = 0;
+        final count = (n - i).clamp(0, driveGroupSize);
+        for (var k = 0; k < count; k++, i++) {
+          final end = i == n - 1 ? group.length : offset + driveBlockSize;
+          if (end > group.length || end - offset < 29 ||
+              end - offset > driveBlockSize) {
+            throw const FormatException('Invalid encrypted Drive block');
+          }
+          final box = SecretBox.fromConcatenation(
+            Uint8List.sublistView(group, offset, end), nonceLength: 12, macLength: 16);
+          bytes.add(await aes.decrypt(box, secretKey: secret,
+            aad: utf8.encode('$account/$id/$blob/$i/$n')));
+          offset = end;
+        }
+        if (offset != group.length) throw const FormatException('Unexpected Drive data');
+      }
+      if (i != n) throw const FormatException('Missing Drive data');
+      return bytes.takeBytes();
+    }
     for (int i = 0; i < n; i++) {
       final result = await _api({
         'op': 'get',
@@ -199,7 +283,7 @@ class JournalReplica {
     return ids;
   }
 
-  Future<void> _send(String id, JournalMap clock) async {
+  Future<void> _send(String id, JournalMap clock, JournalMap? previousHead) async {
     final doc = await _read(id);
     if ((doc == null) != (clock['deleted'] == 1) ||
         !await _stable(id, clock, sending: true)) {
@@ -209,8 +293,10 @@ class JournalReplica {
     final prior = jsonDecode(clock['assets']) as JournalMap;
     final media = <String, JournalMap>{};
     for (final asset in _assets(doc?.data)) {
-      media[asset] =
-          prior[asset] ?? await _upload(id, await repo.readAsset(id, asset));
+      final previous = prior[asset];
+      media[asset] = previous is Map<String, dynamic> &&
+          (drive == null || previous['drive'] != null)
+          ? previous : await _uploadAsset(id, asset);
     }
     final version = clock['version'] as int;
     final wire = {
@@ -251,6 +337,25 @@ class JournalReplica {
       );
     });
     sent++;
+    if (drive != null && previousHead != null) {
+      // Only after a successful CAS acknowledgement, retire superseded Drive
+      // ciphertext. Never touch the retained server copy or other user files.
+      final keep = <String>{
+        for (final ref in [head, ...media.values])
+          ...((ref['drive'] as List?) ?? const []).cast<String>(),
+      };
+      for (final ref in previousHead['refs'] as List) {
+        for (final file in ((ref['drive'] as List?) ?? const []).cast<String>()) {
+          if (!keep.contains(file) && current()) {
+            try {
+              await drive!.deleteGroup(file);
+            } catch (_) {
+              // Cleanup is optional; failed deletion never affects sync.
+            }
+          }
+        }
+      }
+    }
   }
 
   Future<JournalMap?> _receive(

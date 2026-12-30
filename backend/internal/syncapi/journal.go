@@ -17,6 +17,7 @@ import (
 type blobRef struct {
 	Blob string `json:"blob"`
 	N    int    `json:"n"`
+	Drive []string `json:"drive,omitempty"`
 }
 type journalOp struct {
 	Op      string    `json:"op"`
@@ -28,6 +29,7 @@ type journalOp struct {
 	Seq     int       `json:"seq"`
 	Data    []byte    `json:"data"`
 	Refs    []blobRef `json:"refs"`
+	DriveID string `json:"drive_id,omitempty"`
 }
 type journalHead struct {
 	Doc     string    `json:"doc"`
@@ -38,10 +40,30 @@ type journalHead struct {
 var journalDoc = regexp.MustCompile("^hds-(note|book)-[a-f0-9]{32}$")
 var blobID = regexp.MustCompile("^[a-f0-9]{32}$")
 var vaultProof = regexp.MustCompile("^[a-f0-9]{64}$")
+var driveIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,180}$")
+var driveFilePattern = regexp.MustCompile("^[A-Za-z0-9_-]{10,180}$")
+const driveGroupSize = 8
+
+func validDriveRef(b blobRef) bool {
+ if len(b.Drive)==0 { return true }
+ if len(b.Drive)!=(b.N+driveGroupSize-1)/driveGroupSize {return false}
+ seen:=map[string]bool{}
+ for _, id := range b.Drive {
+  if !driveFilePattern.MatchString(id) || seen[id] {return false}
+  seen[id]=true
+ }
+ return true
+}
+
 
 func (q journalOp) valid() bool {
-	switch q.Op {
-	case "recover":
+ if q.DriveID != "" && !driveIDPattern.MatchString(q.DriveID) {return false}
+ switch q.Op {
+ case "drive_status":
+  return q.DriveID==""
+ case "drive_bind":
+  return driveIDPattern.MatchString(q.DriveID)
+ case "recover":
 		return len(q.Key) == 0 || len(q.Key) == 32
 	case "status":
 		return true
@@ -62,7 +84,7 @@ func (q journalOp) valid() bool {
 		}
 		seen := map[string]bool{}
 		for _, b := range q.Refs {
-			if !blobID.MatchString(b.Blob) || b.N <= 0 || b.N > 16384 || seen[b.Blob] {
+			if !blobID.MatchString(b.Blob) || b.N <= 0 || b.N > 16384 || !validDriveRef(b) || seen[b.Blob] {
 				return false
 			}
 			seen[b.Blob] = true
@@ -100,8 +122,38 @@ func journalHandler(db *sql.DB, identity Identity) http.HandlerFunc {
 		}
 	}
 }
+// Binding is immutable in this release: a different Google account cannot
+// silently replace the vault. No OAuth tokens or Google files reach HDS.
+type driveQuery interface {
+ QueryRowContext(context.Context,string,...any)*sql.Row
+}
+func driveBinding(ctx context.Context,q driveQuery,account string)(string,error){
+ var id string
+ err:=q.QueryRowContext(ctx,"SELECT drive_id FROM journal_drive_accounts WHERE account_id=$1",account).Scan(&id)
+ if errors.Is(err,sql.ErrNoRows){return "",nil}
+ return id,err
+}
+func bindDrive(ctx context.Context,db *sql.DB,a,id string)(any,error){
+ tx,err:=db.BeginTx(ctx,nil)
+ if err!=nil{return nil,err}
+ defer tx.Rollback()
+ var locked string
+ if err=tx.QueryRowContext(ctx,"SELECT id::text FROM accounts WHERE id=$1 FOR UPDATE",a).Scan(&locked);err!=nil{return nil,err}
+ if _,err=tx.ExecContext(ctx,"INSERT INTO journal_drive_accounts(account_id,drive_id) VALUES($1,$2) ON CONFLICT DO NOTHING",a,id);err!=nil{return nil,err}
+ current,err:=driveBinding(ctx,tx,a)
+ if err!=nil{return nil,err}
+ if current!=id{return nil,errConflict}
+ return map[string]string{"drive_id":current},tx.Commit()
+}
+
 func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any, error) {
-	switch q.Op {
+ switch q.Op {
+ case "drive_status":
+  id,err:=driveBinding(ctx,db,a)
+  return map[string]string{"drive_id":id},err
+ case "drive_bind":
+  return bindDrive(ctx,db,a,q.DriveID)
+
 	case "recover":
 		return recoverJournal(ctx, db, a, q.Key)
 	case "init", "status":
@@ -117,7 +169,10 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 		}
 		return map[string]string{"proof": proof}, err
 	case "list":
-		rows, err := db.QueryContext(ctx, "SELECT doc,version,manifest FROM journal_heads WHERE account_id=$1 AND doc>$2 ORDER BY doc LIMIT 6", a, q.Doc)
+  bound,err:=driveBinding(ctx,db,a)
+  if err!=nil{return nil,err}
+  if bound!=q.DriveID{return nil,errConflict}
+  rows, err := db.QueryContext(ctx, "SELECT doc,version,manifest FROM journal_heads WHERE account_id=$1 AND doc>$2 ORDER BY doc LIMIT 6", a, q.Doc)
 		if err != nil {
 			return nil, err
 		}
@@ -136,8 +191,11 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 		}
 		return map[string]any{"heads": out}, rows.Err()
 	case "get":
-		var data []byte
-		err := db.QueryRowContext(ctx, "SELECT payload FROM journal_blocks WHERE account_id=$1 AND doc=$2 AND blob=$3 AND seq=$4 AND committed", a, q.Doc, q.Blob, q.Seq).Scan(&data)
+  bound,err:=driveBinding(ctx,db,a)
+  if err!=nil{return nil,err}
+  if bound!=q.DriveID{return nil,errConflict}
+  var data []byte
+		err = db.QueryRowContext(ctx, "SELECT payload FROM journal_blocks WHERE account_id=$1 AND doc=$2 AND blob=$3 AND seq=$4 AND committed", a, q.Doc, q.Blob, q.Seq).Scan(&data)
 		return map[string]any{"data": data}, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -145,7 +203,16 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 		return nil, err
 	}
 	defer tx.Rollback()
-	var ignored string
+ // The same account lock serializes Drive activation and old-client writes.
+ var accountLock string
+ if err=tx.QueryRowContext(ctx,"SELECT id::text FROM accounts WHERE id=$1 FOR UPDATE",a).Scan(&accountLock);err!=nil{return nil,err}
+ bound,err:=driveBinding(ctx,tx,a)
+ if err!=nil{return nil,err}
+ if bound!=q.DriveID || (bound!="" && q.Op=="put"){return nil,errConflict}
+ for _,ref:=range q.Refs{
+  if (bound!="")!=(len(ref.Drive)>0){return nil,errConflict}
+ }
+ var ignored string
 	if err = tx.QueryRowContext(ctx, "SELECT account_id::text FROM journal_vaults WHERE account_id=$1 FOR UPDATE", a).Scan(&ignored); err != nil {
 		return nil, err
 	}
@@ -174,6 +241,7 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 		return nil, errConflict
 	}
 	raw, _ := json.Marshal(q.Refs)
+ if bound=="" {
 	// Publish only complete contiguous blobs. No partially downloaded notebook is visible.
 	var complete bool
 	err = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(
@@ -194,6 +262,16 @@ func journalRequest(ctx context.Context, db *sql.DB, a string, q journalOp) (any
 	if err != nil {
 		return nil, err
 	}
+ } else {
+  // Preserve the last legacy manifest and all its committed blocks. The client
+  // verifies Drive uploads by read-back before publishing a new CAS head.
+  _,err=tx.ExecContext(ctx,`INSERT INTO journal_drive_legacy_heads(account_id,doc,version,manifest)
+    SELECT account_id,doc,version,manifest FROM journal_heads
+    WHERE account_id=$1 AND doc=$2 AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(manifest) m WHERE m ? 'drive'
+    ) ON CONFLICT DO NOTHING`,a,q.Doc)
+  if err!=nil{return nil,err}
+ }
 	_, err = tx.ExecContext(ctx, `INSERT INTO journal_heads(account_id,doc,version,manifest) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(account_id,doc) DO UPDATE SET version=excluded.version,manifest=excluded.manifest`, a, q.Doc, version+1, string(raw))
 	if err != nil {
 		return nil, err

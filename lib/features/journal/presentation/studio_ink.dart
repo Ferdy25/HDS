@@ -19,6 +19,7 @@ class _Nib {
   final String name;
   late double width = switch (name) {
     'Pencil' => 2,
+    'Handwriting' => 2,
     'Ball Pen' => 3,
     'Brush Pen' => 10,
     'Highlighter' => 24,

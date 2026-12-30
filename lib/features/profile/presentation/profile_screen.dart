@@ -1,6 +1,7 @@
 import '../../../core/providers/database_providers.dart';
 import '../data/profile_appearance.dart';
 import 'profile_customization.dart';
+import 'personal_drive_settings.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 
 import 'package:flutter/material.dart';
@@ -500,6 +501,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       subtitle: 'Check status or sync now',
                       onTap: _syncDetails,
                     ),
+                    if (ref.watch(habitSyncStatusProvider)?.journals != null)
+                      _tile(
+                        icon: Icons.cloud_outlined,
+                        color: _blue,
+                        title: 'Cloud storage',
+                        subtitle: 'Personal Google Drive',
+                        onTap: () => showPersonalDriveSettings(
+                          context, ref.read(habitSyncStatusProvider)!.journals!,
+                        ),
+                      ),
                     _tile(
                       icon: Icons.security_outlined,
                       color: _pink,

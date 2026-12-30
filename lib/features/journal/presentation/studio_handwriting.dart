@@ -429,6 +429,11 @@ extension _WritingTools on _CreativeEditorScreenState {
                   ),
                 ),
                 if (gesture) ...[
+                  IconButton(
+                    tooltip: 'Handwriting thickness',
+                    onPressed: () => _quickWidths(_nibFor('Handwriting')),
+                    icon: const Icon(Icons.line_weight, color: hdsInk),
+                  ),
                   if (_hand.problem != null)
                     IconButton(
                       tooltip: 'Retry model',
