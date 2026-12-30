@@ -6,11 +6,12 @@ String _typeNumber(double n) => n.toStringAsFixed(3)
 const _fontSteps = <double>[8,10,11,12,13,14,16,18,20,22,24,28,32,36,42,48,60,72,96,120,144,160];
 
 class _DecimalOption extends StatefulWidget {
-  const _DecimalOption(this.label, this.initial, this.steps, this.change);
+  const _DecimalOption(this.label, this.initial, this.steps, this.change, {this.unit});
   final String label;
   final double initial;
   final List<double> steps;
   final ValueChanged<double> change;
+  final String? unit;
   @override
   State<_DecimalOption> createState() => _DecimalOptionState();
 }
@@ -25,6 +26,16 @@ class _DecimalOptionState extends State<_DecimalOption> {
     }
     if (n < widget.steps.first || n > widget.steps.last) return null;
     return n;
+  }
+
+  @override
+  void didUpdateWidget(covariant _DecimalOption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final parsed = parse(controller.text);
+    if (oldWidget.initial != widget.initial &&
+        (parsed == null || (parsed - widget.initial).abs() > .000001)) {
+      controller.text = _typeNumber(widget.initial);
+    }
   }
 
   @override
@@ -43,8 +54,8 @@ class _DecimalOptionState extends State<_DecimalOption> {
         Flexible(child: TextFormField(
           key: ValueKey('number-${widget.label}'),
           controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[0-9.,]'))],
+          keyboardType: TextInputType.numberWithOptions(decimal: true, signed: widget.steps.first < 0),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(widget.steps.first < 0 ? '[0-9.,-]' : '[0-9.,]'))],
           onTap: () => controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length),
           autovalidateMode: AutovalidateMode.onUserInteraction,
           validator: (s) => parse(s ?? '') == null
@@ -59,6 +70,7 @@ class _DecimalOptionState extends State<_DecimalOption> {
             isDense: true,
             contentPadding: const EdgeInsets.fromLTRB(12,14,0,14),
             border: OutlineInputBorder(borderSide: BorderSide.none,borderRadius: BorderRadius.circular(12)),
+            suffixText: widget.unit,
             suffixIcon: PopupMenuButton<double>(
               tooltip: '${widget.label} presets',
               icon: const Icon(Icons.expand_more_rounded, color: hdsInk),

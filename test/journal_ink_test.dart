@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -257,15 +258,17 @@ void main() {
     (t) async {
       final current = await openJournal(t, width: 320, scale: 1.35);
       await press(t, 'Draw');
+      await press(t, 'Thickness');
+      final field = find.byKey(const ValueKey('number-Thickness'));
+      await t.ensureVisible(field);
+      await t.enterText(field, '7,25');
+      await t.pumpAndSettle();
+      const chosen = 7.25;
+      await press(t, 'Close settings');
       await press(t, 'Fountain Pen settings');
-      final slider = find.byKey(const ValueKey('adjust-Thickness'));
-      final original = t.widget<Slider>(slider).value;
-      await t.ensureVisible(slider);
-      await t.pumpAndSettle();
-      await t.drag(slider, const Offset(45, 0));
-      await t.pumpAndSettle();
-      final chosen = t.widget<Slider>(slider).value;
-      expect(chosen, isNot(original));
+      expect(find.byKey(const ValueKey('number-Thickness')), findsNothing);
+      expect(find.text('Color'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Ink'), findsNothing);
       for (final name in [
         'Ball Pen',
         'Pencil',
@@ -286,7 +289,9 @@ void main() {
               : findsNothing,
         );
       }
-      expect(t.widget<Slider>(slider).value, chosen);
+      await press(t, 'Close settings');
+      await press(t, 'Thickness');
+      expect(t.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText))).controller.text, '7.25');
       await press(t, 'Close settings');
       final p = t.getCenter(find.byType(PageView));
       await t.sendEventToBinding(
@@ -388,26 +393,48 @@ void main() {
   }
 
   testWidgets(
-    'A dragged shape snaps and remains an editable object on the right page',
+    'Auto shape snaps and remains an editable object on the right page',
     (t) async {
       final current = await openJournal(t, layout: 'Book');
       await press(t, 'Draw');
       await press(t, 'Shapes');
       await press(t, 'Shapes settings');
-      await t.tap(find.text('Circle'));
+      for (final label in ['Auto', 'Rectangle', 'Circle', 'Triangle', 'Insert preset shape']) {
+        expect(find.text(label), findsNothing);
+      }
+      await t.ensureVisible(find.text('Full Fill'));
+      await t.tap(find.text('Full Fill'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Fill shape'));
+      final opacity = find.byKey(const ValueKey('number-Fill opacity'));
+      await t.ensureVisible(opacity);
+      await t.enterText(opacity, '37.5');
+      await t.pumpAndSettle();
+      final outline = find.widgetWithText(SwitchListTile, 'Outline');
+      await t.ensureVisible(outline);
+      await t.tap(outline);
       await t.pumpAndSettle();
       await press(t, 'Close settings');
       final mid = t.getCenter(find.byType(PageView));
-      await t.dragFrom(mid - const Offset(40, 40), const Offset(110, 104));
+      final gesture = await t.startGesture(mid + const Offset(50, 0));
+      for (var i = 1; i <= 40; i++) {
+        await gesture.moveTo(mid + Offset.fromDirection(i * math.pi / 20, 50));
+        await t.pump();
+      }
+      await gesture.up();
       await t.pumpAndSettle();
       expect(current().pages.first['elements'], isEmpty);
       final shape = (current().pages.last['elements'] as List).single;
       expect(shape['type'], 'shape');
       expect(shape['text'], 'Circle');
       expect(shape['solid'], isTrue);
+      expect(shape['shapeOutline'], isFalse);
+      expect(shape['shapeFillOpacity'], closeTo(.375, .0001));
+      expect(shape['shapeOutlineColor'], isA<int>());
       expect(shape['w'], shape['h']);
+      expect(find.byTooltip('Shapes settings'), findsOneWidget);
+      await press(t, 'Object');
+      await t.tap(find.byKey(ValueKey('element-${shape['id']}')));
+      await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('handle-Move')), findsOneWidget);
       await press(t, 'Undo');
       expect(current().pages.last['elements'], isEmpty);
@@ -443,9 +470,18 @@ void main() {
       await t.pumpAndSettle();
       final chosen = ink(current).single['ink'] as int;
       await press(t, 'Fountain Pen settings');
-      await t.tap(find.text('Color'));
+      final inkButton = find.widgetWithText(TextButton, 'Ink');
+      expect(inkButton, findsOneWidget);
+      await t.ensureVisible(inkButton);
       await t.pumpAndSettle();
-      await t.tap(find.text('History'));
+      expect(inkButton.hitTestable(), findsOneWidget);
+      await t.tap(inkButton);
+      await t.pumpAndSettle();
+      final historyButton = find.widgetWithText(TextButton, 'History');
+      await t.ensureVisible(historyButton);
+      await t.pumpAndSettle();
+      expect(historyButton.hitTestable(), findsOneWidget);
+      await t.tap(historyButton);
       await t.pumpAndSettle();
       await press(t, 'Ink #${chosen.toRadixString(16).substring(2)}');
       await press(t, 'Close settings');

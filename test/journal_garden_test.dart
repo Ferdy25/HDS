@@ -301,7 +301,11 @@ void main() {
       expect(element['font'], 'HdsModern');
       expect(ink(current), isEmpty);
       await press(t, 'Undo');
-      expect(ink(current), hasLength(2));
+      expect(ink(current), isEmpty);
+      expect(current().pages.last['elements'], isEmpty);
+      await press(t, 'Redo');
+      expect(ink(current), isEmpty);
+      expect(current().pages.last['elements'].single['text'], 'aku');
       await closeJournal(t);
     },
   );

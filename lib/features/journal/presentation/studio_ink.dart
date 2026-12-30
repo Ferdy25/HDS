@@ -57,7 +57,10 @@ class _Nib {
   double spacing = 1.40;
   bool chisel = false;
   bool snap = true, filled = false;
-  String shape = 'Rectangle';
+  bool shapeOutline = true;
+  int shapeFill = 0xffe98c30;
+  double shapeOpacity = 1;
+  int get shapeFillColor => shapeFill;
   late bool straight = name == 'Tape';
   String stamp = _stamps.first;
   String pattern = _tapes.first;
@@ -69,7 +72,11 @@ class _Nib {
       'onlyHighlight': onlyHighlight,
     },
     'smooth': true,
-    if (name == 'Shapes') ...{'shape': shape, 'snap': snap, 'solid': filled},
+    if (name == 'Shapes') ...{
+      'shape': 'Auto', 'snap': snap, 'solid': filled,
+      'shapeOutline': shapeOutline, 'shapeFillColor': shapeFillColor,
+      'shapeFillOpacity': shapeOpacity,
+    },
     if (darkPaper && name == 'Highlighter') 'lighten': true,
     'ink': ink,
     'width': width,
@@ -484,7 +491,7 @@ void _drawInk(
   final path = s['smooth'] == true
       ? _inkPath(pts)
       : (Path()..addPolygon(pts, false));
-  if (name == 'Shapes') {
+  if (name == 'Shapes' && s['shape'] != 'Auto') {
     final shape = _shapeFrame(pts, s);
     final rect = shape.rect;
     c.save();

@@ -41,7 +41,11 @@ void main() {
     expect(ink(get), isEmpty);
     expect(get().pages.last['elements'].single['text'], 'belajar');
     await press(t, 'Undo');
-    expect(ink(get), hasLength(1));
+    expect(ink(get), isEmpty);
+    expect(get().pages.last['elements'], isEmpty);
+    await press(t, 'Redo');
+    expect(ink(get), isEmpty);
+    expect(get().pages.last['elements'].single['text'], 'belajar');
     await closeJournal(t);
   });
 
@@ -85,7 +89,11 @@ void main() {
       expect(ink(get), isEmpty);
       expect(get().pages.last['elements'].single['text'], 'aku');
       await press(t, 'Undo');
-      expect(ink(get), hasLength(1));
+      expect(ink(get), isEmpty);
+      expect(get().pages.last['elements'], isEmpty);
+      await press(t, 'Redo');
+      expect(ink(get), isEmpty);
+      expect(get().pages.last['elements'].single['text'], 'aku');
       await closeJournal(t);
     });
   }

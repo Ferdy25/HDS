@@ -43,9 +43,15 @@ class EditHistory {
     }
   }
 
-  void record(JournalMap before, JournalMap after) {
+  void record(JournalMap before, JournalMap after, {bool mergePrevious = false}) {
+    final merge = mergePrevious && _past.isNotEmpty && _future.isEmpty;
+    final base = merge ? _applyStep(before, _past.last, forward: false) : before;
     final ops = <List<dynamic>>[];
-    _diff(before, after, [], ops);
+    _diff(base, after, [], ops);
+    if (ops.isEmpty && !merge) return;
+    if (merge) {
+      _size -= utf8.encode(_past.removeLast()).length;
+    }
     if (ops.isEmpty) return;
     final step = jsonEncode(ops);
     for (final entry in _future) {
@@ -129,11 +135,16 @@ class EditHistory {
   JournalMap apply(JournalMap current, {required bool forward}) {
     final from = forward ? _future : _past;
     final to = forward ? _past : _future;
-    // Copy the edited paths once. Undoing a label does not need a copy of
-    // every point of every stroke on all other pages.
+    final result = _applyStep(current, from.last, forward: forward);
+    to.add(from.removeLast());
+    return result;
+  }
+
+  static JournalMap _applyStep(JournalMap current, String step, {required bool forward}) {
+    // Copy just the edited paths, including legacy dynamically typed maps.
     final result = {...current}..remove('revisions');
     final owned = Set<Object>.identity()..add(result);
-    final entries = jsonDecode(from.last) as List;
+    final entries = jsonDecode(step) as List;
     for (final entry in forward ? entries : entries.reversed) {
       dynamic parent = result;
       for (final part in entry[0]) {
@@ -158,7 +169,6 @@ class EditHistory {
         parent[key] = after.single;
       }
     }
-    to.add(from.removeLast());
     return result;
   }
 }
