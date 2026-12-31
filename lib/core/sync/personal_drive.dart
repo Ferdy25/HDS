@@ -26,6 +26,62 @@ class DriveIdentity {
   final int? limit;
 }
 
+/// Never display a provider's raw error message, account IDs, or response body.
+String describeDriveHttpFailure(int status, List<int> body, {required String stage}) {
+  final reasons = <String>{};
+  try {
+    final decoded = jsonDecode(utf8.decode(body));
+    if (decoded is Map && decoded['error'] is Map) {
+      final error = decoded['error'] as Map;
+      for (final field in ['details', 'errors']) {
+        final list = error[field];
+        if (list is List) {
+          for (final entry in list) {
+            if (entry is Map && entry['reason'] is String) {
+              reasons.add(entry['reason'] as String);
+            }
+          }
+        }
+      }
+    }
+  } catch (_) {
+    // Non-JSON responses still get an HTTP-specific message.
+  }
+  bool has(String reason) => reasons.contains(reason);
+  String message;
+  String? code;
+  if (status == 403) {
+    if (has('SERVICE_DISABLED') || has('accessNotConfigured')) {
+      code = 'SERVICE_DISABLED';
+      message = 'Enable Google Drive API in the Google Cloud project used by HDS.';
+    } else if (has('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || has('insufficientPermissions')) {
+      code = 'SCOPE_INSUFFICIENT';
+      message = 'Grant the Drive app-data permission when reconnecting in Profile.';
+    } else if (has('storageQuotaExceeded')) {
+      code = 'STORAGE_QUOTA';
+      message = 'Your Google account storage is full.';
+    } else if (has('domainPolicy') || has('appNotAuthorizedToFile')) {
+      code = 'ACCESS_POLICY';
+      message = 'Google account or file access policy blocks this request.';
+    } else if (has('rateLimitExceeded') || has('userRateLimitExceeded') || has('dailyLimitExceeded') || has('QUOTA_EXCEEDED') || has('RATE_LIMIT_EXCEEDED')) {
+      code = 'API_LIMIT';
+      message = 'Google Drive API usage limit reached. Try again later.';
+    } else {
+      code = 'FORBIDDEN';
+      message = 'Google refused access. Check Drive API, permissions and account policy.';
+    }
+  } else {
+    message = switch (status) {
+      401 => 'Drive authorization expired. Reconnect in Profile.',
+      404 => 'A Drive file is missing or inaccessible.',
+      429 => 'Google Drive API usage limit reached. Try again later.',
+      _ => 'Google Drive is unavailable. Try again later.',
+    };
+  }
+  final suffix = code == null ? '' : '/$code';
+  return '$message (Drive $stage · HTTP $status$suffix)';
+}
+
 /// Device-to-Drive transport. Credentials stay in the SDK/memory on this
 /// device. Files are already encrypted by JournalReplica before they arrive.
 class PersonalDrive {
@@ -121,17 +177,29 @@ class PersonalDrive {
     }
     final response = await _http.send(req).timeout(const Duration(seconds: 60));
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      // Drain bounded error bodies without surfacing tokens/provider payloads.
-      final sub = response.stream.listen((_) {});
-      await sub.cancel();
+      // Read a bounded JSON error for known reason codes only.
+      final errorBytes = BytesBuilder(copy: false);
+      try {
+        await for (final part in response.stream.timeout(const Duration(seconds: 10))) {
+          if (errorBytes.length + part.length > 16 * 1024) {
+            break;
+          }
+          errorBytes.add(part);
+        }
+      } catch (_) {
+        // Keep the status even if the error stream is unavailable.
+      }
       if (response.statusCode == 401) pause();
-      throw DriveUnavailable(switch (response.statusCode) {
-        401 => 'Drive authorization expired. Reconnect in Profile.',
-        403 => 'Drive access or storage quota unavailable.',
-        404 => 'A Drive file is missing. Local data is safe.',
-        429 => 'Drive quota reached. Sync will retry.',
-        _ => 'Google Drive is unavailable. Sync will retry.',
-      });
+      final stage = uri.path == '/drive/v3/about'
+          ? 'account'
+          : method == 'POST'
+          ? 'upload'
+          : method == 'DELETE'
+          ? 'cleanup'
+          : 'download';
+      throw DriveUnavailable(describeDriveHttpFailure(
+        response.statusCode, errorBytes.takeBytes(), stage: stage,
+      ));
     }
     final bytes = BytesBuilder(copy: false);
     await for (final part in response.stream.timeout(const Duration(seconds: 60))) {

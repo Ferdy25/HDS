@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../core/database/hds_database.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 import 'analytics_data.dart';
+import 'screen_time_panel.dart';
 
 part 'analytics_charts.dart';
 
@@ -248,6 +249,8 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard>
                 lower,
                 gap,
                 _Heatmap(report: report),
+                gap,
+                const ScreenTimePanel(),
               ],
             );
           },

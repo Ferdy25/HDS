@@ -192,6 +192,7 @@ class MainActivity : FlutterActivity() {
         voiceInput = JournalVoice(this, engine.dartExecutor.binaryMessenger)
         journalInput = JournalInput(this, engine.dartExecutor.binaryMessenger)
         JournalPoster.install(this, engine.dartExecutor.binaryMessenger)
+        ScreenTime.install(this, engine.dartExecutor.binaryMessenger)
         JournalHandwriting.install(applicationContext, engine.dartExecutor.binaryMessenger)
         android.util.Log.i("HDSFocus", "HDS native channel version 7 registered")
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.hds.app.hds/focus_lock").setMethodCallHandler { call, result ->
