@@ -96,6 +96,25 @@ ThemeData hdsDarkTheme(BuildContext context) {
   );
 }
 
+/// Dialog styling for the existing break actions only.
+ThemeData homeBreakTheme(BuildContext context) {
+  final base = hdsDarkTheme(context);
+  return base.copyWith(
+    textTheme: base.textTheme.apply(fontFamily: 'Poppins'),
+    dialogTheme: base.dialogTheme.copyWith(
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      titleTextStyle: base.dialogTheme.titleTextStyle?.copyWith(
+        fontFamily: 'Poppins',
+      ),
+      contentTextStyle: base.dialogTheme.contentTextStyle?.copyWith(
+        fontFamily: 'Poppins',
+      ),
+    ),
+  );
+}
+
 /// Reflow the same sections without changing the fields or save actions.
 class AdaptiveSections extends StatelessWidget {
   const AdaptiveSections({

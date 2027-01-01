@@ -1,3 +1,5 @@
+import 'liquid_fill_container.dart';
+
 import 'package:hds/features/auth/presentation/identity_greeting.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,19 +23,20 @@ class HomeHeader extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const HdsIdentityRichGreeting(
-                TextSpan(
+              HdsIdentityRichGreeting(
+                const TextSpan(
                   text: 'Hello, ',
                   children: [
                     TextSpan(
                       text: 'User!',
-                      style: TextStyle(color: Color(0xFFFFAE55)),
+                      style: TextStyle(color: Colors.white),
                     ),
                   ],
                 ),
                 style: TextStyle(
                   color: Color(0xFFFFFFFF),
-                  fontSize: 23,
+                  fontFamily: "Poppins",
+                  fontSize: MediaQuery.sizeOf(context).width >= 600 ? 32 : 25,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -41,15 +44,15 @@ class HomeHeader extends ConsumerWidget {
                 MaterialLocalizations.of(context).formatFullDate(now),
                 style: const TextStyle(
                   fontSize: 11,
-                  color: Color(0xFFC4C4C4),
+                  color: homeMuted,
                   fontWeight: FontWeight.w500,
                 ),
               ),
             ],
           ),
         ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
@@ -58,9 +61,7 @@ class HomeHeader extends ConsumerWidget {
                 Icons.notifications_none_rounded,
                 color: Colors.white,
               ),
-              style: IconButton.styleFrom(
-                backgroundColor: const Color(0xFF29282A),
-              ),
+              style: IconButton.styleFrom(backgroundColor: homeSurface),
               onPressed: () async {
                 try {
                   final message = await ref
@@ -110,9 +111,7 @@ class HomeHeader extends ConsumerWidget {
                     color: Colors.white,
                     size: 20,
                   ),
-                  style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xFF29282A),
-                  ),
+                  style: IconButton.styleFrom(backgroundColor: homeSurface),
                 ),
               ],
             ),

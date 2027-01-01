@@ -61,198 +61,51 @@ class _Vista extends CustomPainter {
   @override
   void paint(Canvas c, Size size) {
     final a = _Art(c), w = size.width, h = size.height, u = size.shortestSide;
-    final rng = math.Random(41);
     final box = Offset.zero & size;
-    if (ship) {
-      c.drawRect(
+    c.drawRect(
+      box,
+      a.shade(
         box,
-        a.shade(box, [
-          0xff2387cd,
-          0xff5449af,
-          0xff8379db,
-          0xffffbfad,
-          0xffffe9ba,
-        ]),
-      );
-      a.glow(Offset(.14 * w, .37 * h), .61 * u, 0x99c682ff);
-      a.glow(Offset(.85 * w, .05 * h), .87 * u, 0x8869ffff);
-      for (int i = 0; i < 164; i++) {
-        final x = rng.nextDouble() * w,
-            y = rng.nextDouble() * h * .77,
-            r = .7 + rng.nextDouble() * 1.7;
-        a.oval(x, y, r, r, 0xbcffffff);
-        if (i % 15 == 0) {
-          a.line(Offset(x - 4, y), Offset(x + 4, y), 0xaafff9ef, .9);
-          a.line(Offset(x, y - 5), Offset(x, y + 5), 0xffffeffe, 1);
-        }
+        ship
+            ? [0xff182e54, 0xff174964, 0xff25536c, 0xff102640]
+            : [0xff25906b, 0xff257f5e, 0xff28684f, 0xff114b40],
+      ),
+    );
+    // Soft atmospheric light painted once, separate from the animated subject.
+    a.glow(Offset(w * .10, h * .19), u * .9, ship ? 0x99478ed0 : 0x997ab85d);
+    a.glow(Offset(w * .93, h * .36), u * .95, ship ? 0x8075aad5 : 0x90b0cf72);
+    a.glow(Offset(w * .52, h * .47), u * .42, ship ? 0x7045c9df : 0x90b6df86);
+    if (ship) {
+      final rng = math.Random(41);
+      for (int i = 0; i < 66; i++) {
+        final x = rng.nextDouble() * w;
+        final y = rng.nextDouble() * h * .72;
+        final r = .8 + rng.nextDouble() * 2;
+        a.oval(x, y, r, r, 0xb5fff8e5);
       }
-      final center = Offset(w * .38, h * .63 + w * .94);
-      final r = w * .94;
-      for (final (edge, color) in [
-        (14, 0x225efbff),
-        (9, 0x7774ffff),
-        (4, 0xffdbffff),
-      ]) {
-        c.drawCircle(center, r + edge, Paint()..color = Color(color));
-      }
-      c.save();
-      final planet = Rect.fromCircle(center: center, radius: r);
-      c.clipPath(Path()..addOval(planet));
-      c.drawRect(
-        planet,
-        a.shade(Rect.fromLTWH(0, h * .63, w, h * .36), [
-          0xff89f6ff,
-          0xff36c0e7,
-          0xff2f8bcc,
-          0xff245da8,
-        ]),
-      );
-      for (int i = 0; i < 49; i++) {
-        c.save();
-        c.translate(rng.nextDouble() * w, h * (.61 + .42 * rng.nextDouble()));
-        c.rotate(.34);
-        for (var j = 0; j < 6; j++) {
-          a.oval(
-            rng.nextDouble() * 70 - 35,
-            rng.nextDouble() * 14,
-            u * (.08 + .24 * rng.nextDouble()),
-            2 + 10 * rng.nextDouble(),
-            i % 4 == 0 ? 0x5033cfae : 0x68fffaff,
-          );
-        }
-        c.restore();
-      }
-      c.restore();
-      a.glow(Offset(w * .33, h * .64), u * .31, 0xffffffd5);
       final moon = Offset(.84 * w, .207 * h);
-      final radius = u * .112;
-      a.glow(moon, radius * 1.56, 0x96d4fbff);
+      final radius = u * .085;
+      a.glow(moon, radius * 2, 0x90c1e7f3);
       c.drawCircle(
         moon,
         radius,
         Paint()
           ..shader = const RadialGradient(
-            center: Alignment(-.55, -.5),
-            radius: .84,
-            colors: [Color(0xfffffff4), Color(0xffffe9ca), Color(0xffbdaac2)],
+            center: Alignment(-.45, -.5),
+            colors: [Color(0xfffffff3), Color(0xffbdc9df)],
           ).createShader(Rect.fromCircle(center: moon, radius: radius)),
       );
-      for (int i = 0; i < 15; i++) {
+      for (int i = 0; i < 11; i++) {
         final point =
             moon +
             Offset.fromDirection(
               rng.nextDouble() * _tau,
-              rng.nextDouble() * radius * .85,
+              rng.nextDouble() * radius * .72,
             );
-        final d = (rng.nextDouble() * .21 + .05) * radius;
-        a.oval(point.dx, point.dy + 1, d, d, 0x75ffffff);
-        a.oval(point.dx, point.dy, d, d, 0x4f918caa);
-      }
-      return;
-    }
-    c.drawRect(
-      box,
-      a.shade(box, [
-        0xff58cbee,
-        0xff95e4ff,
-        0xfffff9cd,
-        0xffc4e68b,
-        0xff55ae72,
-      ]),
-    );
-    a.glow(Offset(w * .65, h * .24), u * .55, 0xffffffe4);
-    for (var i = 0; i < 19; i++) {
-      final x = w * rng.nextDouble(), y = h * (.11 + .24 * rng.nextDouble());
-      for (var j = 0; j < 6; j++) {
-        final d = u * (.035 + rng.nextDouble() * .10);
-        a.oval(x + u * .031 * j, y - d * .25, d, d * .73, 0xcafffffc);
+        final d = (.07 + rng.nextDouble() * .15) * radius;
+        a.oval(point.dx, point.dy, d, d, 0x50918caa);
       }
     }
-    for (final (y, col) in [
-      (.37, 0xffa1d8c4),
-      (.43, 0xff72c8ac),
-      (.50, 0xff60b589),
-      (.565, 0xff9ad76a),
-    ]) {
-      final path = Path()..moveTo(0, h * y);
-      for (int i = 0; i < 9; i++) {
-        path.quadraticBezierTo(
-          (i + .43) * w / 9,
-          h * (y - .095 * rng.nextDouble()),
-          (i + 1) * w / 9,
-          h * (y + .03 * math.sin(i + y * 50)),
-        );
-      }
-      path
-        ..lineTo(w, h)
-        ..lineTo(0, h)
-        ..close();
-      c.drawPath(path, Paint()..color = Color(col));
-    }
-    final trail = Path()
-      ..moveTo(w * .49, h * .53)
-      ..cubicTo(w * .8, h * .59, w * .04, h * .61, w * .28, h)
-      ..lineTo(w * .91, h)
-      ..cubicTo(w * .09, h * .71, w * .89, h * .59, w * .51, h * .53)
-      ..close();
-    c.drawPath(trail, a.shade(box, [0xfffffbc2, 0xfffffad8, 0xffebae72]));
-    for (final side in [0, 1]) {
-      c.save();
-      if (side == 1) {
-        c.translate(w, 0);
-        c.scale(-1, 1);
-      }
-      for (int i = 0; i < 54; i++) {
-        final x = rng.nextDouble() * .32 * w;
-        final y = h * (.21 + .41 * rng.nextDouble()) + x * .34;
-        final big = (.05 + rng.nextDouble() * .2) * u;
-        final colors = [
-          0xff238c66,
-          0xff44b76a,
-          0xff8bc842,
-          0xffa5e462,
-          0xff228b72,
-        ];
-        a.oval(x - .09 * w, y, big, big * 1.3, colors[i % 5]);
-        for (int j = 0; j < 14; j++) {
-          final point = Offset.fromDirection(
-            rng.nextDouble() * _tau,
-            big * rng.nextDouble() * .6,
-          );
-          a.oval(
-            x - .09 * w + point.dx,
-            y + point.dy,
-            big * .24,
-            big * .24,
-            colors[(i + j) % 5],
-          );
-        }
-      }
-      for (int i = 0; i < 270; i++) {
-        final y = rng.nextDouble();
-        final x = rng.nextDouble() * (.39 - .27 * y);
-        final d = (1 + y * 2) * (.006 + .023 * rng.nextDouble()) * u;
-        a.oval(
-          w * x,
-          h * (.53 + y * .48),
-          d * 2,
-          d,
-          [0xff419a47, 0xff78c951, 0xffb1df64, 0xff2a9864][i % 4],
-        );
-        if (i.isEven) {
-          final dot = d * .7;
-          a.oval(
-            w * x,
-            h * (.53 + y * .48) - d,
-            dot,
-            dot,
-            [0xffff5085, 0xffe99bfc, 0xffffedad, 0xff9a65ef, 0xffffa944][i % 5],
-          );
-        }
-      }
-      c.restore();
-    }
-    a.glow(Offset(w * .5, h * .47), u * .35, 0xbaffffd9);
   }
 
   @override
@@ -285,11 +138,11 @@ class _Motion extends CustomPainter {
   void paint(Canvas c, Size size) {
     final t = reduced ? (finish ? 1.0 : 0.0) : motion.value;
     final x = size.width * (wide ? 0.265 : .50),
-        y = size.height * (wide ? 0.595 : .427);
+        y = size.height * (wide ? .51 : .425);
     final scale =
         math.min(
-          size.width * (wide ? 0.47 : .89),
-          size.height * (wide ? 0.7 : .475),
+          size.width * (wide ? .40 : .59),
+          size.height * (wide ? .62 : .36),
         ) /
         320;
     final a = _Art(c);
@@ -391,9 +244,30 @@ void _bouquet(_Art a, double level, double t) {
     [0xffffecfb, 0xffc078ef, 0xff692a9b],
     [0xfffff0ea, 0xffff8094, 0xffdf3267],
   ];
-  a.oval(0, 128, 180, 15, 0x310d5342);
+  // A seedling is visible even before the first bloom.
+  final sprout = Path()
+    ..moveTo(0, 116)
+    ..quadraticBezierTo(-9, 79, 5, 48);
+  c.drawPath(
+    sprout,
+    Paint()
+      ..color = const Color(0xffb4da73)
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 5
+      ..style = PaintingStyle.stroke,
+  );
+  for (final sign in [-1.0, 1.0]) {
+    final leaf = Path()
+      ..moveTo(0, 80)
+      ..quadraticBezierTo(sign * 12, 42, sign * 47, 44)
+      ..quadraticBezierTo(sign * 39, 75, 0, 80);
+    c.drawPath(
+      leaf,
+      a.shade(leaf.getBounds(), [0xffe2ee9a, 0xff69b968, 0xff287d4e]),
+    );
+  }
   for (final (i, b) in buds.indexed) {
-    final k = Curves.easeOut.transform(_unit((level * 12 - i + 1.2) / 1.8));
+    final k = Curves.easeOut.transform(_unit((level * 13 - i) / 1.8));
     if (k <= 0) continue;
     final x = b.$1 * k + math.sin(t * _tau + i) * 3.8,
         y = 121 + (b.$2 - 121) * k;
@@ -434,7 +308,7 @@ void _bouquet(_Art a, double level, double t) {
     c.rotate(i * .93 + .065 * math.sin(t * _tau + i));
     final radius = b.$3 * k;
     c.scale(radius / 50, radius / 50);
-    a.oval(0, 5, 88, 84, 0x47283443);
+
     // Overlapping curled petals. Outer petals unfurl before the spiral centre.
     for (int row = 0; row < 4; row++) {
       final n = 8 - row;

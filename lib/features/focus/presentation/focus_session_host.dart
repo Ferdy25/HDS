@@ -12,17 +12,26 @@ import '../../accountability/domain/accountability.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart'
     show
         hdsDarkTheme,
+        homeBreakTheme,
         homeBackground,
         homeGlass,
         homeOrange,
         homeHighlight,
         hdsInk,
-        hdsMuted,
-        hdsSelected;
+        hdsMuted;
 
 class FocusSessionHost extends ConsumerStatefulWidget {
   final Widget child;
   const FocusSessionHost({super.key, required this.child});
+
+  /// Reopen the existing timer from Home, without starting a second session.
+  /// A newly persisted session is still opened by the existing host logic.
+  static void openExisting(BuildContext context, String id) {
+    final host = context.findAncestorStateOfType<_FocusSessionHostState>();
+    if (host == null || !host.mounted) return;
+    host._openFromHabit(id);
+  }
+
   @override
   ConsumerState<FocusSessionHost> createState() => _FocusSessionHostState();
 }
@@ -37,6 +46,13 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
   Timer? _timer;
   String? _sessionId;
   bool _expanded = true;
+  void _openFromHabit(String id) {
+    if (ref.read(activeFocusSessionProvider).asData?.value?.id == id &&
+        !_expanded) {
+      setState(() => _expanded = true);
+    }
+  }
+
   FocusLook? _finale;
   String? _celebrated;
   void _dismissFinale() {
@@ -644,7 +660,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
         if (_needsBannerAccess && !expired)
           TextButton.icon(
             style: TextButton.styleFrom(
-              foregroundColor: art ? const Color(0xff164669) : homeHighlight,
+              foregroundColor: art ? Colors.white : homeHighlight,
             ),
             icon: const Icon(Icons.picture_in_picture_alt_outlined),
             onPressed: _allowBanner,
@@ -653,7 +669,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
         if (session.target.snapshot['appLockEnabled'] == true)
           TextButton.icon(
             style: art
-                ? TextButton.styleFrom(foregroundColor: const Color(0xff164669))
+                ? TextButton.styleFrom(foregroundColor: Colors.white)
                 : null,
             onPressed: () => _showLockedApps(session),
             icon: const Icon(Icons.lock_outline),
@@ -848,8 +864,13 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
             ),
             Center(
               child: Theme(
-                data: hdsDarkTheme(context),
+                data: homeBreakTheme(context),
                 child: AlertDialog(
+                  elevation: 0,
+                  surfaceTintColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                   title: Text(
                     session.isOnBreakAt(now)
                         ? 'End break early?'
@@ -903,8 +924,12 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
                                         ),
-                                        backgroundColor: hdsSelected,
-                                        foregroundColor: homeHighlight,
+                                        backgroundColor: const Color(
+                                          0xffd9eba1,
+                                        ),
+                                        foregroundColor: const Color(
+                                          0xff20351f,
+                                        ),
                                       ),
                                       onPressed:
                                           _breaks.contains(minutes) &&
@@ -966,7 +991,7 @@ class _FocusSessionHostState extends ConsumerState<FocusSessionHost>
                               style: const TextStyle(color: Colors.red),
                             ),
                           ),
-                          const Divider(height: 12),
+                          const SizedBox(height: 8),
                           TextButton(
                             onPressed: () =>
                                 setState(() => _stopDialog = false),
