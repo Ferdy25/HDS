@@ -4,6 +4,10 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.content.pm.ApplicationInfo
+import java.io.ByteArrayOutputStream
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -27,8 +31,8 @@ internal object ScreenTime {
                 }
                 "read" -> {
                     val day = call.argument<Int>("daysAgo")
-                    if (day == null || day !in 0..1) {
-                        result.error("invalid_day", "Choose today or yesterday.", null)
+                    if (day == null || day !in 0..6) {
+                        result.error("invalid_day", "Choose a day within the last seven calendar days.", null)
                         return@setMethodCallHandler
                     }
                     if (!hdsUsageAllowed(activity)) {
@@ -80,6 +84,7 @@ internal object ScreenTime {
         val events = manager.queryEvents(lookback, end)
             ?: error("Usage history unavailable")
         val totals = mutableMapOf<String, Long>()
+        val hourly = mutableMapOf<String, LongArray>()
         var active: String? = null
         var activeClass: String? = null
         var cursor = lookback
@@ -94,6 +99,17 @@ internal object ScreenTime {
             val pkg = active
             if (pkg != null && screenInteractive && !locked && span > 0L) {
                 totals[pkg] = (totals[pkg] ?: 0L) + span
+                var pos = maxOf(cursor, start)
+                val hours = hourly.getOrPut(pkg) { LongArray(24) }
+                while (pos < bounded) {
+                    val hourCal = Calendar.getInstance().apply { timeInMillis = pos }
+                    val hour = hourCal.get(Calendar.HOUR_OF_DAY)
+                    val next = pos + (3600000L - hourCal.get(Calendar.MINUTE)*60000L -
+                        hourCal.get(Calendar.SECOND)*1000L - hourCal.get(Calendar.MILLISECOND))
+                    val stop = minOf(next, bounded)
+                    hours[hour] += stop - pos
+                    pos = stop
+                }
             }
             cursor = bounded
         }
@@ -140,7 +156,29 @@ internal object ScreenTime {
                 val label = try {
                     pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
                 } catch (_: Exception) { pkg }
-                mapOf("packageName" to pkg, "label" to label, "millis" to duration)
+                val category = try {
+                    if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        when (pm.getApplicationInfo(pkg, 0).category) {
+                            ApplicationInfo.CATEGORY_SOCIAL -> "Social"
+                            ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO,
+                            ApplicationInfo.CATEGORY_GAME -> "Entertainment"
+                            ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+                            else -> "Other"
+                        }
+                    } else "Other"
+                } catch (_: Exception) { "Other" }
+                val icon = try {
+                    val drawable = pm.getApplicationIcon(pkg)
+                    val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+                    drawable.setBounds(0, 0, 48, 48)
+                    drawable.draw(Canvas(bitmap))
+                    val stream = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                    bitmap.recycle()
+                    stream.toByteArray()
+                } catch (_: Exception) { null }
+                mapOf("packageName" to pkg, "label" to label, "millis" to duration,
+                    "category" to category, "hours" to hourly[pkg]?.toList(), "icon" to icon)
             }
         return mapOf("apps" to apps, "hasEvents" to (sawEvent || totals.isNotEmpty()),
             "totalMillis" to totals.values.sum(), "start" to start, "end" to end)

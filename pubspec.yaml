@@ -80,7 +80,20 @@ flutter:
     - assets/journal_fonts/
     - assets/poppins/OFL.txt
     - assets/recommendations/
+    - assets/plus_jakarta_sans/OFL.txt
   fonts:
+    - family: Plus Jakarta Sans
+      fonts:
+        - asset: assets/plus_jakarta_sans/PlusJakartaSans-400.ttf
+          weight: 400
+        - asset: assets/plus_jakarta_sans/PlusJakartaSans-500.ttf
+          weight: 500
+        - asset: assets/plus_jakarta_sans/PlusJakartaSans-600.ttf
+          weight: 600
+        - asset: assets/plus_jakarta_sans/PlusJakartaSans-700.ttf
+          weight: 700
+        - asset: assets/plus_jakarta_sans/PlusJakartaSans-800.ttf
+          weight: 800
     - family: Poppins
       fonts:
         - asset: assets/poppins/Poppins-Regular.ttf

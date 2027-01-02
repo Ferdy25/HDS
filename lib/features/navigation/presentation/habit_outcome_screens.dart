@@ -164,61 +164,13 @@ class HabitOutcomeAnalytics extends StatelessWidget {
   const HabitOutcomeAnalytics({super.key});
   @override
   Widget build(BuildContext context) => Theme(
-    data: hdsDarkTheme(context),
+    data: hdsDarkTheme(context).copyWith(
+      textTheme: hdsDarkTheme(context).textTheme
+          .apply(fontFamily: 'Plus Jakarta Sans'),
+    ),
     child: Material(
-      color: homeBackground,
-      child: SafeArea(
-        bottom: false,
-        child: DefaultTabController(
-          length: 2,
-          child: Column(
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1100),
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      color: const Color(0xff24252b),
-                    ),
-                    child: TabBar(
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      dividerHeight: 0,
-                      labelColor: homeBackground,
-                      unselectedLabelColor: hdsInk,
-                      indicator: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        gradient: const LinearGradient(
-                          colors: [homeHighlight, homeOrange],
-                        ),
-                      ),
-                      labelStyle: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                      ),
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      tabs: const [
-                        Tab(text: 'Overview', height: 38),
-                        Tab(text: 'Habit History', height: 38),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const Expanded(
-                child: TabBarView(
-                  children: [
-                    _Overview(),
-                    HabitOutcomeHistory(journalOnly: false),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      color: const Color(0xff131416),
+      child: const SafeArea(bottom: false, child: _Overview()),
     ),
   );
 }
@@ -248,6 +200,18 @@ class _AnalyticsState extends ConsumerState<_Overview>
           final lifecycle = _Lifecycle.read(store);
           return AnalyticsDashboard(
             rows: all.where((row) => !lifecycle.isDeleted(row)).toList(),
+            onHistory: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  backgroundColor: homeBackground,
+                  appBar: AppBar(
+                    backgroundColor: homeBackground,
+                    foregroundColor: hdsInk,
+                  ),
+                  body: const HabitOutcomeHistory(journalOnly: false),
+                ),
+              ),
+            ),
           );
         },
       ),
