@@ -67,112 +67,167 @@ class DailyProgressCard extends ConsumerWidget {
         final fraction = insight == null || insight.total == 0
             ? 0.0
             : insight.completed / insight.total;
+        const ink = Color(0xFF20351F);
+        const green = Color(0xFF426E29);
+        final percent = insight == null || insight.total == 0
+            ? 'N/A'
+            : '${(fraction * 100).round()}%';
+        final breakdown = insight != null
+            ? insight.total == 0
+                  ? 'No habits scheduled'
+                  : '${insight.completed} Completed · ${insight.active} Active · ${insight.pending} Pending · ${insight.missed} Missed/Failed$skippedText'
+            : statusState.hasError
+            ? 'Progress unavailable. Habit data remains on this device.'
+            : 'Loading daily progress…';
         return Semantics(
           label: insight == null
               ? 'Daily progress unavailable'
               : '${insight.completed} of ${insight.total} habits completed',
-          child: LiquidFillContainer(
-            fraction: fraction,
-            track: const Color(0xFF302B28),
-            fill: const Color(0xFF9E4100),
-            highlight: const Color(0xFFB04B00),
+          child: Material(
+            color: const Color(0xFFD9EBA1),
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(13, 10, 13, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.track_changes,
-                        color: homeHighlight,
-                        size: 21,
-                      ),
-                      const SizedBox(width: 6),
-                      const Expanded(
-                        child: Text(
-                          'Daily Progress',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
+              padding: const EdgeInsets.all(15),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final ringSize = box.maxWidth < 300 ? 76.0 : 91.0;
+                  final ring = SizedBox.square(
+                    dimension: ringSize,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        TweenAnimationBuilder<double>(
+                          key: const ValueKey('daily-progress-ring'),
+                          tween: Tween(end: fraction),
+                          duration: homeReducedMotion(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 650),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, progress, _) =>
+                              CircularProgressIndicator(
+                                value: progress,
+                                strokeWidth: 9,
+                                strokeCap: StrokeCap.round,
+                                color: const Color(0xFF79AC2D),
+                                backgroundColor: const Color(0xFFF4F8E5),
+                              ),
+                        ),
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                percent,
+                                style: const TextStyle(
+                                  color: ink,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        insight == null || insight.total == 0
-                            ? '—'
-                            : '${(fraction * 100).round()}%',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 23,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  if (insight != null)
-                    Text(
-                      insight.total == 0
-                          ? 'No habits scheduled'
-                          : '${insight.completed} Completed · ${insight.active} Active · ${insight.pending} Pending · ${insight.missed} Missed/Failed$skippedText',
-                      style: const TextStyle(fontSize: 11, color: Colors.white),
-                    )
-                  else
-                    Text(
-                      statusState.hasError
-                          ? 'Progress unavailable. Habit data remains on this device.'
-                          : 'Loading daily progress…',
-                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                      ],
                     ),
-                  const SizedBox(height: 3),
-                  InkWell(
-                    onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        backgroundColor: homeGlass,
-                        title: Text(
-                          title,
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                        content: Text(
-                          message,
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text(
-                              'Close',
-                              style: TextStyle(color: homeHighlight),
+                  );
+                  final content = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.track_changes, size: 17, color: green),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Daily Progress',
+                              style: TextStyle(
+                                color: ink,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(icon, size: 13, color: Colors.white),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.white,
+                      const SizedBox(height: 6),
+                      Text(
+                        breakdown,
+                        style: const TextStyle(
+                          color: ink,
+                          fontSize: 11,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            backgroundColor: homeGlass,
+                            title: Text(
+                              title,
+                              style: const TextStyle(color: Colors.white),
                             ),
+                            content: Text(
+                              message,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text(
+                                  'Close',
+                                  style: TextStyle(color: homeHighlight),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const Icon(
-                          Icons.chevron_right,
-                          color: Colors.white,
-                          size: 14,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Row(
+                            children: [
+                              Icon(icon, size: 14, color: green),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  title,
+                                  style: const TextStyle(
+                                    color: ink,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right,
+                                size: 15,
+                                color: green,
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
-                ],
+                      ),
+                    ],
+                  );
+                  if (box.maxWidth < 220 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 25) {
+                    return Column(
+                      children: [ring, const SizedBox(height: 8), content],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: content),
+                      const SizedBox(width: 12),
+                      ring,
+                    ],
+                  );
+                },
               ),
             ),
           ),

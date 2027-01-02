@@ -4,6 +4,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/sync/habit_sync_transport.dart';
+import '../../../core/sync/personal_drive.dart';
 import '../domain/creative_document.dart';
 import 'creative_repository.dart';
 
@@ -18,6 +19,101 @@ class JournalCloud extends ChangeNotifier {
   final String account;
   final Future<String?> Function() access;
   final HttpHabitSyncTransport _http;
+  final drive = PersonalDrive();
+  String driveBinding = '';
+  bool driveSupported = false, driveLinking = false, driveReview = false;
+  bool _drivePaused = false;
+  String driveMessage = 'Checking storage…';
+
+  Future<void> prepareDrive() => drive.prepare();
+
+  // Explicit two-stage opt-in: first review the selected Google account, then
+  // bind it. A different Drive cannot silently take over a journal vault.
+  Future<void> connectDrive() async {
+    if (_closed || driveLinking || busy) return;
+    driveLinking = true;
+    notifyListeners();
+    try {
+      final chosen = await drive.authorize(interactive: true);
+      if (_closed) return;
+      final token = await access();
+      if (token == null || _closed) throw JournalExpired();
+      final status = await _http.journal(token, {'op': 'drive_status'});
+      if (status.status != 200) {
+        throw const DriveUnavailable('Update the HDS backend before connecting Drive.');
+      }
+      final bound = status.body['drive_id'] as String;
+      if (_closed) return;
+      driveBinding = bound;
+      driveSupported = true;
+      if (bound.isNotEmpty && bound != chosen.id) {
+        throw const DriveUnavailable('This HDS account uses another Google Drive. Choose the previously linked account.');
+      }
+      driveReview = true;
+      driveMessage = 'Review this Google account before continuing.';
+    } on DriveUnavailable catch (e) {
+      drive.pause();
+      driveMessage = e.message;
+    } catch (_) {
+      drive.pause();
+      driveMessage = 'Drive connection did not finish. Existing data is safe.';
+    } finally {
+      driveLinking = false;
+      if (!_closed) notifyListeners();
+    }
+  }
+
+  Future<void> activateDrive() async {
+    final chosen = drive.identity;
+    if (_closed || busy || driveLinking || !driveReview || chosen == null) return;
+    driveLinking = true;
+    notifyListeners();
+    try {
+      final token = await access();
+      if (_closed || token == null) throw JournalExpired();
+      final result = await _http.journal(token, {
+        'op': 'drive_bind', 'drive_id': chosen.id,
+      });
+      if (result.status != 200 || result.body['drive_id'] != chosen.id) {
+        throw const DriveUnavailable('Could not bind Google Drive safely. Try again.');
+      }
+      if (_closed) return;
+      driveBinding = chosen.id;
+      _drivePaused = false;
+      driveSupported = true;
+      driveReview = false;
+      driveMessage = 'Connected · encrypted journal storage';
+    } on DriveUnavailable catch (e) {
+      driveMessage = e.message;
+    } catch (_) {
+      driveMessage = 'Could not activate Google Drive. Existing data is safe.';
+    } finally {
+      driveLinking = false;
+      if (!_closed) notifyListeners();
+    }
+    if (!_closed && !driveReview && driveBinding.isNotEmpty) {
+      await sync(connect: true);
+    }
+  }
+
+  void cancelDriveReview() {
+    if (_closed || driveLinking || !driveReview) return;
+    driveReview = false;
+    drive.pause();
+    driveMessage = driveBinding.isEmpty
+        ? 'Not connected · HDS storage' : 'Reconnect your linked Drive.';
+    notifyListeners();
+  }
+
+  void pauseDrive() {
+    if (_closed || busy || driveLinking || driveReview) return;
+    _drivePaused = true;
+    drive.pause();
+    pendingChanges = true;
+    driveMessage = 'Drive paused until restart. Reconnect to resume.';
+    notifyListeners();
+  }
+
   bool busy = false, paired = false, needsConnection = false, _closed = false;
   String message = 'Checking account journal sync…';
   bool pendingChanges = false;
@@ -28,6 +124,7 @@ class JournalCloud extends ChangeNotifier {
     _closed = true;
     _code = null;
     _http.close();
+    drive.close();
     await _pending;
     dispose();
   }
@@ -40,7 +137,7 @@ class JournalCloud extends ChangeNotifier {
   }
 
   Future<void> sync({bool connect = false, String? entered}) async {
-    if (_closed) return;
+    if (_closed || driveLinking || driveReview) return;
     if (busy) {
       await _pending;
       if (connect && !_closed && (!paired || needsConnection)) {
@@ -49,6 +146,7 @@ class JournalCloud extends ChangeNotifier {
       return;
     }
     busy = true;
+    notifyListeners();
     _pending = _run(connect, entered);
     await _pending;
     busy = false;
@@ -67,13 +165,39 @@ class JournalCloud extends ChangeNotifier {
       if (_closed || token == null) {
         throw JournalExpired();
       }
+      // The coordinator supplies the immutable Drive binding. Before V14
+      // backends are updated, unbound accounts keep their exact legacy path.
+      final status = await _http.journal(token, {'op': 'drive_status'});
+      if (_closed) return;
+      if (status.status == 200 && status.body['drive_id'] is String) {
+        driveSupported = true;
+        driveBinding = status.body['drive_id'] as String;
+      } else if ((status.status == 400 || status.status == 404) && driveBinding.isEmpty) {
+        driveSupported = false;
+      } else {
+        throw const DriveUnavailable('Could not check personal storage. Changes kept locally.');
+      }
+      if (driveBinding.isNotEmpty) {
+        if (_drivePaused) {
+          throw const DriveUnavailable('Drive paused until restart. Reconnect to resume.');
+        }
+        await drive.ensure(driveBinding);
+        driveMessage = 'Connected · encrypted journal storage';
+      } else {
+        driveMessage = driveSupported ? 'Not connected · HDS storage' : 'Backend update required';
+      }
       message = 'Checking encrypted journals…';
       notifyListeners();
       Future<JournalMap> api(JournalMap payload) async {
         if (_closed) {
           throw JournalExpired();
         }
-        final result = await _http.journal(token, payload);
+        final op = payload['op'];
+        final result = await _http.journal(token, {
+          ...payload,
+          if (driveBinding.isNotEmpty && const ['list', 'get', 'put', 'commit'].contains(op))
+            'drive_id': driveBinding,
+        });
         if (result.status == 409) {
           throw JournalChanged();
         }
@@ -162,6 +286,7 @@ class JournalCloud extends ChangeNotifier {
         account,
         SecretKey(bytes),
         () => !_closed,
+        drive: driveBinding.isEmpty ? null : drive,
       );
       await run.run();
       pendingChanges = run.postponed > 0;
@@ -172,6 +297,10 @@ class JournalCloud extends ChangeNotifier {
           : run.postponed > 0
           ? 'Close the open editor to sync remaining changes.'
           : 'Up to date · ${run.sent} sent · ${run.received} received';
+    } on DriveUnavailable catch (e) {
+      pendingChanges = true;
+      driveMessage = e.message;
+      message = 'Google Drive sync pending. Local changes are safe.';
     } on JournalExpired {
       pendingChanges = true;
       message = 'Reconnect your account to sync.';

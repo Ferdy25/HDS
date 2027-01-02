@@ -64,3 +64,25 @@ func TestAccountJournalRecoveryProofAndValidation(t *testing.T) {
 		t.Fatal("recovery must require identity and prohibit caching")
 	}
 }
+
+func TestPersonalDriveReferenceLimits(t *testing.T) {
+ id := "hds-book-" + strings.Repeat("a", 32)
+ blob := strings.Repeat("b", 32)
+ first := "drive-file-0001"
+ second := "drive-file-0002"
+ for _, tc := range []struct {
+  ref blobRef
+  ok bool
+ }{
+  {blobRef{Blob:blob,N:9,Drive:[]string{first,second}},true},
+  {blobRef{Blob:blob,N:9,Drive:[]string{first}},false},
+  {blobRef{Blob:blob,N:9,Drive:[]string{first,first}},false},
+  {blobRef{Blob:blob,N:1,Drive:[]string{"https://wrong.example/"}},false},
+  {blobRef{Blob:blob,N:1},true},
+ } {
+  q:=journalOp{Op:"commit",Doc:id,Refs:[]blobRef{tc.ref},DriveID:"123456"}
+  if q.valid()!=tc.ok {t.Fatalf("invalid Drive ref validation: %+v",tc)}
+ }
+ if !(journalOp{Op:"drive_bind",DriveID:"valid-id_123"}).valid() {t.Fatal("valid bind rejected")}
+ if (journalOp{Op:"drive_bind",DriveID:"https://bad"}).valid() {t.Fatal("invalid bind accepted")}
+}

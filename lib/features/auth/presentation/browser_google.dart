@@ -7,14 +7,10 @@ import 'package:google_sign_in_web/web_only.dart' as web;
 import '../data/server_identity_repository.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 
-Future<void>? _ready;
 Future<bool> prepareGoogle(BuildContext context) async {
-  final google = GoogleSignIn.instance;
   ServerIdentityRepository.browserToken = null;
   try {
-    await (_ready ??= google.initialize(
-      clientId: const String.fromEnvironment('HDS_GOOGLE_CLIENT_ID'),
-    ));
+    await ServerIdentityRepository.initializeGoogle();
     if (!context.mounted) {
       return false;
     }
@@ -26,7 +22,6 @@ Future<bool> prepareGoogle(BuildContext context) async {
     ServerIdentityRepository.browserToken = token;
     return token != null && token.isNotEmpty;
   } catch (_) {
-    _ready = null;
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

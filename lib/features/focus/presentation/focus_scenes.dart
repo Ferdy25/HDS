@@ -211,61 +211,49 @@ class FocusLandscape extends StatelessWidget {
   final Widget controls;
   @override
   Widget build(BuildContext context) => Material(
-    color: const Color(0xffbcf0ff),
+    color: const Color(0xff24644a),
     child: LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth > box.maxHeight * 1.16 && box.maxWidth > 550;
-        final panel = DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xfffffdf7),
-            borderRadius: BorderRadius.circular(29),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x26244253),
-                blurRadius: 20,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-            child: DefaultTextStyle(
-              style: const TextStyle(
-                fontFamily: 'HdsSans',
-                color: _blue,
-                fontSize: 14,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+        final panel = Padding(
+          padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
+          child: DefaultTextStyle(
+            style: const TextStyle(
+              fontFamily: 'Poppins',
+              color: Colors.white,
+              fontSize: 14,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (wide)
                   Text(
                     title,
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: _blue,
+                      color: Colors.white,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      time,
-                      style: const TextStyle(
-                        fontFeatures: [FontFeature.tabularFigures()],
-                        height: 1.16,
-                        fontSize: 48,
-                        letterSpacing: -1.3,
-                        fontWeight: FontWeight.w800,
-                        color: _blue,
-                      ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    time,
+                    style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()],
+                      height: 1.16,
+                      fontSize: 62,
+                      letterSpacing: -1.3,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
                     ),
                   ),
-                  const SizedBox(height: 9),
-                  controls,
-                ],
-              ),
+                ),
+                const SizedBox(height: 9),
+                controls,
+              ],
             ),
           ),
         );
@@ -315,6 +303,19 @@ class FocusLandscape extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    if (!wide)
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontFamily: 'Poppins',
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     Expanded(
                       child: Align(
                         alignment: wide
@@ -327,7 +328,7 @@ class FocusLandscape extends StatelessWidget {
                                 : 410,
                             maxHeight: wide
                                 ? box.maxHeight
-                                : box.maxHeight * .52,
+                                : box.maxHeight * .60,
                           ),
                           child: SingleChildScrollView(
                             child: SizedBox(

@@ -3,6 +3,17 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+const folderPurple = Color(0xff7047eb),
+    folderYellow = Color(0xffffc94d),
+    folderLime = Color(0xffcddf89),
+    folderBlue = Color(0xff70bdeb),
+    folderPink = Color(0xfff394b1),
+    folderDark = Color(0xff252525),
+    folderDone = Color(0xff777777),
+    folderError = Color(0xffd93636),
+    homeSecondary = Color(0xff303030),
+    homeSurface = Color(0xff262626),
+    homeMuted = Color(0xffb9bbc0);
 const homeBackground = Color(0xFF141517);
 const homeGlass = Color(0xFF29282A);
 const homeOrange = Color(0xFFFF8700);
@@ -35,6 +46,7 @@ class LiquidFillContainer extends StatefulWidget {
     required this.fill,
     required this.track,
     required this.child,
+    this.vertical = false,
     this.highlight,
     this.radius = 14,
     this.animateWave = true,
@@ -42,6 +54,7 @@ class LiquidFillContainer extends StatefulWidget {
   final double fraction;
   final Color fill;
   final Color track;
+  final bool vertical;
   final Color? highlight;
   final double radius;
   final bool animateWave;
@@ -55,7 +68,7 @@ class _LiquidFillContainerState extends State<LiquidFillContainer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _wave = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2800),
+    duration: const Duration(milliseconds: 5000),
   );
   ScrollPosition? _position;
   bool _enabled = false;
@@ -154,6 +167,7 @@ class _LiquidFillContainerState extends State<LiquidFillContainer>
                     fill: widget.fill,
                     track: widget.track,
                     highlight: widget.highlight,
+                    vertical: widget.vertical,
                     moving: widget.animateWave && !reduce,
                   ),
                 ),
@@ -174,12 +188,14 @@ class _LiquidPainter extends CustomPainter {
     required this.fill,
     required this.track,
     required this.highlight,
+    required this.vertical,
     required this.moving,
   }) : super(repaint: wave);
   final double fraction;
   final Animation<double> wave;
   final Color fill;
   final Color track;
+  final bool vertical;
   final Color? highlight;
   final bool moving;
 
@@ -199,6 +215,11 @@ class _LiquidPainter extends CustomPainter {
     if (fraction >= 1) {
       canvas.drawRect(rect, paint);
       return;
+    }
+    if (vertical) {
+      canvas.translate(0, size.height);
+      canvas.rotate(-math.pi / 2);
+      size = Size(size.height, size.width);
     }
     final boundary = size.width * fraction;
     final amplitude = moving
@@ -221,19 +242,11 @@ class _LiquidPainter extends CustomPainter {
       ..lineTo(0, 0)
       ..close();
     canvas.drawPath(path, paint);
-    if (moving) {
-      canvas.drawPath(
-        edge,
-        Paint()
-          ..color = const Color(0xFFF3ECE7)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = .9,
-      );
-    }
   }
 
   @override
   bool shouldRepaint(covariant _LiquidPainter oldDelegate) =>
+      vertical != oldDelegate.vertical ||
       fraction != oldDelegate.fraction ||
       fill != oldDelegate.fill ||
       track != oldDelegate.track ||

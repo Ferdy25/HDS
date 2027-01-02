@@ -58,7 +58,7 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
     if (!homeReducedMotion(context)) {
       await _slide.animateTo(
         -step.toDouble(),
-        duration: const Duration(milliseconds: 230),
+        duration: const Duration(milliseconds: 315),
         curve: Curves.easeOutCubic,
       );
     }
@@ -105,26 +105,10 @@ class _WeeklyDateSelectorState extends State<WeeklyDateSelector>
                 child: AnimatedContainer(
                   duration: homeReducedMotion(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 180),
+                      : const Duration(milliseconds: 290),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(15),
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: selected
-                          ? const [Color(0xFFFFAB45), Color(0xFFFF8D1C)]
-                          : const [Color(0xFF3B393B), Color(0xFF252426)],
-                    ),
-                    border: Border.all(
-                      color: selected ? homeHighlight : const Color(0xFF484649),
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0xFF09090B),
-                        blurRadius: 4,
-                        offset: Offset(0, 3),
-                      ),
-                    ],
+                    color: selected ? homeOrange : homeSecondary,
                   ),
                   alignment: Alignment.center,
                   child: FittedBox(

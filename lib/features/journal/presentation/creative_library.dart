@@ -218,7 +218,8 @@ Future<void> _setHomeVisibility(
 }
 
 class HomeQuickNotesBoard extends ConsumerStatefulWidget {
-  const HomeQuickNotesBoard({super.key});
+  const HomeQuickNotesBoard({super.key, this.grid = false});
+  final bool grid;
 
   @override
   ConsumerState<HomeQuickNotesBoard> createState() =>
@@ -247,7 +248,7 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
   Widget build(BuildContext context) {
     final library = ref.watch(creativeLibraryProvider);
     final noteSize =
-        104.0 *
+        (widget.grid ? 118.0 : 104.0) *
         (MediaQuery.textScalerOf(context).scale(12) / 12)
             .clamp(1.0, 2.5)
             .toDouble();
@@ -256,21 +257,21 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.sticky_note_2_outlined,
                     color: Color(0xFFFFAE55),
                     size: 17,
                   ),
-                  SizedBox(width: 6),
+                  const SizedBox(width: 6),
                   Flexible(
                     child: Text(
                       'Quick Notes',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 15,
+                        fontSize: widget.grid ? 19 : 16,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -333,230 +334,247 @@ class _HomeQuickNotesBoardState extends ConsumerState<HomeQuickNotesBoard> {
                   ),
                 );
               }
+              Widget tile(BuildContext context, int index) {
+                final note = notes[index];
+                final color = Color(note.color);
+                final ink = readableNoteInk(
+                  note.color,
+                  note.data['fontColor'] as int?,
+                );
+                final family = journalFont(note.data['font']);
+                final size = ((note.data['textSize'] as num? ?? 17) * .65)
+                    .clamp(9.0, 22.0)
+                    .toDouble();
+                final previewStyle = TextStyle(
+                  color: ink,
+                  fontFamily: family,
+                  height: 1.25,
+                  fontSize: size,
+                );
+                final preview = _notePreview(note);
+                Future<void> hideNote() async {
+                  final hide = await showDialog<bool>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Hide from Home?'),
+                      content: const Text(
+                        'Your note remains available in All notes.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext, false),
+                          child: const Text('Cancel'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext, true),
+                          child: const Text('Hide'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (hide == true && context.mounted) {
+                    await _setHomeVisibility(
+                      context,
+                      ref.read(creativeRepositoryProvider),
+                      note,
+                      false,
+                    );
+                  }
+                }
+
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(1, 2, 1, 6),
+                  child: SizedBox(
+                    width: noteSize,
+                    height: noteSize,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Material(
+                        color: color,
+                        borderRadius: BorderRadius.circular(4),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  CreativeEditorScreen(document: note),
+                            ),
+                          ),
+                          onLongPress: hideNote,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: CustomPaint(
+                                    painter: NotePaper(
+                                      note.data['paperArt'] as int? ?? 0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                height: 13,
+                                child: ColoredBox(
+                                  color: Color.alphaBlend(
+                                    const Color(0x22FFFFFF),
+                                    color,
+                                  ),
+                                ),
+                              ),
+                              if (note.pinned)
+                                const Positioned(
+                                  right: 6,
+                                  top: 0,
+                                  child: Icon(
+                                    Icons.push_pin,
+                                    color: Color(0xFFAD4C00),
+                                    size: 19,
+                                  ),
+                                ),
+                              Positioned.fill(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    7,
+                                    16,
+                                    7,
+                                    4,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (note.title.trim().isNotEmpty)
+                                        Text(
+                                          note.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: ink,
+                                            fontSize: 12,
+                                            fontFamily: family,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      Expanded(
+                                        child: Text.rich(
+                                          preview.isEmpty
+                                              ? TextSpan(
+                                                  text: 'Write something…',
+                                                  style: previewStyle,
+                                                )
+                                              : notePreviewSpan(
+                                                  preview,
+                                                  note.data,
+                                                  previewStyle,
+                                                  dark:
+                                                      color.computeLuminance() <
+                                                      .28,
+                                                ),
+                                          maxLines: 5,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign:
+                                              switch (note.data['alignment']) {
+                                                'center' => TextAlign.center,
+                                                'right' => TextAlign.right,
+                                                _ => TextAlign.left,
+                                              },
+                                        ),
+                                      ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _date(note.updatedAt),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: ink,
+                                                fontSize: 9,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 15),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                width: 48,
+                                height: 48,
+                                child: Tooltip(
+                                  message: 'Hide from Home',
+                                  child: Semantics(
+                                    button: true,
+                                    label: 'Hide from Home',
+                                    child: InkWell(
+                                      onTap: hideNote,
+                                      child: Align(
+                                        alignment: Alignment.bottomRight,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(5),
+                                          child: Icon(
+                                            Icons.visibility_outlined,
+                                            size: 13,
+                                            color: ink,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              if (widget.grid) {
+                return LayoutBuilder(
+                  builder: (context, box) {
+                    final count = ((box.maxWidth + 8) / (noteSize + 10))
+                        .floor()
+                        .clamp(1, 4);
+                    final side = (box.maxWidth - 8 * (count - 1)) / count;
+                    return SizedBox(
+                      height:
+                          (side + 8) *
+                          ((notes.length / count).ceil().clamp(1, 2)),
+                      child: GridView.builder(
+                        primary: false,
+                        padding: EdgeInsets.zero,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: count,
+                          crossAxisSpacing: 8,
+                          mainAxisExtent: side + 8,
+                        ),
+                        itemCount: notes.length,
+                        itemBuilder: tile,
+                      ),
+                    );
+                  },
+                );
+              }
               return SizedBox(
                 height: noteSize + 8,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: notes.length,
                   separatorBuilder: (_, index) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final note = notes[index];
-                    final color = Color(note.color);
-                    final ink = readableNoteInk(
-                      note.color,
-                      note.data['fontColor'] as int?,
-                    );
-                    final family = journalFont(note.data['font']);
-                    final size = ((note.data['textSize'] as num? ?? 17) * .65)
-                        .clamp(9.0, 22.0)
-                        .toDouble();
-                    final previewStyle = TextStyle(
-                      color: ink,
-                      fontFamily: family,
-                      height: 1.25,
-                      fontSize: size,
-                    );
-                    final preview = _notePreview(note);
-                    Future<void> hideNote() async {
-                      final hide = await showDialog<bool>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: const Text('Hide from Home?'),
-                          content: const Text(
-                            'Your note remains available in All notes.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () =>
-                                  Navigator.pop(dialogContext, false),
-                              child: const Text('Cancel'),
-                            ),
-                            TextButton(
-                              onPressed: () =>
-                                  Navigator.pop(dialogContext, true),
-                              child: const Text('Hide'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (hide == true && context.mounted) {
-                        await _setHomeVisibility(
-                          context,
-                          ref.read(creativeRepositoryProvider),
-                          note,
-                          false,
-                        );
-                      }
-                    }
-
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(1, 2, 1, 6),
-                      child: SizedBox(
-                        width: noteSize,
-                        height: noteSize,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: color,
-                            borderRadius: BorderRadius.circular(4),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x55000000),
-                                offset: Offset(1, 3),
-                                blurRadius: 4,
-                              ),
-                            ],
-                          ),
-                          child: Material(
-                            color: color,
-                            borderRadius: BorderRadius.circular(4),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () => Navigator.of(context).push<void>(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      CreativeEditorScreen(document: note),
-                                ),
-                              ),
-                              onLongPress: hideNote,
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: NotePaper(
-                                          note.data['paperArt'] as int? ?? 0,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
-                                    height: 13,
-                                    child: ColoredBox(
-                                      color: Color.alphaBlend(
-                                        const Color(0x22FFFFFF),
-                                        color,
-                                      ),
-                                    ),
-                                  ),
-                                  if (note.pinned)
-                                    const Positioned(
-                                      right: 6,
-                                      top: 0,
-                                      child: Icon(
-                                        Icons.push_pin,
-                                        color: Color(0xFFAD4C00),
-                                        size: 19,
-                                      ),
-                                    ),
-                                  Positioned.fill(
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        7,
-                                        16,
-                                        7,
-                                        4,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          if (note.title.trim().isNotEmpty)
-                                            Text(
-                                              note.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: ink,
-                                                fontSize: 12,
-                                                fontFamily: family,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          Expanded(
-                                            child: Text.rich(
-                                              preview.isEmpty
-                                                  ? TextSpan(
-                                                      text: 'Write something…',
-                                                      style: previewStyle,
-                                                    )
-                                                  : notePreviewSpan(
-                                                      preview,
-                                                      note.data,
-                                                      previewStyle,
-                                                      dark:
-                                                          color
-                                                              .computeLuminance() <
-                                                          .28,
-                                                    ),
-                                              maxLines: 5,
-                                              overflow: TextOverflow.ellipsis,
-                                              textAlign: switch (note
-                                                  .data['alignment']) {
-                                                'center' => TextAlign.center,
-                                                'right' => TextAlign.right,
-                                                _ => TextAlign.left,
-                                              },
-                                            ),
-                                          ),
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  _date(note.updatedAt),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: ink,
-                                                    fontSize: 9,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 15),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    right: 0,
-                                    bottom: 0,
-                                    width: 48,
-                                    height: 48,
-                                    child: Tooltip(
-                                      message: 'Hide from Home',
-                                      child: Semantics(
-                                        button: true,
-                                        label: 'Hide from Home',
-                                        child: InkWell(
-                                          onTap: hideNote,
-                                          child: Align(
-                                            alignment: Alignment.bottomRight,
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(5),
-                                              child: Icon(
-                                                Icons.visibility_outlined,
-                                                size: 13,
-                                                color: ink,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+                  itemBuilder: tile,
                 ),
               );
             },

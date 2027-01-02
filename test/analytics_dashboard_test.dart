@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,26 +98,15 @@ void main() {
       final ring = find.byKey(const ValueKey('category-ring'));
       await t.ensureVisible(ring);
       await t.pump();
-      await t.tapAt(t.getCenter(ring) + Offset(t.getSize(ring).width * .36, 0));
+      await t.tapAt(t.getCenter(ring) + Offset(t.getSize(ring).width * .2, 0));
       await t.pump();
-      expect(find.textContaining('20 min timed'), findsOneWidget);
-      await t.tapAt(t.getCenter(ring));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text('Category Details'), findsOneWidget);
+      expect(find.textContaining('20 min timed'), findsWidgets);
+      await t.tap(find.text('Close'));
       await t.pump();
-      expect(find.textContaining('20 min timed'), findsNothing);
-      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      await mouse.moveTo(
-        t.getCenter(ring) + Offset(-t.getSize(ring).width * .36, 0),
-      );
-      await t.pump();
-      expect(find.textContaining('20 min timed'), findsOneWidget);
-      await mouse.removePointer();
-      await t.pump();
-      t
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position
-          .jumpTo(0);
-      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.ensureVisible(find.text('All Categories'));
       await t.tap(find.text('All Categories'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
@@ -127,13 +115,59 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       expect(find.text('min recorded'), findsOneWidget);
       expect(find.text('20'), findsWidgets);
-      await t.drag(find.byType(ListView).first, const Offset(0, -1150));
+      await t.tap(find.text('Habits'));
       await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text('Habit breakdown'), findsOneWidget);
+      expect(find.text('Duration completion'), findsOneWidget);
+      await t.ensureVisible(find.text('Consistency'));
+      await t.tap(find.text('Consistency'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
       expect(find.text('Consistency heatmap'), findsOneWidget);
+      await t.ensureVisible(find.text('App Usage').first);
+      await t.tap(find.text('App Usage').first);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('screen-time')), findsOneWidget);
+      await t.ensureVisible(find.text('Overview'));
+      await t.tap(find.text('Overview'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text('min recorded'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
   }
+  testWidgets('History callback and horizontal navigation remain usable', (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(800, 430));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    var opened = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AnalyticsDashboard(rows: const [], onHistory: () => opened++),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Habit History'));
+    expect(opened, 1);
+    final page = find.byType(TabBarView);
+    await t.dragFrom(
+      t.getTopLeft(page) + const Offset(610, 50),
+      const Offset(-480, 0),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Habit breakdown'), findsOneWidget);
+    await t.tap(find.text('Consistency'));
+    await t.pumpAndSettle();
+    expect(find.text('Consistency heatmap'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
   testWidgets('A missed day switches off live glow but retains the record', (
     t,
   ) async {
@@ -155,8 +189,16 @@ void main() {
     ]);
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('Current streak-off')), findsOneWidget);
-    expect(find.byKey(const ValueKey('Best streak-off')), findsOneWidget);
-    expect(find.text('2 days'), findsOneWidget);
+    expect(find.text('Best streak'), findsNothing);
+    expect(find.text('0'), findsWidgets);
+    expect(
+      ActivityReport([
+        sample(1),
+        sample(2),
+        sample(0, status: 'missed', minutes: 0),
+      ], DateTime.now()).best,
+      2,
+    );
     await t.pumpWidget(const SizedBox());
   });
   testWidgets('Empty days do not animate or show pretend data', (t) async {

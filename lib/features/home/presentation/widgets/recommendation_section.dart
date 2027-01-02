@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -214,193 +215,213 @@ class _RecommendationSectionState extends State<RecommendationSection> {
             _restartTimer();
           }
         },
-        child: RepaintBoundary(
-          child: ClipRect(
-            child: AnimatedSwitcher(
-              duration: reducedMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 270),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) => AnimatedBuilder(
-                animation: animation,
-                child: child,
-                builder: (context, w) {
-                  final sign = animation.status == AnimationStatus.reverse
-                      ? -_direction
-                      : _direction;
-                  return FractionalTranslation(
-                    translation: Offset(sign * (1 - animation.value), 0),
-                    child: w,
-                  );
-                },
-              ),
-              child: _Ticket(
-                key: ValueKey(_index),
-                item: item,
-                number: _index,
-                count: _items.length,
+        behavior: HitTestBehavior.opaque,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Recommendation',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Ticket extends StatelessWidget {
-  const _Ticket({
-    super.key,
-    required this.item,
-    required this.number,
-    required this.count,
-  });
-  final _Recommendation item;
-  final int number, count;
-  static const palettes = [
-    [Color(0xffffb4c9), Color(0xffff92af), Color(0xffffa88c)],
-    [Color(0xff94ead5), Color(0xffa4efcc), Color(0xffd3f3bd)],
-    [Color(0xffc1b1ff), Color(0xffd1c4ff), Color(0xffffcef0)],
-    [Color(0xffffbd82), Color(0xffffd58a), Color(0xffffe3a3)],
-    [Color(0xff98ccff), Color(0xffaedbff), Color(0xffb3ede7)],
-    [Color(0xffffae91), Color(0xffffbaad), Color(0xffffc3cf)],
-  ];
-  @override
-  Widget build(BuildContext context) {
-    const ink = Color(0xff241d28);
-    return ClipPath(
-      clipper: const _TicketEdge(),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: palettes[number % palettes.length],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: CustomPaint(
-          foregroundPainter: const _Perforation(),
-          child: Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 12, right: 17),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 62,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(item.icon, size: 26, color: ink),
-                      const SizedBox(height: 4),
-                      FittedBox(
-                        child: Text(
-                          '${(number + 1).toString().padLeft(2, "0")} / $count',
-                          style: const TextStyle(
-                            color: ink,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 10,
-                            letterSpacing: .45,
+            const SizedBox(height: 8),
+            LayoutBuilder(
+              builder: (context, box) {
+                final width = math.min(290.0, box.maxWidth * .93);
+                const gap = 10.0;
+                final visible = math.min(
+                  3,
+                  math.max(1, ((box.maxWidth + gap) / (width + gap)).ceil()),
+                );
+                final height =
+                    136.0 +
+                    math.max(
+                          0.0,
+                          MediaQuery.textScalerOf(context).scale(14) - 14,
+                        ) *
+                        13;
+                return SizedBox(
+                  height: height,
+                  child: RepaintBoundary(
+                    child: ClipRect(
+                      child: AnimatedSwitcher(
+                        duration: reducedMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 270),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) =>
+                            AnimatedBuilder(
+                              animation: animation,
+                              child: child,
+                              builder: (_, w) {
+                                final sign =
+                                    animation.status == AnimationStatus.reverse
+                                    ? -_direction
+                                    : _direction;
+                                return FractionalTranslation(
+                                  translation: Offset(
+                                    sign * (1 - animation.value) * .42,
+                                    0,
+                                  ),
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: w,
+                                  ),
+                                );
+                              },
+                            ),
+                        child: OverflowBox(
+                          key: ValueKey((_index, visible, width)),
+                          alignment: Alignment.centerLeft,
+                          minWidth: width * visible + gap * (visible - 1),
+                          maxWidth: width * visible + gap * (visible - 1),
+                          child: Row(
+                            children: [
+                              for (
+                                int offset = 0;
+                                offset < visible;
+                                offset++
+                              ) ...[
+                                if (offset != 0) const SizedBox(width: gap),
+                                SizedBox(
+                                  key: ValueKey('recommendation-card-$offset'),
+                                  width: width,
+                                  height: height,
+                                  child: _PhotoCard(
+                                    item:
+                                        _items[(_index + offset) %
+                                            _items.length],
+                                    number: (_index + offset) % _items.length,
+                                    count: _items.length,
+                                    width: width,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 15),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Recommendation',
-                        style: TextStyle(
-                          color: ink,
-                          fontSize: 11,
-                          letterSpacing: .45,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        item.title,
-                        style: const TextStyle(
-                          color: ink,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          height: 1.35,
-                        ),
-                      ),
-                      Text(
-                        item.description,
-                        style: const TextStyle(
-                          color: ink,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                );
+              },
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _TicketEdge extends CustomClipper<Path> {
-  const _TicketEdge();
-  @override
-  Path getClip(Size size) {
-    final body = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(13)),
-      );
-    final holes = Path();
-    for (final y in [0.0, size.height]) {
-      holes.addOval(Rect.fromCircle(center: Offset(62, y), radius: 6));
-    }
-    for (final x in [0.0, size.width]) {
-      for (double y = size.height / 2; y >= 12; y -= 10) {
-        holes.addOval(Rect.fromCircle(center: Offset(x, y), radius: 2.5));
-        if (y != size.height / 2) {
-          holes.addOval(
-            Rect.fromCircle(center: Offset(x, size.height - y), radius: 2.5),
-          );
-        }
-      }
-    }
-    return Path.combine(PathOperation.difference, body, holes);
-  }
+class _PhotoCard extends StatelessWidget {
+  const _PhotoCard({
+    required this.item,
+    required this.number,
+    required this.count,
+    required this.width,
+  });
+  final _Recommendation item;
+  final int number, count;
+  final double width;
 
   @override
-  bool shouldReclip(_TicketEdge oldClipper) => false;
-}
-
-class _Perforation extends CustomPainter {
-  const _Perforation();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xff514250)
-      ..strokeWidth = 1.25;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        (Offset.zero & size).deflate(7),
-        const Radius.circular(9),
+  Widget build(BuildContext context) {
+    final index = _recommendations.indexOf(item);
+    const tones = <Color>[
+      Color(0xff58432e),
+      Color(0xff514533),
+      Color(0xff304b35),
+      Color(0xff574632),
+      Color(0xff3e4c3b),
+      Color(0xff36533b),
+      Color(0xff3e4c3b),
+      Color(0xff5b4937),
+      Color(0xff604633),
+      Color(0xff504b36),
+      Color(0xff3d4943),
+      Color(0xff57503d),
+    ];
+    final tone = tones[index];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: ColoredBox(
+        color: tone,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: width * .34,
+              child: Image.asset(
+                'assets/recommendations/$index.jpg',
+                fit: BoxFit.cover,
+                cacheWidth: 260,
+                errorBuilder: (_, error, stack) => Center(
+                  child: Icon(item.icon, color: Colors.white, size: 30),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(11, 9, 10, 9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xfff1e8d4),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      item.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.2,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: Text(
+                          item.description,
+                          maxLines: 5,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            height: 1.22,
+                            color: Color(0xfff1e8d4),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${(number + 1).toString().padLeft(2, '0')} / ${count.toString().padLeft(2, '0')}',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xfff1e8d4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..color = const Color(0xff5b4352)
-        ..strokeWidth = .85,
     );
-    for (double y = 10; y < size.height - 10; y += 7) {
-      canvas.drawLine(Offset(62, y), Offset(62, y + 3.5), paint);
-    }
   }
-
-  @override
-  bool shouldRepaint(_Perforation oldDelegate) => false;
 }

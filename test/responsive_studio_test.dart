@@ -109,7 +109,7 @@ void main() {
     final small = Uint8List.fromList([1, 2, 3]);
     expect(await prepareImage(small), same(small));
   });
-  testWidgets('Home keeps the phone order on tablets and phones', (t) async {
+  testWidgets('Home adapts to tablet and restores phone order', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1189, 660);
     addTearDown(t.view.reset);
@@ -145,7 +145,13 @@ void main() {
       );
     }
 
-    checkOrder();
+    expect(find.byKey(const ValueKey('home-columns')), findsOneWidget);
+    expect(
+      t.getBottomLeft(find.byType(RecommendationSection)).dy,
+      lessThanOrEqualTo(
+        t.getTopLeft(find.byKey(const ValueKey('home-columns'))).dy,
+      ),
+    );
     t.view.physicalSize = const Size(390, 840);
     await t.pumpAndSettle();
     checkOrder();

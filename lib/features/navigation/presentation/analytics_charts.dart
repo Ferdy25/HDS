@@ -30,7 +30,7 @@ class _TrendState extends State<_Trend> {
     final period = widget.period;
     final selected = period.selected;
     final cats = period.categories.keys.toList()..sort();
-    final accent = _accent(widget.category);
+    const accent = _orangeV3;
     final values = [
       for (final d in period.daily) metric == 0 ? d.done : d.minutes,
     ];
@@ -345,11 +345,7 @@ class _Tip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
       color: const Color(0xff101116),
-      border: Border.all(color: color),
       borderRadius: BorderRadius.circular(14),
-      boxShadow: const [
-        BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 5)),
-      ],
     ),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     child: Column(
@@ -360,243 +356,153 @@ class _Tip extends StatelessWidget {
   );
 }
 
-class _Categories extends StatefulWidget {
+class _Categories extends StatelessWidget {
   const _Categories({super.key, required this.period});
   final ActivityPeriod period;
   @override
-  State<_Categories> createState() => _CategoriesState();
-}
-
-class _CategoriesState extends State<_Categories> {
-  String? hover, pin;
-  void change(String? name, {bool tap = false}) {
-    if (!tap && hover == name) return;
-    setState(() {
-      if (tap) {
-        pin = pin == name ? null : name;
-        hover = null;
-      } else {
-        hover = name;
-      }
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final data = widget.period.categories;
-    final names = data.keys.toList()
-      ..sort((a, b) {
-        final cmp = data[b]!.count.compareTo(data[a]!.count);
-        return cmp == 0 ? a.compareTo(b) : cmp;
-      });
-    final total = data.values.fold<int>(0, (n, v) => n + v.count);
-    final active = hover ?? pin;
-    final detail = data[active];
+    final names = period.categories.keys.toList()..sort();
+    final total = period.categories.values.fold<int>(0, (n, v) => n + v.count);
     final portions = [
-      for (final name in names) (data[name]!.count / total, _accent(name)),
+      for (final name in names)
+        (period.categories[name]!.count / total, _accent(name)),
     ];
-    return _card([
-      Visibility(
-        visible: detail == null,
-        maintainSize: true,
-        maintainState: true,
-        maintainAnimation: true,
+    void open(String? selected) {
+      Widget detail(BuildContext c) => SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Activity by category', style: _title),
-            const SizedBox(height: 5),
-            Text(
-              'All categories · Last ${widget.period.length} days',
-              style: _soft,
+            const Text('Category Details', style: _title),
+            for (final name in [
+              ?selected,
+              ...names.where((n) => n != selected),
+            ]) ...[
+              const SizedBox(height: 14),
+              Text(name, style: _title.copyWith(color: _accent(name))),
+              Builder(
+                builder: (_) {
+                  final d = period.categories[name]!;
+                  return Text(
+                    '${d.done}/${d.count} completed · ${_percent(d.done, d.count)}\n${d.minutes} min timed · ${d.planned} min planned\nMissed: ${d.missed} · Skipped: ${d.skipped} · Failed: ${d.failed}\n${d.unmeasured} without measured time',
+                    style: _soft,
+                  );
+                },
+              ),
+            ],
+            if (names.isEmpty)
+              const Text('No recorded outcomes in this period.', style: _soft),
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Close'),
             ),
           ],
         ),
-      ),
-      if (total == 0)
-        const SizedBox(
-          height: 138,
-          child: Center(
-            child: Text('No recorded outcomes in this period.', style: _soft),
+      );
+      if (MediaQuery.sizeOf(context).width >= 760) {
+        showDialog<void>(
+          context: context,
+          builder: (c) => Dialog(
+            backgroundColor: _surface,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: detail(c),
+            ),
           ),
-        )
-      else ...[
-        const SizedBox(height: 13),
-        LayoutBuilder(
-          builder: (context, c) {
-            final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-            final sideBySide = c.maxWidth >= 308 * scale;
-            final size = sideBySide ? math.min(c.maxWidth * .45, 196.0) : 176.0;
-            String? hit(Offset pos) {
-              final v = pos - Offset(size / 2, size / 2);
-              if (v.distance > size / 2 || v.distance < size * .23) return null;
-              var t = ((v.direction + math.pi / 2) / (2 * math.pi)) % 1;
-              for (int i = 0; i < names.length; i++) {
-                t -= portions[i].$1;
-                if (t < 0) return names[i];
-              }
-              return names.last;
-            }
+        );
+      } else {
+        showModalBottomSheet<void>(
+          context: context,
+          backgroundColor: _surface,
+          isScrollControlled: true,
+          showDragHandle: true,
+          builder: (c) => SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(c).height * .72,
+              ),
+              child: detail(c),
+            ),
+          ),
+        );
+      }
+    }
 
-            final ring = MouseRegion(
-              onHover: (e) => change(hit(e.localPosition)),
-              onExit: (_) => change(null),
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
+    return Column(
+      children: [
+        InkWell(
+          onTap: () => open(null),
+          child: const Text(
+            'Activity by category ›',
+            style: _title,
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (total == 0)
+          const Text(
+            'No recorded outcomes',
+            style: _soft,
+            textAlign: TextAlign.center,
+          )
+        else
+          LayoutBuilder(
+            builder: (_, c) {
+              final size = math.min(c.maxWidth, 82.0);
+              return GestureDetector(
                 key: const ValueKey('category-ring'),
-                behavior: HitTestBehavior.opaque,
-                onTapUp: (e) => change(hit(e.localPosition), tap: true),
+                onTapUp: (e) {
+                  var t =
+                      (((e.localPosition - Offset(size / 2, size / 2))
+                                  .direction +
+                              math.pi / 2) /
+                          (math.pi * 2)) %
+                      1;
+                  String? name;
+                  for (var i = 0; i < names.length; i++) {
+                    t -= portions[i].$1;
+                    if (t < 0) {
+                      name = names[i];
+                      break;
+                    }
+                  }
+                  open(name);
+                },
                 child: SizedBox.square(
                   dimension: size,
-                  child: CustomPaint(
-                    painter: _Ring(portions, names.indexOf(active ?? '')),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '$total',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: hdsInk,
-                              fontSize: 25,
-                            ),
-                          ),
-                          const Text('recorded', style: _soft),
-                        ],
-                      ),
-                    ),
-                  ),
+                  child: CustomPaint(painter: _CategoryPie(portions)),
                 ),
-              ),
-            );
-            final legend = Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final name in names)
-                  MouseRegion(
-                    onEnter: (_) => change(name),
-                    onExit: (_) => change(null),
-                    child: InkWell(
-                      key: ValueKey('category-$name'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => change(name, tap: true),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        child: Row(
-                          children: [
-                            Icon(Icons.circle, size: 10, color: _accent(name)),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
-                                name,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: active == name
-                                      ? _accent(name)
-                                      : hdsInk,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              _percent(data[name]!.count, total),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: hdsMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-            return TapRegion(
-              onTapOutside: (_) => change(null, tap: true),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    children: [
-                      if (sideBySide)
-                        Row(
-                          children: [
-                            ring,
-                            const SizedBox(width: 12),
-                            Expanded(child: legend),
-                          ],
-                        )
-                      else ...[
-                        ring,
-                        const SizedBox(height: 8),
-                        legend,
-                      ],
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Tap a segment or category for details',
-                        style: _soft,
-                      ),
-                    ],
-                  ),
-                  if (detail != null)
-                    Positioned(
-                      top: -57 * scale,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: _Tip(
-                          color: _accent(active),
-                          children: [
-                            Wrap(
-                              spacing: 10,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  active!,
-                                  style: TextStyle(
-                                    color: _accent(active),
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  '${detail.done}/${detail.count} completed  ·  ${_percent(detail.done, detail.count)}',
-                                  style: _title.copyWith(fontSize: 14),
-                                ),
-                              ],
-                            ),
-                            Text(
-                              '${detail.measurable == 0 ? '—' : '${detail.minutes} min'} timed  ·  ${detail.planned} min planned',
-                              style: _soft,
-                            ),
-                            if (detail.measurable > 0 &&
-                                detail.measurable != detail.planned)
-                              Text(
-                                'Timed goal: ${detail.measurable} min · ${_percent(detail.minutes, detail.measurable)}',
-                                style: _soft,
-                              ),
-                            if (detail.unmeasured != 0)
-                              Text(
-                                '${detail.unmeasured} without measured time',
-                                style: _soft,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
       ],
-    ]);
+    );
   }
+}
+
+class _CategoryPie extends CustomPainter {
+  const _CategoryPie(this.portions);
+  final List<(double, Color)> portions;
+  @override
+  void paint(Canvas canvas, Size size) {
+    var start = -math.pi / 2;
+    for (final entry in portions) {
+      final sweep = entry.$1 * math.pi * 2;
+      canvas.drawArc(
+        Offset.zero & size,
+        start + .012,
+        math.max(0, sweep - .024),
+        true,
+        Paint()..color = entry.$2,
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CategoryPie oldDelegate) =>
+      oldDelegate.portions != portions;
 }
 
 class _Ring extends CustomPainter {

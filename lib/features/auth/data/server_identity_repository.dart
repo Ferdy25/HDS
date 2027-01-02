@@ -333,6 +333,23 @@ class ServerIdentityRepository
 
   static String? browserToken;
   static Future<void>? _googleInitialization;
+
+  /// One SDK initialization shared by sign-in and optional Drive consent.
+  static Future<void> initializeGoogle() {
+    const clientId = String.fromEnvironment('HDS_GOOGLE_CLIENT_ID');
+    if (clientId.isEmpty) {
+      return Future.error(const IdentityFailure(
+        'Google Sign-In is not configured in this build.',
+      ));
+    }
+    return _googleInitialization ??= GoogleSignIn.instance.initialize(
+      clientId: kIsWeb ? clientId : null,
+      serverClientId: kIsWeb ? null : clientId,
+    ).onError((Object error, StackTrace stack) {
+      _googleInitialization = null;
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
   Future<String> _googleToken() async {
     const clientId = String.fromEnvironment('HDS_GOOGLE_CLIENT_ID');
     if (clientId.isEmpty) {
@@ -350,9 +367,7 @@ class ServerIdentityRepository
     }
     final google = GoogleSignIn.instance;
     try {
-      await (_googleInitialization ??= google.initialize(
-        serverClientId: clientId,
-      ));
+      await initializeGoogle();
       await google.signOut();
       if (kDebugMode) {
         debugPrint('[HDS-GOOGLE] opening Google authentication');
