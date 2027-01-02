@@ -126,6 +126,12 @@ void main() {
           await t.ensureVisible(targetTitle);
           await t.tap(targetTitle);
           await waitFor(play);
+          final hiddenSource = find.descendant(
+            of: find.byKey(const ValueKey('folder-play-real')),
+            matching: find.byWidgetPredicate((w) => w is Visibility && !w.visible),
+          );
+          expect(hiddenSource, findsOneWidget);
+          expect(t.getCenter(dialog).dx, closeTo(195, 2));
           await t.ensureVisible(play);
           await t.tap(play);
           await waitFor(find.byTooltip('Minimize session'));
@@ -155,8 +161,15 @@ void main() {
             AccountabilityStatus.scheduled,
           );
           await t.tap(dialogAction('Close'));
-          await t.pump(const Duration(milliseconds: 500));
-          expect(targetTitle, findsOneWidget);
+          // The lifted folder stays hidden through the reverse animation.
+          // Wait for the actual source to become visible and tappable again.
+          final returnedSource = find.descendant(
+            of: find.byKey(const ValueKey('folder-play-real')),
+            matching: find.byWidgetPredicate((w) => w is Visibility && w.visible),
+          );
+          await waitFor(returnedSource);
+          expect(hiddenSource, findsNothing);
+          expect(targetTitle.hitTestable(), findsOneWidget);
           await t.ensureVisible(targetTitle);
           await t.tap(targetTitle);
           await waitFor(reopen);

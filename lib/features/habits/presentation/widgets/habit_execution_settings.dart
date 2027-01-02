@@ -105,16 +105,21 @@ class _HabitExecutionSettingsState
       ),
     );
     Widget toggle(String key, String title, String subtitle, IconData icon) =>
-        SwitchListTile(
+        CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           secondary: Icon(icon, color: homeHighlight),
+          controlAffinity: ListTileControlAffinity.trailing,
+          fillColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? homeOrange : hdsField),
+          checkColor: homeBackground,
+          side: BorderSide.none,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
           title: Text(
             title,
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           subtitle: Text(subtitle),
           value: v[key] == true,
-          onChanged: enabled ? (value) => change(key, value) : null,
+          onChanged: enabled ? (value) => change(key, value == true) : null,
         );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

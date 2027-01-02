@@ -333,6 +333,7 @@ class HabitStore extends ChangeNotifier {
   bool applyScheduleTransaction({
     required DateTime date,
     required String targetTitle,
+    String? targetDescription,
     required String targetCategory,
     required int targetDuration,
     required int targetStartMinutes,
@@ -420,6 +421,7 @@ class HabitStore extends ChangeNotifier {
     final targetHabit = {
       'id': targetId,
       'title': targetTitle.trim(),
+      if (targetDescription != null) 'description': targetDescription.trim(),
       'category': targetCategory,
       'duration': targetDuration,
       'startHour': targetStartMinutes ~/ 60,
@@ -457,6 +459,8 @@ class HabitStore extends ChangeNotifier {
 
       if (habit['isOccurrence'] == true) {
         _scheduleOverrides[id] = {
+          if (_scheduleOverrides[id]?.containsKey('description') == true)
+            'description': _scheduleOverrides[id]!['description'],
           'startHour': habit['startHour'],
           'startMinute': habit['startMinute'],
         };
@@ -589,6 +593,9 @@ class HabitStore extends ChangeNotifier {
     final editedTarget = working[targetIndex];
 
     editedTarget['title'] = title.trim();
+    if (targetHabit.containsKey('description')) {
+      editedTarget['description'] = targetHabit['description'];
+    }
     editedTarget['category'] = category;
     editedTarget['duration'] = duration;
     editedTarget['startHour'] = targetStartMinutes ~/ 60;
@@ -626,6 +633,8 @@ class HabitStore extends ChangeNotifier {
 
       if (habit['isOccurrence'] == true && id != targetId) {
         _scheduleOverrides[id] = {
+          if (_scheduleOverrides[id]?.containsKey('description') == true)
+            'description': _scheduleOverrides[id]!['description'],
           'startHour': habit['startHour'],
           'startMinute': habit['startMinute'],
         };
@@ -635,6 +644,7 @@ class HabitStore extends ChangeNotifier {
     if (editedTarget['isOccurrence'] == true) {
       _scheduleOverrides[targetId] = {
         'title': editedTarget['title'],
+        if (editedTarget.containsKey('description')) 'description': editedTarget['description'],
         'category': editedTarget['category'],
         'duration': editedTarget['duration'],
         'startHour': editedTarget['startHour'],
@@ -1121,6 +1131,8 @@ class HabitStore extends ChangeNotifier {
 
       if (id != null) {
         _scheduleOverrides[id] = {
+          if (_scheduleOverrides[id]?.containsKey('description') == true)
+            'description': _scheduleOverrides[id]!['description'],
           'title': title,
           'category': category,
           'duration': duration,
@@ -1345,6 +1357,7 @@ class HabitStore extends ChangeNotifier {
     String habitId, {
     Map<String, dynamic> executionSettings = const {},
     required String title,
+    String? description,
     required String category,
     required int duration,
     required int startHour,
@@ -1371,6 +1384,7 @@ class HabitStore extends ChangeNotifier {
     final updated = Map<String, dynamic>.from(master);
 
     updated['title'] = title.trim();
+    if (description != null) updated['description'] = description.trim();
     updated['category'] = category;
     updated['duration'] = duration;
     updated['startHour'] = startHour;
@@ -1726,6 +1740,7 @@ class HabitStore extends ChangeNotifier {
 
           day[idx].addAll({
             'title': edited['title'],
+            if (edited.containsKey('description')) 'description': edited['description'],
             'category': edited['category'],
             'duration': edited['duration'],
             'startHour': edited['startHour'],
@@ -1757,6 +1772,7 @@ class HabitStore extends ChangeNotifier {
 
           final changes = {
             'title': edited['title'],
+            if (edited.containsKey('description')) 'description': edited['description'],
             'category': edited['category'],
             'duration': edited['duration'],
             'startHour': edited['startHour'],

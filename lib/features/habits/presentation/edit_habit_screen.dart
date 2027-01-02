@@ -3,7 +3,7 @@ import '../../accountability/presentation/viewmodels/accountability_viewmodel.da
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'widgets/habit_palette.dart';
+import 'widgets/habit_form_revision.dart';
 import '../../home/presentation/widgets/hds_dark_theme.dart';
 import '../../focus/data/focus_lock_platform.dart';
 import 'widgets/habit_time_panel.dart';
@@ -41,6 +41,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   static const Color primaryColor = homeOrange;
 
   late TextEditingController _titleController;
+  final _descriptionController = TextEditingController();
   late TextEditingController _durationController;
 
   late DateTime _startDate; // schedule/occurrence anchor
@@ -69,7 +70,6 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     'Other',
   ];
 
-  final List<String> _priorities = ['High', 'Low'];
   final Set<String> _permissionRequested = {};
   bool _priorityPermissionBusy = false;
   Map<String, dynamic> _executionSettings = const {
@@ -96,6 +96,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     super.initState();
 
     _titleController = TextEditingController(text: widget.habit['title'] ?? '');
+    _descriptionController.text = widget.habit['description']?.toString() ?? '';
 
     final initialDuration = widget.habit['duration'] ?? 60;
 
@@ -164,6 +165,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   @override
   void dispose() {
     _titleController.dispose();
+    _descriptionController.dispose();
     _durationController.dispose();
     super.dispose();
   }
@@ -203,33 +205,12 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   // =========================================================
 
   List<Widget> _titleFields() => [
-    const Text(
-      'Habit name',
-      style: TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        color: hdsInk,
-      ),
-    ),
-    const SizedBox(height: 8),
-    _buildField(
-      child: TextField(
-        controller: _titleController,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-          color: hdsInk,
-        ),
-        decoration: const InputDecoration(
-          hintText: 'e.g. Read 10 pages',
-          border: InputBorder.none,
-        ),
-      ),
-    ),
-    const SizedBox(height: 24),
-    _buildLabel('Category'),
-    _buildCategorySelector(),
+    HabitFormText(controller: _titleController, description: false),
+    const SizedBox(height: 14),
+    HabitFormText(controller: _descriptionController, description: true),
+    const SizedBox(height: 16),
+    HabitCategoryRow(value: _category, categories: _categories,
+      onChanged: _isSaving ? null : (category) => setState(() => _category = category)),
   ];
 
   List<Widget> _scheduleFields() => widget.occurrenceOnly
@@ -306,80 +287,18 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     ),
   ];
 
-  Widget _section(String title, List<Widget> fields) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: homeGlass,
-      borderRadius: BorderRadius.circular(18),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            color: hdsInk,
-          ),
-        ),
-        const SizedBox(height: 16),
-        ...fields,
-      ],
-    ),
-  );
+  Widget _section(String title, List<Widget> fields) =>
+      HabitFormSection(fields: fields);
+
 
   Future<void> _showSavedHabit(String action, String date) async {
-    final persistence = ref.read(habitStorePersistenceProvider);
-    await persistence.flush();
+    await ref.read(habitStorePersistenceProvider).flush();
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: homeGlass,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        icon: const Icon(
-          Icons.check_circle_outline,
-          color: Color(0xFF8FD9A6),
-          size: 38,
-        ),
-        title: Text(action, textAlign: TextAlign.center),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _titleController.text.trim(),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: hdsInk,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              date,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: hdsMuted),
-            ),
-          ],
-        ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: homeOrange,
-              elevation: 0,
-            ),
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
+    Navigator.pop(context, HabitSavedResult(
+      _titleController.text.trim(), _category, date, edited: true,
+    ));
   }
+
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -433,54 +352,15 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   // START DATE
   // =========================================================
 
-  Widget _buildStartDateSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel('Start Date'),
-
-        InkWell(
-          onTap: _selectStartDate,
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: hdsSelected,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.calendar_today_rounded, color: primaryColor),
-
-                const SizedBox(width: 12),
-
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Habit starts on',
-                        style: TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-
-                      const SizedBox(height: 4),
-
-                      Text(
-                        _formatDate(_startDate),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const Icon(Icons.chevron_right_rounded, color: Colors.grey),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _buildStartDateSection() => InkWell(
+    onTap: _selectStartDate,
+    child: Padding(padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(children: [
+        const Expanded(child: Text('Start Date', style: TextStyle(color: hdsMuted))),
+        Flexible(child: Text(_formatDate(_startDate), textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
+        const Icon(Icons.chevron_right_rounded, color: homeOrange),
+      ])),
+  );
 
   Future<void> _selectStartDate() async {
     final picked = await showDatePicker(
@@ -509,11 +389,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
         InkWell(
           onTap: () => _pickOptionalDate(isStart),
           child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: hdsSelected,
-              borderRadius: BorderRadius.circular(16),
-            ),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               children: [
                 const Icon(Icons.calendar_today_rounded, color: primaryColor),
@@ -660,60 +536,10 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   // CATEGORY
   // =========================================================
 
-  Widget _buildCategorySelector() => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final category in <String>{..._categories, _category})
-        ChoiceChip(
-          label: Text(
-            category,
-            style: TextStyle(
-              color: HabitPalette.foreground(category),
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-            ),
-          ),
-          selected: _category == category,
-          backgroundColor: HabitPalette.fill(category),
-          selectedColor: HabitPalette.fill(category),
-          disabledColor: HabitPalette.fill(category),
-          checkmarkColor: HabitPalette.foreground(category),
-          showCheckmark: true,
-          elevation: 0,
-          pressElevation: 0,
-          side: BorderSide(
-            color: _category == category
-                ? HabitPalette.foreground(category)
-                : hdsLine,
-            width: _category == category ? 2 : 1,
-          ),
-          onSelected: _isSaving
-              ? null
-              : (_) => setState(() => _category = category),
-        ),
-    ],
-  );
-  // =========================================================
-  // PRIORITY
-  // =========================================================
-
-  Widget _buildPrioritySelector() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildLabel('Priority'),
-
-        Row(
-          children: _priorities.map((priority) {
-            final selected = _priority == priority;
-            final color = _priorityColor(priority);
-
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(right: priority == 'Low' ? 0 : 8),
-                child: InkWell(
-                  onTap: () async {
+  Widget _buildPrioritySelector() => HabitPrioritySwitch(
+    high: _priority == 'High',
+    onChanged: _isSaving || _priorityPermissionBusy ? null : (high) async {
+      final priority = high ? 'High' : 'Low';
                     if (_priorityPermissionBusy || _isSaving) return;
                     final newlyHigh = priority == 'High' && _priority != 'High';
                     setState(() => _priority = priority);
@@ -730,70 +556,8 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                     } finally {
                       _priorityPermissionBusy = false;
                     }
-                  },
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    decoration: BoxDecoration(
-                      color: selected ? hdsSelected : hdsField,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: selected ? color : hdsLine,
-                        width: selected ? 1.5 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          priority,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                            color: selected ? color : hdsMuted,
-                          ),
-                        ),
-
-                        const SizedBox(height: 4),
-
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ],
-    );
-  }
-
-  Color _priorityColor(String priority) {
-    switch (priority) {
-      case 'High':
-        return const Color(0xFFFF9C9F);
-
-      case 'Medium':
-        return const Color(0xFFD97706);
-
-      case 'Low':
-        return const Color(0xFF8FD9A6);
-
-      default:
-        return Colors.grey;
-    }
-  }
-
-  // =========================================================
-  // SCHEDULE MODE
-  // =========================================================
+    },
+  );
 
   Future<int?> _protectSession(DateTime date, int start, int duration) async {
     var choice = start;
@@ -1012,6 +776,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
   Map<String, dynamic> _buildDraftHabit(int duration) {
     return Map<String, dynamic>.from(widget.habit)
       ..['title'] = _titleController.text.trim()
+      ..['description'] = _descriptionController.text.trim()
       ..['category'] = _category
       ..['duration'] = duration
       ..['startHour'] = _startTime.hour
@@ -1146,6 +911,7 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
           success = habitStore.updateRecurringHabit(
             masterId,
             title: targetHabit['title'],
+            description: targetHabit['description'] as String,
             category: targetHabit['category'],
             duration: duration,
             startHour: _startTime.hour,
@@ -1181,7 +947,6 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
                 : widget.selectedDate,
           ),
         );
-        if (mounted) Navigator.pop(context);
         return;
       }
 
@@ -1296,7 +1061,6 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
               : widget.selectedDate,
         ),
       );
-      if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
         _showMessage('Unable to save habit: $e');
@@ -1324,17 +1088,8 @@ class _EditHabitScreenState extends ConsumerState<EditHabitScreen> {
     );
   }
 
-  Widget _buildField({required Widget child}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      decoration: BoxDecoration(
-        color: hdsField,
-        border: Border.all(color: hdsLine),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: child,
-    );
-  }
+  Widget _buildField({required Widget child}) => child;
+
 
   String _formatDate(DateTime date) {
     const months = [

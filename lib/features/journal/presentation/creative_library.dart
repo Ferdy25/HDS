@@ -658,6 +658,58 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
       if (!d.isNote && (d.data['folder'] ?? '') != '')
         d.data['folder'] as String,
   }.toList();
+  Future<void> _folderMenu(BuildContext anchor, String folder) async {
+    if (_busy || folder.isEmpty) return;
+    final box = anchor.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final choice = await showMenu<bool>(
+      context: context,
+      color: const Color(0xff303135),
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      position: RelativeRect.fromRect(origin & box.size, Offset.zero & overlay.size),
+      items: const [
+        PopupMenuItem(value: true, child: Text('Delete folder', style: TextStyle(color: Color(0xffff819b)))),
+      ],
+    );
+    if (!mounted || choice != true || _busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xff252629),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text('Delete folder "$folder"?'),
+        content: const Text('The folder will be removed. Your notebooks will remain available in All.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xffe84b58), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(creativeRepositoryProvider).removeFolder(folder);
+      if (mounted) {
+        setState(() {
+          _localFolders.remove(folder);
+          if (_folder == folder) _folder = '';
+        });
+      }
+    } catch (_) {
+      if (mounted) _error();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _chooseFolder(
     CreativeDocument doc,
     List<CreativeDocument> all,
@@ -1206,8 +1258,9 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                         '',
                         ..._folders(library.asData?.value ?? []),
                       ])
-                        TextButton(
+                        Builder(builder: (anchor) => TextButton(
                           onPressed: () => setState(() => _folder = f),
+                          onLongPress: f.isEmpty || _busy ? null : () => _folderMenu(anchor, f),
                           child: Text(
                             f.isEmpty ? 'All' : f,
                             style: TextStyle(
@@ -1219,7 +1272,7 @@ class _CreativeShelfState extends ConsumerState<CreativeShelf> {
                                   : null,
                             ),
                           ),
-                        ),
+                        )),
                     ],
                   ),
                 ),

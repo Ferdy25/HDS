@@ -19,6 +19,8 @@ Future<void> showHabitActionMenu(
   DateTime date, {
   Widget Function(BuildContext, Widget, bool)? folder,
   Rect? origin,
+  Rect? Function()? returnOrigin,
+  Size? Function()? detailSize,
 }) async {
   final platform = ref.read(focusLockPlatformProvider);
   final vm = ref.read(accountabilityViewModelProvider);
@@ -448,9 +450,7 @@ Future<void> showHabitActionMenu(
     );
     return;
   }
-  await showGeneralDialog<void>(
-    context: context,
-    useRootNavigator: false,
+  final route = RawDialogRoute<void>(
     barrierDismissible: false,
     transitionDuration: homeReducedMotion(context)
         ? Duration.zero
@@ -458,23 +458,35 @@ Future<void> showHabitActionMenu(
     pageBuilder: (ctx, _, _) => content(ctx),
     transitionBuilder: (ctx, animation, _, child) {
       final size = MediaQuery.sizeOf(ctx);
-      final center = origin?.center ?? size.center(Offset.zero);
-      final t = Curves.easeInOutCubic.transform(animation.value);
+      final source = animation.status == AnimationStatus.reverse
+          ? returnOrigin?.call() ?? origin : origin;
+      final insets = MediaQuery.paddingOf(ctx);
       final anchor = Offset(
-        size.width / 2,
-        size.height * (size.width < 600 ? .69 : .5),
+        (size.width + insets.left - insets.right) / 2,
+        (size.height + insets.top - insets.bottom) / 2,
       );
+      final center = source?.center ?? anchor;
+      final t = Curves.easeInOutCubic.transform(animation.value);
+      final target = detailSize?.call() ?? Size(
+        (size.width - 32).clamp(1.0, 536.0),
+        (size.height - insets.vertical - 32).clamp(1.0, 520.0),
+      );
+      final scaleX = ((source?.width ?? target.width) / target.width.clamp(1.0, double.infinity)).clamp(.1, 1.0);
+      final scaleY = ((source?.height ?? target.height) / target.height.clamp(1.0, double.infinity)).clamp(.1, 1.0);
+      // Source moves from the real folder rect while the original keeps its layout.
       return Opacity(
-        opacity: (t * 4).clamp(0, 1),
+        opacity: (t * 5).clamp(0.0, 1.0),
         child: Transform.translate(
           offset: (center - anchor) * (1 - t),
           child: Transform.scale(
-            scale: .72 + .28 * t,
-            alignment: Alignment(0, size.width < 600 ? .38 : 0),
+            scaleX: scaleX + (1 - scaleX) * t,
+            scaleY: scaleY + (1 - scaleY) * t,
             child: child,
           ),
         ),
       );
     },
   );
+  await Navigator.of(context).push(route);
+  await route.completed;
 }

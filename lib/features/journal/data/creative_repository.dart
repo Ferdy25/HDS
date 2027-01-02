@@ -455,8 +455,9 @@ class CreativeRepository {
   }
 
   Future<void> save(CreativeDocument document, {JournalMap? history}) =>
-      _serialize(
-        () => db.transaction(() async {
+      _serialize(() => db.transaction(() => _saveDocument(document, history: history)));
+
+  Future<void> _saveDocument(CreativeDocument document, {JournalMap? history}) async {
           // Lazily capture the last clean version on the first edit after upgrading.
           await _clock();
           final clean = await db
@@ -490,8 +491,43 @@ class CreativeRepository {
           }
           await _write(document);
           await _dirty(document.id, false);
-        }),
-      );
+  }
+
+  /// Remove only the grouping metadata, using the latest stored documents and
+  /// the existing encrypted save/sync path. No notebook or asset is deleted.
+  Future<void> removeFolder(String folder) {
+    if (folder.trim().isEmpty) {
+      throw ArgumentError('Cannot remove All');
+    }
+    return _serialize(() => db.transaction(() async {
+      final rows = await db.select(db.journals).get();
+      final books = rows.where((row) => row.id.startsWith('hds-book-'));
+      if (books.isEmpty) return;
+      final cipher = await _getCipher();
+      await _historyTable();
+      for (final row in books) {
+        final doc = CreativeDocument.owned(
+          row.id, row.createdAt, row.updatedAt,
+          await cipher.open(row.id, row.content),
+        );
+        if (doc.data['folder'] != folder) continue;
+        if (editing.contains(doc.id)) {
+          throw StateError('Close the notebook before removing its folder.');
+        }
+        final historyRow = await db.customSelect(
+          'SELECT payload FROM creative_history WHERE id=?',
+          variables: [Variable.withString(doc.id)],
+        ).getSingleOrNull();
+        JournalMap? history;
+        if (historyRow != null) {
+          final data = await cipher.open('history/${doc.id}', historyRow.read<String>('payload'));
+          if (data['base'] == await _fingerprint(doc)) history = data;
+        }
+        await _saveDocument(doc.withData({...doc.data, 'folder': ''}), history: history);
+      }
+    }));
+  }
+
   Future<void> _write(CreativeDocument document) async {
     final cipher = await _getCipher();
     final content = await cipher.seal(document.id, document.data);

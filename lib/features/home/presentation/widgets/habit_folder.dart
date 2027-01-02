@@ -249,9 +249,9 @@ class HabitFolder extends ConsumerWidget {
     final dateLabel = MaterialLocalizations.of(context).formatShortDate(date);
     final line = Text(
       period,
-      style: TextStyle(fontSize: size - 1, height: 1.2),
+      key: const ValueKey('habit-folder-time'),
+      style: TextStyle(fontSize: size - 2, height: 1.2),
       maxLines: 1,
-      overflow: TextOverflow.ellipsis,
     );
     final body = DefaultTextStyle(
       style: TextStyle(
@@ -288,29 +288,17 @@ class HabitFolder extends ConsumerWidget {
                   ),
                   const SizedBox(width: 9),
                   Expanded(
-                    child: expanded
-                        ? Text(
-                            '$category  /  $label',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          )
-                        : LayoutBuilder(
-                            builder: (ctx, box) =>
-                                box.maxWidth >
-                                    MediaQuery.textScalerOf(ctx).scale(212)
-                                ? Row(
-                                    children: [
-                                      Expanded(child: heading(false)),
-                                      line,
-                                    ],
-                                  )
-                                : Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [heading(false), line],
-                                  ),
-                          ),
+                    child: popup
+                        ? Text('$category  /  $label', maxLines: 2, overflow: TextOverflow.ellipsis)
+                        : LayoutBuilder(builder: (_, box) => Row(children: [
+                            Expanded(child: heading(false)),
+                            const SizedBox(width: 5),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: box.maxWidth * .49),
+                              child: FittedBox(fit: BoxFit.scaleDown, child: line),
+                            ),
+                          ])),
+
                   ),
                   check,
                   if (popup)
@@ -326,36 +314,29 @@ class HabitFolder extends ConsumerWidget {
             if (expanded) ...[
               Padding(
                 padding: const EdgeInsets.only(right: 11, top: 5, bottom: 10),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  runSpacing: 6,
-                  spacing: 10,
-                  children: [
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (popup)
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(child: heading(true)),
+                      const SizedBox(width: 8),
+                      Flexible(child: line),
+                    ])
+                  else
+                    Text('$category  /  $label', maxLines: 2, overflow: TextOverflow.ellipsis),
+                  if (remaining != null)
+                    Align(alignment: Alignment.centerRight, child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        heading(true),
-                        const SizedBox(height: 3),
-                        Text(period),
+                        Text('${(fraction * 100).round()}%', style: TextStyle(fontSize: tablet ? 26 : 22, fontWeight: FontWeight.bold)),
+                        Text('${(remaining.inSeconds / 60).ceil()} min left'),
                       ],
-                    ),
-                    if (remaining != null)
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            '${(fraction * 100).round()}%',
-                            style: TextStyle(
-                              fontSize: tablet ? 26 : 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text('${(remaining.inSeconds / 60).ceil()} min left'),
-                        ],
-                      ),
+                    )),
+                  if (popup && (habit['description']?.toString().trim().isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 10),
+                    const Text('Description', style: TextStyle(fontWeight: FontWeight.w700)),
+                    Text(habit['description'].toString()),
                   ],
-                ),
+                ]),
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),

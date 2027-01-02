@@ -14,6 +14,7 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 
 import '../../../habits/data/habit_store.dart';
 import '../../../habits/presentation/edit_habit_screen.dart';
+import '../../../habits/presentation/widgets/habit_form_revision.dart';
 
 class TodayHabitSection extends ConsumerStatefulWidget {
   const TodayHabitSection({super.key, required this.selectedDate});
@@ -28,6 +29,9 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
   late final HabitStore habitStore = ref
       .read(habitStorePersistenceProvider)
       .store;
+
+  String? _extractedId;
+  final _folderAnchors = <String, GlobalKey>{};
 
   @override
   void initState() {
@@ -191,11 +195,11 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         ..['masterId'] = masterId
         ..['isOccurrence'] = true;
     }
-    await Navigator.push(
+    final result = await Navigator.push<HabitSavedResult>(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<HabitSavedResult>(
         builder: (context) => Theme(
-          data: hdsDarkTheme(context),
+          data: hdsDarkTheme(context).copyWith(textTheme: hdsDarkTheme(context).textTheme.apply(fontFamily: 'Poppins')),
           child: EditHabitScreen(
             habit: draft,
             selectedDate: widget.selectedDate,
@@ -204,6 +208,9 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
         ),
       ),
     );
+    if (!mounted || result == null) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await showHabitSavedOnHome(context, result);
   }
 
   Future<bool> showConfirmationDialog({
@@ -544,6 +551,8 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
       );
     }
 
+    final ids = sortedHabits.map((h) => h['id'].toString()).toSet();
+    _folderAnchors.removeWhere((id, _) => id != _extractedId && !ids.contains(id));
     final front = sortedHabits.last;
     final step = folderStep(context);
     final motion = homeReducedMotion(context)
@@ -579,44 +588,46 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
               child: Builder(
                 builder: (anchor) {
                   final expanded = identical(habit, front);
-                  void open() {
-                    final box = anchor.findRenderObject() as RenderBox;
-                    showHabitActionMenu(
-                      context,
-                      ref,
-                      habit,
-                      date,
-                      origin: box.localToGlobal(Offset.zero) & box.size,
-                      folder: (ctx, actions, busy) {
-                        final compact = MediaQuery.sizeOf(ctx).width < 600;
-                        return SafeArea(
-                          child: Align(
-                            alignment: compact
-                                ? Alignment.bottomCenter
-                                : Alignment.center,
-                            child: Padding(
-                              padding: EdgeInsets.all(compact ? 8 : 24),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 536,
-                                ),
-                                child: Material(
-                                  type: MaterialType.transparency,
-                                  child: HabitFolder(
-                                    habit: habit,
-                                    date: date,
-                                    expanded: true,
-                                    actions: actions,
-                                    busy: busy,
-                                    onOpen: open,
-                                  ),
+                  final id = habit['id'].toString();
+                  final sourceKey = _folderAnchors.putIfAbsent(id, GlobalKey.new);
+                  Rect? rect() {
+                    final render = sourceKey.currentContext?.findRenderObject();
+                    return render is RenderBox && render.attached && render.hasSize
+                        ? render.localToGlobal(Offset.zero) & render.size : null;
+                  }
+                  Future<void> open() async {
+                    if (_extractedId != null) return;
+                    final source = rect();
+                    final detailKey = GlobalKey();
+                    Size? detailSize() {
+                      final render = detailKey.currentContext?.findRenderObject();
+                      return render is RenderBox && render.attached && render.hasSize ? render.size : null;
+                    }
+                    setState(() => _extractedId = id);
+                    try {
+                      await showHabitActionMenu(
+                        context, ref, habit, date,
+                        origin: source,
+                        returnOrigin: rect,
+                        detailSize: detailSize,
+                        folder: (ctx, actions, busy) => SafeArea(
+                          child: Center(child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 536),
+                              child: Material(key: detailKey, type: MaterialType.transparency,
+                                child: HabitFolder(
+                                  habit: habit, date: date, expanded: true,
+                                  actions: actions, busy: busy, onOpen: open,
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
-                    );
+                          )),
+                        ),
+                      );
+                    } finally {
+                      if (mounted) setState(() => _extractedId = null);
+                    }
                   }
 
                   return AnimatedSize(
@@ -661,7 +672,13 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                           ],
                         ),
 
-                        child: HabitFolder(
+                        child: Visibility(
+                          key: sourceKey,
+                          visible: _extractedId != id,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: HabitFolder(
                           habit: habit,
                           date: date,
                           expanded: expanded,
@@ -676,6 +693,7 @@ class _TodayHabitSectionState extends ConsumerState<TodayHabitSection> {
                                     statuses,
                                   ),
                                 ),
+                        ),
                         ),
                       ),
                     ),

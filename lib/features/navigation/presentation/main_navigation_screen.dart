@@ -22,6 +22,7 @@ import '../../focus/data/focus_session_providers.dart';
 import '../../focus/domain/standalone_session.dart';
 import '../../date_context/data/date_context_store.dart';
 import '../../habits/presentation/create_habit_screen.dart';
+import '../../habits/presentation/widgets/habit_form_revision.dart';
 
 class MainNavigationScreen extends ConsumerStatefulWidget {
   const MainNavigationScreen({super.key});
@@ -43,7 +44,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     ProfileScreen(),
   ];
 
-  void _openCreateHabit() {
+  Future<void> _openCreateHabit() async {
     final selectedDate = dateContext.selectedDate;
 
     final now = DateTime.now();
@@ -69,15 +70,19 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
 
     Navigator.pop(context);
 
-    Navigator.push(
+    final result = await Navigator.push<HabitSavedResult>(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<HabitSavedResult>(
         builder: (c) => Theme(
-          data: hdsDarkTheme(c),
+          data: hdsDarkTheme(c).copyWith(textTheme: hdsDarkTheme(c).textTheme.apply(fontFamily: 'Poppins')),
           child: CreateHabitScreen(selectedDate: selectedDate),
         ),
       ),
     );
+    if (!mounted || result == null) return;
+    setState(() => _selectedIndex = 0);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await showHabitSavedOnHome(context, result);
   }
 
   Future<void> _openJournal() async {
